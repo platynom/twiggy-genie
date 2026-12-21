@@ -1,4 +1,5 @@
 export const DEFAULT_RETRY_DELAYS_MS = [5000, 15000, 30000, 45000];
+export const PROD_RETRY_DELAYS_MS = [2000];
 
 export function isRateLimitError(err: unknown): boolean {
   if (!err) return false;
@@ -13,6 +14,16 @@ export function isRateLimitError(err: unknown): boolean {
   return /\b429\b|resource_exhausted|rate[\s_-]*limit|too many requests|quota exceeded/i.test(
     msg,
   );
+}
+
+/**
+ * Daily quota (RPD) exhaustion will NOT clear in seconds; retrying only burns
+ * serverless execution time (causing HTTP 504 timeouts on Vercel). Fail fast!
+ */
+export function isDailyQuotaError(err: unknown): boolean {
+  if (!err) return false;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /requests per day|free_tier_requests|perday|per_day|retry in\s+\d+h/i.test(msg);
 }
 
 export async function sleep(ms: number): Promise<void> {
@@ -35,7 +46,7 @@ export async function withRateLimitRetry<T>(
       const value = await fn();
       return { value, retries429 };
     } catch (err) {
-      if (!isRateLimitError(err) || attempt >= delays.length) {
+      if (!isRateLimitError(err) || isDailyQuotaError(err) || attempt >= delays.length) {
         throw err;
       }
       const delayMs = delays[attempt];

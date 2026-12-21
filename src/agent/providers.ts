@@ -12,7 +12,7 @@ import {
   trackOrderInput,
   viewCartInput,
 } from '@/mcp/schemas';
-import { withRateLimitRetry } from './retry';
+import { DEFAULT_RETRY_DELAYS_MS, PROD_RETRY_DELAYS_MS, withRateLimitRetry } from './retry';
 import type { AgentMessage, UserProfileSummary } from './types';
 
 export interface ProviderStepDecision {
@@ -348,6 +348,7 @@ export async function runLiveLlmStep(opts: {
           return c.call();
         },
         {
+          delaysMs: scope === 'prod' ? PROD_RETRY_DELAYS_MS : DEFAULT_RETRY_DELAYS_MS,
           onRetry: (attempt, delayMs) => {
             console.warn(`[llm 429] ${c.provider}/${c.modelName} attempt=${attempt}, retrying in ${delayMs}ms`);
           },
