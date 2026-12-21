@@ -23,7 +23,7 @@ export interface ProviderStepDecision {
   outputTokens: number;
 }
 
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 
 export function getGeminiApiKey(): string | undefined {

@@ -1,6 +1,8 @@
 /**
  * Token pricing constants (USD per 1M tokens) for eval cost estimation.
  * Sources (public standard API pricing at build time — re-verify before quoting in production):
+ * - gemini-3.5-flash-lite: Google AI Studio / Google Cloud standard paid tier global ($0.30 input / $2.50 output per 1M tokens)
+ *   https://ai.google.dev/gemini-api/docs/pricing
  * - gemini-2.5-flash: Google AI Studio paid tier standard pricing ($0.30 input / $2.50 output per 1M tokens)
  *   https://ai.google.dev/gemini-api/docs/pricing
  * - llama-3.3-70b-versatile: Groq Cloud pricing ($0.59 input / $0.79 output per 1M tokens)
@@ -13,6 +15,10 @@ export interface ModelPricing {
 }
 
 export const MODEL_PRICING: Record<string, ModelPricing> = {
+  'gemini-3.5-flash-lite': {
+    inputUsdPerMillion: 0.3,
+    outputUsdPerMillion: 2.5,
+  },
   'gemini-2.5-flash': {
     inputUsdPerMillion: 0.3,
     outputUsdPerMillion: 2.5,

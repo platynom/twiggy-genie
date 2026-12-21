@@ -1,12 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadEnvConfig } from '@next/env';
+import '../src/lib/load-env';
 import { runAgentTurn } from '../src/agent/loop';
 import { getGeminiApiKey, getGeminiModel, getGroqModel, hasLiveLlmKey } from '../src/agent/providers';
 import type { AgentSessionState } from '../src/agent/types';
 import { loadDataset } from '../src/data/adapter';
-
-loadEnvConfig(process.cwd());
 
 const BASE_URL = process.env.APP_BASE_URL ?? 'http://localhost:3000';
 

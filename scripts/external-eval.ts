@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { loadEnvConfig } from '@next/env';
+import '../src/lib/load-env';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -14,8 +14,6 @@ import {
   getGroqModel,
   hasLiveLlmKey,
 } from '../src/agent/providers';
-
-loadEnvConfig(process.cwd());
 
 const BASE_URL = process.env.APP_BASE_URL ?? 'http://localhost:3000';
 const NEUTRAL_SYSTEM_PROMPT =
