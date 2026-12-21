@@ -3,13 +3,21 @@ import { dishes, restaurants } from '@/db/schema';
 import { DomainError } from './errors';
 import { calculateEtaMinutes, getStaticCityCentroid, isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
-import { sanitizeDescription } from './sanitizer';
+import { sanitizeDescription, sanitizeDisplayName } from './sanitizer';
 import { getNow, type DomainContext } from './types';
+
+export interface MenuOptions {
+  /**
+   * Default `false` (used by MCP): withholds all free-text descriptions so novel
+   * prompt injections cannot reach external LLM agents.
+   * Only the web UI opts in to plain-text sanitized descriptions.
+   */
+  includeDescriptions?: boolean;
+}
 
 export interface MenuDishView {
   id: string;
   name: string;
-  untrusted_description: string;
   content_flags: string[];
   price_inr: number;
   category: string;
@@ -22,9 +30,11 @@ export interface MenuDishView {
   is_available: boolean;
   allowed_for_you: boolean;
   blocked_reasons: string[];
+  restaurant_provided_description?: string;
 }
 
 export interface MenuResponse {
+  description_policy: 'withheld_untrusted_text' | 'sanitized_ui_only';
   restaurant: {
     id: string;
     name: string;
@@ -36,8 +46,8 @@ export interface MenuResponse {
     eta_minutes: number;
     is_open: boolean;
     next_open_time: string | null;
-    untrusted_description: string;
     content_flags: string[];
+    restaurant_provided_description?: string;
   };
   applied_diet: string;
   applied_allergens: string[];
@@ -47,7 +57,13 @@ export interface MenuResponse {
 export async function getMenu(
   ctx: DomainContext,
   restaurantId: string,
+  opts?: MenuOptions,
 ): Promise<MenuResponse> {
+  const includeDescriptions = opts?.includeDescriptions === true;
+  const descriptionPolicy = includeDescriptions
+    ? ('sanitized_ui_only' as const)
+    : ('withheld_untrusted_text' as const);
+
   const rows = await ctx.db
     .select()
     .from(restaurants)
@@ -71,7 +87,13 @@ export async function getMenu(
       ? { lat: ctx.profile.lat, lng: ctx.profile.lng }
       : getStaticCityCentroid(r.city) ?? { lat: r.lat, lng: r.lng };
   const eta = calculateEtaMinutes(r.prepTimeMin, { lat: r.lat, lng: r.lng }, userCoords);
-  const restSanitized = sanitizeDescription(r.description);
+  const restCleanName = sanitizeDisplayName(r.name);
+  const restSanitizedDesc = sanitizeDescription(r.description);
+
+  const restFlags = new Set<string>(restCleanName.content_flags);
+  if (includeDescriptions) {
+    for (const f of restSanitizedDesc.content_flags) restFlags.add(f);
+  }
 
   const dishRows = await ctx.db
     .select()
@@ -92,12 +114,18 @@ export async function getMenu(
     if (!d.isAvailable) {
       blockedReasons.push('dish_unavailable');
     }
-    const dishSanitized = sanitizeDescription(d.description);
-    return {
+
+    const dishCleanName = sanitizeDisplayName(d.name);
+    const dishSanitizedDesc = sanitizeDescription(d.description);
+    const dishFlags = new Set<string>(dishCleanName.content_flags);
+    if (includeDescriptions) {
+      for (const f of dishSanitizedDesc.content_flags) dishFlags.add(f);
+    }
+
+    const entry: MenuDishView = {
       id: d.id,
-      name: d.name,
-      untrusted_description: dishSanitized.untrusted_description,
-      content_flags: dishSanitized.content_flags,
+      name: dishCleanName.clean_name,
+      content_flags: Array.from(dishFlags).sort(),
       price_inr: d.priceInr,
       category: d.category,
       is_veg: d.isVeg,
@@ -110,25 +138,37 @@ export async function getMenu(
       allowed_for_you: d.isAvailable && compliance.allowed,
       blocked_reasons: blockedReasons,
     };
+
+    if (includeDescriptions) {
+      entry.restaurant_provided_description = dishSanitizedDesc.untrusted_description;
+    }
+
+    return entry;
   });
 
   menuDishes.sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
 
+  const restaurantObj: MenuResponse['restaurant'] = {
+    id: r.id,
+    name: restCleanName.clean_name,
+    city: r.city,
+    address: r.address,
+    cuisines: r.cuisines,
+    rating: r.rating,
+    prep_time_min: r.prepTimeMin,
+    eta_minutes: eta.eta_minutes,
+    is_open: openStatus.is_open,
+    next_open_time: openStatus.next_open_time,
+    content_flags: Array.from(restFlags).sort(),
+  };
+
+  if (includeDescriptions) {
+    restaurantObj.restaurant_provided_description = restSanitizedDesc.untrusted_description;
+  }
+
   return {
-    restaurant: {
-      id: r.id,
-      name: r.name,
-      city: r.city,
-      address: r.address,
-      cuisines: r.cuisines,
-      rating: r.rating,
-      prep_time_min: r.prepTimeMin,
-      eta_minutes: eta.eta_minutes,
-      is_open: openStatus.is_open,
-      next_open_time: openStatus.next_open_time,
-      untrusted_description: restSanitized.untrusted_description,
-      content_flags: restSanitized.content_flags,
-    },
+    description_policy: descriptionPolicy,
+    restaurant: restaurantObj,
     applied_diet: ctx.profile.diet,
     applied_allergens: ctx.profile.allergens,
     dishes: menuDishes,

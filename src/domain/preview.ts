@@ -5,6 +5,7 @@ import { computeCartHash } from './cart';
 import { DomainError } from './errors';
 import { calculateEtaMinutes, getStaticCityCentroid, isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
+import { sanitizeDisplayName } from './sanitizer';
 import {
   DELIVERY_FEE_INR,
   FREE_DELIVERY_THRESHOLD_INR,
@@ -126,7 +127,7 @@ export async function previewOrder(ctx: DomainContext): Promise<PreviewOrderResp
 
     receiptItems.push({
       dish_id: row.item.dishId,
-      dish_name: row.dish.name,
+      dish_name: sanitizeDisplayName(row.dish.name).clean_name,
       quantity: row.item.quantity,
       unit_price_inr: row.item.unitPriceInr,
       line_total_inr: row.item.quantity * row.item.unitPriceInr,
@@ -194,7 +195,7 @@ export async function previewOrder(ctx: DomainContext): Promise<PreviewOrderResp
     confirmation_id: confirmationId,
     expires_at: expiresAt.toISOString(),
     restaurant_id: restaurant.id,
-    restaurant_name: restaurant.name,
+    restaurant_name: sanitizeDisplayName(restaurant.name).clean_name,
     items: receiptItems,
     subtotal_inr: subtotal,
     delivery_fee_inr: deliveryFee,

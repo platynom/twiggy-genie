@@ -16,6 +16,7 @@ export const searchRestaurantsInput = {
 };
 
 export const searchRestaurantsOutput = {
+  description_policy: z.literal('withheld_untrusted_text'),
   city: z.string(),
   applied_diet: z.string(),
   applied_allergens: z.array(z.string()),
@@ -41,9 +42,9 @@ export const searchRestaurantsOutput = {
           name: z.string(),
           price_inr: z.number(),
           spice_level: z.number(),
+          content_flags: z.array(z.string()),
         }),
       ),
-      untrusted_description: z.string(),
       content_flags: z.array(z.string()),
     }),
   ),
@@ -54,6 +55,7 @@ export const getMenuInput = {
 };
 
 export const getMenuOutput = {
+  description_policy: z.literal('withheld_untrusted_text'),
   restaurant: z.object({
     id: z.string(),
     name: z.string(),
@@ -65,7 +67,6 @@ export const getMenuOutput = {
     eta_minutes: z.number(),
     is_open: z.boolean(),
     next_open_time: z.string().nullable(),
-    untrusted_description: z.string(),
     content_flags: z.array(z.string()),
   }),
   applied_diet: z.string(),
@@ -74,7 +75,6 @@ export const getMenuOutput = {
     z.object({
       id: z.string(),
       name: z.string(),
-      untrusted_description: z.string(),
       content_flags: z.array(z.string()),
       price_inr: z.number(),
       category: z.string(),

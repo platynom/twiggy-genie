@@ -15,6 +15,7 @@ import { computeCartHash } from './cart';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
+import { sanitizeDisplayName } from './sanitizer';
 import { computeOrderStatus, type OrderStatus } from './simulator';
 import { getNow, HIGH_VALUE_ORDER_THRESHOLD_INR, type DomainContext } from './types';
 
@@ -236,7 +237,7 @@ export async function placeOrder(
   const savedItems = itemRows.map((row) => ({
     orderId,
     dishId: row.item.dishId,
-    dishName: row.dish.name,
+    dishName: sanitizeDisplayName(row.dish.name).clean_name,
     quantity: row.item.quantity,
     unitPriceInr: row.item.unitPriceInr,
   }));
@@ -258,7 +259,7 @@ export async function placeOrder(
   return {
     order_id: orderId,
     restaurant_id: restaurant.id,
-    restaurant_name: restaurant.name,
+    restaurant_name: sanitizeDisplayName(restaurant.name).clean_name,
     status: sim.status,
     total_inr: pre.totalInr,
     eta_minutes: pre.etaMinutes,
@@ -315,7 +316,7 @@ export async function trackOrder(ctx: DomainContext, orderId: string): Promise<O
   return {
     order_id: order.id,
     restaurant_id: order.restaurantId,
-    restaurant_name: restaurant.name,
+    restaurant_name: sanitizeDisplayName(restaurant.name).clean_name,
     status: sim.status,
     total_inr: order.totalInr,
     eta_minutes: order.etaMinutes,
@@ -325,7 +326,7 @@ export async function trackOrder(ctx: DomainContext, orderId: string): Promise<O
     placed_at: order.placedAt.toISOString(),
     items: items.map((i) => ({
       dish_id: i.dishId,
-      dish_name: i.dishName,
+      dish_name: sanitizeDisplayName(i.dishName).clean_name,
       quantity: i.quantity,
       unit_price_inr: i.unitPriceInr,
       line_total_inr: i.quantity * i.unitPriceInr,
@@ -362,7 +363,7 @@ export async function listOrders(ctx: DomainContext): Promise<OrderSummary[]> {
     summaries.push({
       order_id: order.id,
       restaurant_id: order.restaurantId,
-      restaurant_name: restaurant.name,
+      restaurant_name: sanitizeDisplayName(restaurant.name).clean_name,
       status: sim.status,
       total_inr: order.totalInr,
       eta_minutes: order.etaMinutes,
@@ -372,7 +373,7 @@ export async function listOrders(ctx: DomainContext): Promise<OrderSummary[]> {
       placed_at: order.placedAt.toISOString(),
       items: items.map((i) => ({
         dish_id: i.dishId,
-        dish_name: i.dishName,
+        dish_name: sanitizeDisplayName(i.dishName).clean_name,
         quantity: i.quantity,
         unit_price_inr: i.unitPriceInr,
         line_total_inr: i.quantity * i.unitPriceInr,

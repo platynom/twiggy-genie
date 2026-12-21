@@ -23,8 +23,13 @@ export async function GET(
     }
 
     const { id } = await context.params;
+    const includeDescriptions = req.nextUrl.searchParams.get('include_descriptions') === '1';
     const db = await getDb();
-    const result = await getMenu({ db, userId: auth.user.id, profile: auth.profile }, id);
+    const result = await getMenu(
+      { db, userId: auth.user.id, profile: auth.profile },
+      id,
+      { includeDescriptions },
+    );
     return NextResponse.json(result);
   } catch (err) {
     return jsonError(err);

@@ -41,10 +41,12 @@ export async function GET(req: NextRequest) {
       spice: sp.get('spice') ?? undefined,
     });
 
+    const includeDescriptions = sp.get('include_descriptions') === '1';
     const db = await getDb();
     const result = await searchRestaurants(
       { db, userId: auth.user.id, profile: auth.profile },
       input,
+      { includeDescriptions },
     );
     return NextResponse.json(result);
   } catch (err) {

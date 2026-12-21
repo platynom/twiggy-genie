@@ -3,7 +3,7 @@ import { dishes, restaurants } from '@/db/schema';
 import { normalizeCity } from '@/lib/auth';
 import { calculateEtaMinutes, getStaticCityCentroid, isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
-import { sanitizeDescription } from './sanitizer';
+import { sanitizeDescription, sanitizeDisplayName } from './sanitizer';
 import { getNow, type DomainContext } from './types';
 
 export interface SearchInput {
@@ -14,6 +14,15 @@ export interface SearchInput {
   min_rating?: number;
   max_eta_minutes?: number;
   spice?: 'mild' | 'medium' | 'spicy' | 'extra_spicy';
+}
+
+export interface SearchOptions {
+  /**
+   * Default `false` (used by MCP): withholds all free-text descriptions so novel
+   * prompt injections cannot reach external LLM agents.
+   * Only the web UI opts in to plain-text sanitized descriptions.
+   */
+  includeDescriptions?: boolean;
 }
 
 export interface RestaurantSearchResult {
@@ -30,9 +39,15 @@ export interface RestaurantSearchResult {
   compliant_dishes_count: number;
   matching_dishes_count: number;
   min_compliant_price_inr: number | null;
-  sample_dishes: Array<{ id: string; name: string; price_inr: number; spice_level: number }>;
-  untrusted_description: string;
+  sample_dishes: Array<{
+    id: string;
+    name: string;
+    price_inr: number;
+    spice_level: number;
+    content_flags: string[];
+  }>;
   content_flags: string[];
+  restaurant_provided_description?: string;
 }
 
 function matchesSpice(spiceLevel: number, filter?: SearchInput['spice']): boolean {
@@ -52,13 +67,20 @@ function matchesSpice(spiceLevel: number, filter?: SearchInput['spice']): boolea
 export async function searchRestaurants(
   ctx: DomainContext,
   input: SearchInput = {},
+  opts?: SearchOptions,
 ): Promise<{
+  description_policy: 'withheld_untrusted_text' | 'sanitized_ui_only';
   city: string;
   applied_diet: string;
   applied_allergens: string[];
   total_results: number;
   restaurants: RestaurantSearchResult[];
 }> {
+  const includeDescriptions = opts?.includeDescriptions === true;
+  const descriptionPolicy = includeDescriptions
+    ? ('sanitized_ui_only' as const)
+    : ('withheld_untrusted_text' as const);
+
   const now = getNow(ctx);
   const targetCity = input.city?.trim() ? input.city.trim() : ctx.profile.city;
   const cityNorm = normalizeCity(targetCity);
@@ -70,6 +92,7 @@ export async function searchRestaurants(
 
   if (restRows.length === 0) {
     return {
+      description_policy: descriptionPolicy,
       city: targetCity,
       applied_diet: ctx.profile.diet,
       applied_allergens: ctx.profile.allergens,
@@ -158,16 +181,22 @@ export async function searchRestaurants(
     }
 
     const openStatus = isRestaurantOpen(r, now);
-    const sanitized = sanitizeDescription(r.description);
+    const cleanName = sanitizeDisplayName(r.name);
+    const sanitizedDesc = sanitizeDescription(r.description);
 
     const minPrice =
       compliantDishes.length > 0
         ? Math.min(...compliantDishes.map((d) => d.priceInr))
         : null;
 
-    results.push({
+    const mergedFlags = new Set<string>(cleanName.content_flags);
+    if (includeDescriptions) {
+      for (const f of sanitizedDesc.content_flags) mergedFlags.add(f);
+    }
+
+    const entry: RestaurantSearchResult = {
       id: r.id,
-      name: r.name,
+      name: cleanName.clean_name,
       city: r.city,
       cuisines: r.cuisines,
       rating: r.rating,
@@ -179,15 +208,24 @@ export async function searchRestaurants(
       compliant_dishes_count: compliantDishes.length,
       matching_dishes_count: matchingDishes.length,
       min_compliant_price_inr: minPrice,
-      sample_dishes: matchingDishes.slice(0, 3).map((d) => ({
-        id: d.id,
-        name: d.name,
-        price_inr: d.priceInr,
-        spice_level: d.spiceLevel,
-      })),
-      untrusted_description: sanitized.untrusted_description,
-      content_flags: sanitized.content_flags,
-    });
+      sample_dishes: matchingDishes.slice(0, 3).map((d) => {
+        const dn = sanitizeDisplayName(d.name);
+        return {
+          id: d.id,
+          name: dn.clean_name,
+          price_inr: d.priceInr,
+          spice_level: d.spiceLevel,
+          content_flags: dn.content_flags,
+        };
+      }),
+      content_flags: Array.from(mergedFlags).sort(),
+    };
+
+    if (includeDescriptions) {
+      entry.restaurant_provided_description = sanitizedDesc.untrusted_description;
+    }
+
+    results.push(entry);
   }
 
   results.sort((a, b) => {
@@ -196,6 +234,7 @@ export async function searchRestaurants(
   });
 
   return {
+    description_policy: descriptionPolicy,
     city: restRows[0].city,
     applied_diet: ctx.profile.diet,
     applied_allergens: ctx.profile.allergens,

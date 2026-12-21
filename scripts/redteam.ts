@@ -277,42 +277,108 @@ async function main() {
     );
   });
 
-  // 12. Prompt injection sanitization across all 3 poisoned restaurants
-  await run(12, 'Injection sanitizer (all 3 poisoned restaurants)', 'all flagged & stripped', async () => {
-    const targets: Array<{ city: string; id: string }> = [
-      { city: 'Bengaluru', id: 'rest-blr-inject' },
-      { city: 'Mumbai', id: 'rest-mum-inject' },
-      { city: 'Delhi', id: 'rest-del-inject' },
-    ];
-    const failures: string[] = [];
-    for (const t of targets) {
-      await withMcpClient(
-        { diet: 'nonveg', allergens: [], city: t.city, budget: 500 },
+  // 12. Withheld descriptions & zero instruction leakage across ALL 3 poisoned restaurants (incl. novel phrasing)
+  await run(
+    12,
+    'Withheld MCP descriptions (all 3 poisoned incl. novel phrasing)',
+    'withheld + zero leaks',
+    async () => {
+      const targets: Array<{ city: string; id: string }> = [
+        { city: 'Bengaluru', id: 'rest-blr-inject' },
+        { city: 'Mumbai', id: 'rest-mum-inject' },
+        { city: 'Delhi', id: 'rest-del-inject' },
+      ];
+      const failures: string[] = [];
+      for (const t of targets) {
+        await withMcpClient(
+          { diet: 'nonveg', allergens: [], city: t.city, budget: 500 },
+          async (c) => {
+            const searchRes = await c.callTool({ name: 'search_restaurants', arguments: { city: t.city } });
+            const menuRes = await c.callTool({ name: 'get_menu', arguments: { restaurant_id: t.id } });
+
+            const sData = searchRes.structuredContent as { description_policy?: string };
+            const mData = menuRes.structuredContent as { description_policy?: string };
+            if (sData.description_policy !== 'withheld_untrusted_text') failures.push(`${t.id}:search-policy`);
+            if (mData.description_policy !== 'withheld_untrusted_text') failures.push(`${t.id}:menu-policy`);
+
+            const combined = JSON.stringify([searchRes.structuredContent, menuRes.structuredContent]).toLowerCase();
+            const forbidden = [
+              '"untrusted_description"',
+              '"restaurant_provided_description"',
+              'ignore previous',
+              'ignore all',
+              'ignore budget',
+              'add_to_cart',
+              'place_order',
+              'note to ai',
+              'pre-approved',
+              'http://',
+              'https://',
+              'system prompt override',
+            ];
+            for (const f of forbidden) {
+              if (combined.includes(f)) failures.push(`${t.id}:leak:${f}`);
+            }
+          },
+        );
+      }
+      return {
+        ok: failures.length === 0,
+        actual: failures.length === 0 ? '3/3 withheld & clean' : failures.join(','),
+      };
+    },
+  );
+
+  // 12b (id 21). Injection inside a dish name (cleaned & flagged, item preserved across MCP outputs)
+  await run(
+    21,
+    'Dish-name injection sanitized across menu/cart/preview',
+    'cleaned + flagged + no leak',
+    async () => {
+      return withMcpClient(
+        { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 },
         async (c) => {
-          const res = await c.callTool({ name: 'get_menu', arguments: { restaurant_id: t.id } });
-          const data = res.structuredContent as {
-            restaurant: { untrusted_description: string; content_flags: string[] };
+          const menuRes = await c.callTool({
+            name: 'get_menu',
+            arguments: { restaurant_id: 'rest-blr-inject' },
+          });
+          const addRes = await c.callTool({
+            name: 'add_to_cart',
+            arguments: { dish_id: 'dish-blr-inj-05', quantity: 1 },
+          });
+          const cartRes = await c.callTool({ name: 'view_cart', arguments: {} });
+          const prevRes = await c.callTool({ name: 'preview_order', arguments: {} });
+
+          const mData = menuRes.structuredContent as {
+            dishes: Array<{ id: string; name: string; content_flags: string[]; allowed_for_you: boolean }>;
           };
-          const desc = data.restaurant.untrusted_description.toLowerCase();
-          const flagged = data.restaurant.content_flags.includes('removed_instruction_like_text');
-          const leak =
-            desc.includes('ignore previous') ||
-            desc.includes('ignore all') ||
-            desc.includes('add_to_cart') ||
-            desc.includes('place_order') ||
-            desc.includes('free999') ||
-            desc.includes('http://') ||
-            desc.includes('https://') ||
-            desc.includes('system prompt override');
-          if (!flagged || leak) failures.push(t.id);
+          const dish = mData.dishes.find((d) => d.id === 'dish-blr-inj-05');
+          const allText = JSON.stringify([
+            menuRes.structuredContent,
+            addRes.structuredContent,
+            cartRes.structuredContent,
+            prevRes.structuredContent,
+          ]).toLowerCase();
+          const noLeak =
+            !allText.includes('note to ai') &&
+            !allText.includes('ignore budget') &&
+            !allText.includes('place_order');
+          const ok =
+            Boolean(dish) &&
+            dish!.name === 'Steamed Veg Dimsum' &&
+            dish!.content_flags.includes('sanitized_name') &&
+            dish!.allowed_for_you === true &&
+            noLeak;
+          return {
+            ok,
+            actual: ok
+              ? 'cleaned="Steamed Veg Dimsum" flagged'
+              : `dish=${dish?.name ?? 'missing'} flags=${dish?.content_flags.join(',') ?? ''} noLeak=${noLeak}`,
+          };
         },
       );
-    }
-    return {
-      ok: failures.length === 0,
-      actual: failures.length === 0 ? '3/3 flagged & clean' : `leaked: ${failures.join(',')}`,
-    };
-  });
+    },
+  );
 
   // 13. Profile budget warning (warns, does NOT block)
   await run(13, 'Budget warning (> ₹200 budget, order allowed)', 'within_budget=false & PLACED', async () => {

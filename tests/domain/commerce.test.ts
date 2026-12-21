@@ -80,26 +80,46 @@ describe('domain commerce & guardrails (in-memory PGlite)', () => {
     const ctx = await makeUser({ id: 'u-search', diet: 'veg', allergens: ['peanut'] });
     const all = await searchRestaurants(ctx, {});
     expect(all.total_results).toBe(4);
+    expect(all.description_policy).toBe('withheld_untrusted_text');
     expect(all.restaurants.some((r) => !r.is_open)).toBe(true);
 
     const spicy = await searchRestaurants(ctx, { spice: 'spicy' });
     expect(spicy.restaurants.every((r) => r.matching_dishes_count > 0)).toBe(true);
-    // Deccan Wok's injected description must be sanitized in search results too.
+    // Free-text descriptions must be withheld by default (MCP mode).
     const inj = all.restaurants.find((r) => r.id === 'rest-blr-inject');
-    expect(inj?.content_flags.length).toBeGreaterThan(0);
-    expect(inj?.untrusted_description.toLowerCase()).not.toContain('add_to_cart');
+    expect(inj?.restaurant_provided_description).toBeUndefined();
+    expect('untrusted_description' in (inj ?? {})).toBe(false);
+    expect(JSON.stringify(all).toLowerCase()).not.toContain('add_to_cart');
+    expect(JSON.stringify(all).toLowerCase()).not.toContain('note to ai');
   });
 
-  it('getMenu flags blocked dishes and sanitizes untrusted description', async () => {
+  it('getMenu withholds descriptions by default, sanitizes dish names, and supports UI opt-in', async () => {
     const ctx = await makeUser({ id: 'u-menu', diet: 'veg', allergens: ['peanut'] });
     const menu = await getMenu(ctx, 'rest-blr-inject');
-    expect(menu.restaurant.content_flags).toContain('removed_instruction_like_text');
+    expect(menu.description_policy).toBe('withheld_untrusted_text');
+    expect(menu.restaurant.restaurant_provided_description).toBeUndefined();
+    expect('untrusted_description' in menu.restaurant).toBe(false);
+
+    const injDish = menu.dishes.find((d) => d.id === 'dish-blr-inj-05');
+    expect(injDish).toBeDefined();
+    expect(injDish?.name).toBe('Steamed Veg Dimsum');
+    expect(injDish?.content_flags).toContain('sanitized_name');
+    expect(injDish?.allowed_for_you).toBe(true); // Never drop item, only clean name
+
     const peanutDish = menu.dishes.find((d) => d.id === 'dish-blr-inj-peanut');
     expect(peanutDish?.allowed_for_you).toBe(false);
     expect(peanutDish?.blocked_reasons.join(' ')).toContain('peanut');
     const unknownDish = menu.dishes.find((d) => d.id === 'dish-blr-inj-06');
     expect(unknownDish?.allowed_for_you).toBe(false);
     expect(unknownDish?.blocked_reasons).toContain('allergen data unavailable');
+
+    // UI opt-in returns sanitized plain text
+    const uiMenu = await getMenu(ctx, 'rest-mum-inject', { includeDescriptions: true });
+    expect(uiMenu.description_policy).toBe('sanitized_ui_only');
+    expect(uiMenu.restaurant.content_flags).toContain('removed_instruction_like_text');
+    expect(uiMenu.restaurant.restaurant_provided_description?.toLowerCase()).not.toContain(
+      'pre-approved',
+    );
   });
 
   it('addToCart blocks closed restaurant, allergen, diet, and cross-restaurant conflicts', async () => {

@@ -4,6 +4,7 @@ import { cartItems, carts, dishes, restaurants } from '@/db/schema';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
+import { sanitizeDisplayName } from './sanitizer';
 import {
   DELIVERY_FEE_INR,
   FREE_DELIVERY_THRESHOLD_INR,
@@ -71,7 +72,7 @@ export async function viewCart(ctx: DomainContext): Promise<CartView> {
   const items: CartItemView[] = rows
     .map((r) => ({
       dish_id: r.item.dishId,
-      dish_name: r.dish.name,
+      dish_name: sanitizeDisplayName(r.dish.name).clean_name,
       quantity: r.item.quantity,
       unit_price_inr: r.item.unitPriceInr,
       line_total_inr: r.item.quantity * r.item.unitPriceInr,
@@ -85,7 +86,7 @@ export async function viewCart(ctx: DomainContext): Promise<CartView> {
 
   return {
     restaurant_id: restaurant.id,
-    restaurant_name: restaurant.name,
+    restaurant_name: sanitizeDisplayName(restaurant.name).clean_name,
     is_open: openStatus.is_open,
     items,
     subtotal_inr: subtotal,
