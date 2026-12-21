@@ -104,6 +104,7 @@ export async function getUsualOrderSuggestion(
     const cleanName = sanitizeDisplayName(d.name).clean_name;
     const compliance = checkDishCompliance(
       {
+        vegType: (d.vegType as 'veg' | 'egg' | 'nonveg') ?? undefined,
         isVeg: d.isVeg,
         isJain: d.isJain,
         containsEgg: d.containsEgg,

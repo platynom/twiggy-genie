@@ -124,6 +124,7 @@ export async function getTimeOfDaySuggestions(
     if (!d.isAvailable) continue;
     const compliance = checkDishCompliance(
       {
+        vegType: (d.vegType as 'veg' | 'egg' | 'nonveg') ?? undefined,
         isVeg: d.isVeg,
         isJain: d.isJain,
         containsEgg: d.containsEgg,
@@ -149,7 +150,7 @@ export async function getTimeOfDaySuggestions(
       score += 2;
     }
 
-    const eta = calculateEtaMinutes(r.prepTimeMin, { lat: r.lat, lng: r.lng }, userCoords);
+    const eta = calculateEtaMinutes(d.prepMinutes, { lat: r.lat, lng: r.lng }, userCoords);
     candidates.push({
       score,
       item: {

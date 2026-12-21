@@ -12,7 +12,7 @@ export const searchRestaurantsInput = {
   max_price: z.number().positive().optional().describe('Maximum dish price in INR (e.g. 350).'),
   min_rating: z.number().min(0).max(5).optional().describe('Minimum restaurant rating from 0 to 5 (e.g. 4.3).'),
   max_eta_minutes: z.number().positive().optional().describe('Maximum estimated delivery time in minutes (prep + travel).'),
-  spice: z.enum(['mild', 'medium', 'spicy', 'extra_spicy']).optional().describe('Spice preference: mild (<=1), medium (1-2), spicy (>=3), extra_spicy (>=4).'),
+  spice: z.enum(['mild', 'medium', 'spicy', 'extra_spicy']).optional().describe('Spice preference on 0-5 scale: mild (<=1), medium (2), spicy (>=3), extra_spicy (>=4).'),
 };
 
 export const searchRestaurantsOutput = {
@@ -28,9 +28,11 @@ export const searchRestaurantsOutput = {
       city: z.string(),
       cuisines: z.array(z.string()),
       rating: z.number(),
+      price_band: z.number(),
       prep_time_min: z.number(),
       eta_minutes: z.number(),
       distance_km: z.number(),
+      open_hours: z.string(),
       is_open: z.boolean(),
       next_open_time: z.string().nullable(),
       compliant_dishes_count: z.number(),
@@ -40,7 +42,10 @@ export const searchRestaurantsOutput = {
         z.object({
           id: z.string(),
           name: z.string(),
+          veg_type: z.string(),
           price_inr: z.number(),
+          prep_minutes: z.number(),
+          rating: z.number(),
           spice_level: z.number(),
           content_flags: z.array(z.string()),
         }),
@@ -51,7 +56,7 @@ export const searchRestaurantsOutput = {
 };
 
 export const getMenuInput = {
-  restaurant_id: z.string().min(1).describe('Restaurant ID returned by search_restaurants (e.g. "rest-blr-spice").'),
+  restaurant_id: z.string().min(1).describe('Restaurant ID returned by search_restaurants (e.g. "R001").'),
 };
 
 export const getMenuOutput = {
@@ -63,8 +68,10 @@ export const getMenuOutput = {
     address: z.string(),
     cuisines: z.array(z.string()),
     rating: z.number(),
+    price_band: z.number(),
     prep_time_min: z.number(),
     eta_minutes: z.number(),
+    open_hours: z.string(),
     is_open: z.boolean(),
     next_open_time: z.string().nullable(),
     content_flags: z.array(z.string()),
@@ -76,7 +83,10 @@ export const getMenuOutput = {
       id: z.string(),
       name: z.string(),
       content_flags: z.array(z.string()),
+      veg_type: z.string(),
       price_inr: z.number(),
+      prep_minutes: z.number(),
+      rating: z.number(),
       category: z.string(),
       is_veg: z.boolean(),
       is_jain: z.boolean(),

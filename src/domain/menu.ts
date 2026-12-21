@@ -19,7 +19,10 @@ export interface MenuDishView {
   id: string;
   name: string;
   content_flags: string[];
+  veg_type: string;
   price_inr: number;
+  prep_minutes: number;
+  rating: number;
   category: string;
   is_veg: boolean;
   is_jain: boolean;
@@ -42,8 +45,10 @@ export interface MenuResponse {
     address: string;
     cuisines: string[];
     rating: number;
+    price_band: number;
     prep_time_min: number;
     eta_minutes: number;
+    open_hours: string;
     is_open: boolean;
     next_open_time: string | null;
     content_flags: string[];
@@ -103,6 +108,7 @@ export async function getMenu(
   const menuDishes: MenuDishView[] = dishRows.map((d) => {
     const compliance = checkDishCompliance(
       {
+        vegType: (d.vegType as 'veg' | 'egg' | 'nonveg') ?? undefined,
         isVeg: d.isVeg,
         isJain: d.isJain,
         containsEgg: d.containsEgg,
@@ -126,7 +132,10 @@ export async function getMenu(
       id: d.id,
       name: dishCleanName.clean_name,
       content_flags: Array.from(dishFlags).sort(),
+      veg_type: d.vegType,
       price_inr: d.priceInr,
+      prep_minutes: d.prepMinutes,
+      rating: d.rating,
       category: d.category,
       is_veg: d.isVeg,
       is_jain: d.isJain,
@@ -155,8 +164,10 @@ export async function getMenu(
     address: r.address,
     cuisines: r.cuisines,
     rating: r.rating,
+    price_band: r.priceBand,
     prep_time_min: r.prepTimeMin,
     eta_minutes: eta.eta_minutes,
+    open_hours: openStatus.open_hours,
     is_open: openStatus.is_open,
     next_open_time: openStatus.next_open_time,
     content_flags: Array.from(restFlags).sort(),

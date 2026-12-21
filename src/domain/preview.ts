@@ -117,6 +117,7 @@ export async function previewOrder(
 
     const compliance = checkDishCompliance(
       {
+        vegType: (row.dish.vegType as 'veg' | 'egg' | 'nonveg') ?? undefined,
         isVeg: row.dish.isVeg,
         isJain: row.dish.isJain,
         containsEgg: row.dish.containsEgg,
@@ -158,8 +159,12 @@ export async function previewOrder(
     ctx.profile.lat !== null && ctx.profile.lng !== null
       ? { lat: ctx.profile.lat, lng: ctx.profile.lng }
       : getStaticCityCentroid(restaurant.city) ?? { lat: restaurant.lat, lng: restaurant.lng };
+  const maxPrepMin =
+    itemRows.length > 0
+      ? Math.max(...itemRows.map((r) => r.dish.prepMinutes))
+      : restaurant.prepTimeMin;
   const eta = calculateEtaMinutes(
-    restaurant.prepTimeMin,
+    maxPrepMin,
     { lat: restaurant.lat, lng: restaurant.lng },
     userCoords,
   );

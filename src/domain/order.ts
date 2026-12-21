@@ -173,6 +173,7 @@ export async function placeOrder(
     }
     const compliance = checkDishCompliance(
       {
+        vegType: (row.dish.vegType as 'veg' | 'egg' | 'nonveg') ?? undefined,
         isVeg: row.dish.isVeg,
         isJain: row.dish.isJain,
         containsEgg: row.dish.containsEgg,
@@ -189,6 +190,11 @@ export async function placeOrder(
       );
     }
   }
+
+  const maxPrepMin =
+    itemRows.length > 0
+      ? Math.max(...itemRows.map((r) => r.dish.prepMinutes))
+      : restaurant.prepTimeMin;
 
   const orderId = `ord-${crypto.randomUUID().slice(0, 12)}`;
   const deliveryAddress = ctx.profile.address || `${ctx.profile.city} City Center`;
@@ -232,7 +238,7 @@ export async function placeOrder(
       previewId: pre.id,
       status: 'PLACED',
       totalInr: pre.totalInr,
-      prepTimeMin: restaurant.prepTimeMin,
+      prepTimeMin: maxPrepMin,
       etaMinutes: pre.etaMinutes,
       deliveryAddress,
       highValueAck: input.high_value_ack === true,
@@ -248,7 +254,7 @@ export async function placeOrder(
     {
       status: 'PLACED',
       placedAt: now,
-      prepTimeMin: restaurant.prepTimeMin,
+      prepTimeMin: maxPrepMin,
       etaMinutes: pre.etaMinutes,
       cancelledAt: null,
     },

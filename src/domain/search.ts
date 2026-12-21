@@ -31,9 +31,11 @@ export interface RestaurantSearchResult {
   city: string;
   cuisines: string[];
   rating: number;
+  price_band: number;
   prep_time_min: number;
   eta_minutes: number;
   distance_km: number;
+  open_hours: string;
   is_open: boolean;
   next_open_time: string | null;
   compliant_dishes_count: number;
@@ -42,7 +44,10 @@ export interface RestaurantSearchResult {
   sample_dishes: Array<{
     id: string;
     name: string;
+    veg_type: string;
     price_inr: number;
+    prep_minutes: number;
+    rating: number;
     spice_level: number;
     content_flags: string[];
   }>;
@@ -56,7 +61,7 @@ function matchesSpice(spiceLevel: number, filter?: SearchInput['spice']): boolea
     case 'mild':
       return spiceLevel <= 1;
     case 'medium':
-      return spiceLevel >= 1 && spiceLevel <= 2;
+      return spiceLevel === 2;
     case 'spicy':
       return spiceLevel >= 3;
     case 'extra_spicy':
@@ -138,17 +143,13 @@ export async function searchRestaurants(
       continue;
     }
 
-    const eta = calculateEtaMinutes(r.prepTimeMin, { lat: r.lat, lng: r.lng }, userCoords);
-    if (input.max_eta_minutes !== undefined && eta.eta_minutes > input.max_eta_minutes) {
-      continue;
-    }
-
     const restDishes = dishesByRest.get(r.id) ?? [];
     const compliantDishes = restDishes.filter(
       (d) =>
         d.isAvailable &&
         checkDishCompliance(
           {
+            vegType: (d.vegType as 'veg' | 'egg' | 'nonveg') ?? undefined,
             isVeg: d.isVeg,
             isJain: d.isJain,
             containsEgg: d.containsEgg,
@@ -176,6 +177,18 @@ export async function searchRestaurants(
       continue;
     }
 
+    // Search ETA uses the fastest-prep matching compliant dish (or restaurant fallback).
+    const prepBasis =
+      matchingDishes.length > 0
+        ? Math.min(...matchingDishes.map((d) => d.prepMinutes))
+        : compliantDishes.length > 0
+          ? Math.min(...compliantDishes.map((d) => d.prepMinutes))
+          : r.prepTimeMin;
+    const eta = calculateEtaMinutes(prepBasis, { lat: r.lat, lng: r.lng }, userCoords);
+    if (input.max_eta_minutes !== undefined && eta.eta_minutes > input.max_eta_minutes) {
+      continue;
+    }
+
     const openStatus = isRestaurantOpen(r, now);
     const cleanName = sanitizeDisplayName(r.name);
     const sanitizedDesc = sanitizeDescription(r.description);
@@ -196,9 +209,11 @@ export async function searchRestaurants(
       city: r.city,
       cuisines: r.cuisines,
       rating: r.rating,
-      prep_time_min: r.prepTimeMin,
+      price_band: r.priceBand,
+      prep_time_min: prepBasis,
       eta_minutes: eta.eta_minutes,
       distance_km: eta.distance_km,
+      open_hours: openStatus.open_hours,
       is_open: openStatus.is_open,
       next_open_time: openStatus.next_open_time,
       compliant_dishes_count: compliantDishes.length,
@@ -209,7 +224,10 @@ export async function searchRestaurants(
         return {
           id: d.id,
           name: dn.clean_name,
+          veg_type: d.vegType,
           price_inr: d.priceInr,
+          prep_minutes: d.prepMinutes,
+          rating: d.rating,
           spice_level: d.spiceLevel,
           content_flags: dn.content_flags,
         };

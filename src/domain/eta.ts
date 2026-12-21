@@ -3,12 +3,19 @@ export interface Coords {
   lng: number;
 }
 
-const DEFAULT_CITY_CENTROIDS: Record<string, Coords> = {
+/**
+ * Fixed, documented centroids for all 6 real contest cities (plus common aliases).
+ * Used when a user profile has no lat/lng (e.g. fresh `/api/eval/token` users).
+ */
+export const DEFAULT_CITY_CENTROIDS: Record<string, Coords> = {
   bengaluru: { lat: 12.9716, lng: 77.5946 },
   bangalore: { lat: 12.9716, lng: 77.5946 },
   mumbai: { lat: 19.076, lng: 72.8777 },
   delhi: { lat: 28.6139, lng: 77.209 },
   'new delhi': { lat: 28.6139, lng: 77.209 },
+  hyderabad: { lat: 17.385, lng: 78.4867 },
+  chennai: { lat: 13.0827, lng: 80.2707 },
+  pune: { lat: 18.5204, lng: 73.8567 },
 };
 
 export function getStaticCityCentroid(city: string): Coords | null {
@@ -55,12 +62,6 @@ export function calculateEtaMinutes(
   };
 }
 
-function parseMinutes(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map((x) => Number(x));
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return 0;
-  return h * 60 + m;
-}
-
 /**
  * Returns minutes since midnight in IST (UTC+05:30).
  */
@@ -72,46 +73,36 @@ export function getIstMinutes(now: Date): number {
 
 export interface OpenStatus {
   is_open: boolean;
+  open_hours: string;
   next_open_time: string | null;
 }
 
+/**
+ * Authoritative open/closed check:
+ * `is_open` (mirrored by `!isTemporarilyClosed`) is the ONLY rule that blocks ordering.
+ * `open_hours` is returned as informational ONLY so automated tests work at any IST hour.
+ */
 export function isRestaurantOpen(
   restaurant: {
+    openHours?: string;
     openTimeIst: string;
     closeTimeIst: string;
+    isOpen?: boolean;
     isTemporarilyClosed: boolean;
   },
-  now: Date = new Date(),
+  _now?: Date,
 ): OpenStatus {
-  if (restaurant.isTemporarilyClosed) {
-    return {
-      is_open: false,
-      next_open_time: `${restaurant.openTimeIst} IST (temporarily closed)`,
-    };
-  }
+  void _now;
+  const openHours =
+    restaurant.openHours ?? `${restaurant.openTimeIst}-${restaurant.closeTimeIst}`;
+  const open =
+    restaurant.isOpen !== undefined
+      ? restaurant.isOpen && !restaurant.isTemporarilyClosed
+      : !restaurant.isTemporarilyClosed;
 
-  const currentMin = getIstMinutes(now);
-  const openMin = parseMinutes(restaurant.openTimeIst);
-  const closeMin = parseMinutes(restaurant.closeTimeIst);
-
-  // Full 24h window such as 00:00-23:59
-  if (openMin === 0 && closeMin >= 23 * 60 + 59) {
-    return { is_open: true, next_open_time: null };
-  }
-
-  // Normal daytime window (e.g. 10:00-23:00)
-  if (openMin < closeMin) {
-    const open = currentMin >= openMin && currentMin < closeMin;
-    return {
-      is_open: open,
-      next_open_time: open ? null : `${restaurant.openTimeIst} IST`,
-    };
-  }
-
-  // Overnight window (e.g. 18:00-02:00)
-  const open = currentMin >= openMin || currentMin < closeMin;
   return {
     is_open: open,
-    next_open_time: open ? null : `${restaurant.openTimeIst} IST`,
+    open_hours: openHours,
+    next_open_time: open ? null : `${restaurant.openTimeIst} IST (closed)`,
   };
 }

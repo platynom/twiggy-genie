@@ -176,6 +176,7 @@ export async function addToCart(
   // Re-check diet + allergen guardrails server-side on EVERY add/update.
   const compliance = checkDishCompliance(
     {
+      vegType: (dish.vegType as 'veg' | 'egg' | 'nonveg') ?? undefined,
       isVeg: dish.isVeg,
       isJain: dish.isJain,
       containsEgg: dish.containsEgg,
