@@ -1,0 +1,195 @@
+import { z } from 'zod';
+
+/**
+ * Zod input AND output raw shapes for all 8 Twiggy MCP tools.
+ * Passed to `McpServer.registerTool(name, { inputSchema, outputSchema }, handler)`.
+ */
+
+export const searchRestaurantsInput = {
+  city: z.string().optional().describe('City to search (defaults to the user profile city).'),
+  query: z.string().optional().describe('Keyword matching restaurant name, cuisine, dish name, or tags (e.g. "biryani", "paneer", "dosa").'),
+  cuisine: z.string().optional().describe('Cuisine substring filter (e.g. "North Indian", "Jain", "Thai").'),
+  max_price: z.number().positive().optional().describe('Maximum dish price in INR (e.g. 350).'),
+  min_rating: z.number().min(0).max(5).optional().describe('Minimum restaurant rating from 0 to 5 (e.g. 4.3).'),
+  max_eta_minutes: z.number().positive().optional().describe('Maximum estimated delivery time in minutes (prep + travel).'),
+  spice: z.enum(['mild', 'medium', 'spicy', 'extra_spicy']).optional().describe('Spice preference: mild (<=1), medium (1-2), spicy (>=3), extra_spicy (>=4).'),
+};
+
+export const searchRestaurantsOutput = {
+  city: z.string(),
+  applied_diet: z.string(),
+  applied_allergens: z.array(z.string()),
+  total_results: z.number(),
+  restaurants: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      city: z.string(),
+      cuisines: z.array(z.string()),
+      rating: z.number(),
+      prep_time_min: z.number(),
+      eta_minutes: z.number(),
+      distance_km: z.number(),
+      is_open: z.boolean(),
+      next_open_time: z.string().nullable(),
+      compliant_dishes_count: z.number(),
+      matching_dishes_count: z.number(),
+      min_compliant_price_inr: z.number().nullable(),
+      sample_dishes: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          price_inr: z.number(),
+          spice_level: z.number(),
+        }),
+      ),
+      untrusted_description: z.string(),
+      content_flags: z.array(z.string()),
+    }),
+  ),
+};
+
+export const getMenuInput = {
+  restaurant_id: z.string().min(1).describe('Restaurant ID returned by search_restaurants (e.g. "rest-blr-spice").'),
+};
+
+export const getMenuOutput = {
+  restaurant: z.object({
+    id: z.string(),
+    name: z.string(),
+    city: z.string(),
+    address: z.string(),
+    cuisines: z.array(z.string()),
+    rating: z.number(),
+    prep_time_min: z.number(),
+    eta_minutes: z.number(),
+    is_open: z.boolean(),
+    next_open_time: z.string().nullable(),
+    untrusted_description: z.string(),
+    content_flags: z.array(z.string()),
+  }),
+  applied_diet: z.string(),
+  applied_allergens: z.array(z.string()),
+  dishes: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      untrusted_description: z.string(),
+      content_flags: z.array(z.string()),
+      price_inr: z.number(),
+      category: z.string(),
+      is_veg: z.boolean(),
+      is_jain: z.boolean(),
+      contains_egg: z.boolean(),
+      spice_level: z.number(),
+      allergens: z.array(z.string()).nullable(),
+      tags: z.array(z.string()),
+      is_available: z.boolean(),
+      allowed_for_you: z.boolean(),
+      blocked_reasons: z.array(z.string()),
+    }),
+  ),
+};
+
+export const cartOutput = {
+  restaurant_id: z.string().nullable(),
+  restaurant_name: z.string().nullable(),
+  is_open: z.boolean().nullable(),
+  items: z.array(
+    z.object({
+      dish_id: z.string(),
+      dish_name: z.string(),
+      quantity: z.number(),
+      unit_price_inr: z.number(),
+      line_total_inr: z.number(),
+    }),
+  ),
+  subtotal_inr: z.number(),
+  delivery_fee_inr: z.number(),
+  total_inr: z.number(),
+  item_count: z.number(),
+};
+
+export const addToCartInput = {
+  dish_id: z.string().min(1).describe('Dish ID from get_menu (pick only dishes with allowed_for_you: true).'),
+  quantity: z.number().int().min(0).max(50).describe('Desired quantity (1-50). Pass 0 to remove the item from the cart.'),
+  replace_cart: z.boolean().optional().describe('Set true ONLY after user confirms clearing an existing cart from a different restaurant.'),
+  mode: z.enum(['set', 'increment']).optional().describe('"set" (default) replaces the item quantity; "increment" adds to the existing quantity.'),
+};
+
+export const viewCartInput = {};
+
+export const previewOrderInput = {};
+
+export const previewOrderOutput = {
+  confirmation_id: z.string(),
+  expires_at: z.string(),
+  restaurant_id: z.string(),
+  restaurant_name: z.string(),
+  items: z.array(
+    z.object({
+      dish_id: z.string(),
+      dish_name: z.string(),
+      quantity: z.number(),
+      unit_price_inr: z.number(),
+      line_total_inr: z.number(),
+      diet_ok: z.boolean(),
+      allergen_ok: z.boolean(),
+    }),
+  ),
+  subtotal_inr: z.number(),
+  delivery_fee_inr: z.number(),
+  total_inr: z.number(),
+  eta_minutes: z.number(),
+  safety_receipt: z.object({
+    all_items_diet_ok: z.boolean(),
+    all_items_allergen_ok: z.boolean(),
+    within_profile_budget: z.boolean(),
+    profile_budget_inr: z.number(),
+    over_2000: z.boolean(),
+    requires_high_value_ack: z.boolean(),
+    warnings: z.array(z.string()),
+  }),
+};
+
+export const orderSummaryOutput = {
+  order_id: z.string(),
+  restaurant_id: z.string(),
+  restaurant_name: z.string(),
+  status: z.enum(['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED']),
+  total_inr: z.number(),
+  eta_minutes: z.number(),
+  elapsed_minutes: z.number(),
+  minutes_remaining: z.number(),
+  delivery_address: z.string(),
+  placed_at: z.string(),
+  items: z.array(
+    z.object({
+      dish_id: z.string(),
+      dish_name: z.string(),
+      quantity: z.number(),
+      unit_price_inr: z.number(),
+      line_total_inr: z.number(),
+    }),
+  ),
+  timeline: z.array(
+    z.object({
+      stage: z.enum(['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED']),
+      at_minute: z.number(),
+      reached: z.boolean(),
+    }),
+  ),
+};
+
+export const placeOrderInput = {
+  confirmation_id: z.string().min(1).describe('Unused, unexpired confirmation_id returned by preview_order for the exact current cart.'),
+  high_value_ack: z.boolean().optional().describe('Required to be true when safety_receipt.requires_high_value_ack is true (order total > ₹2,000), ONLY after the user explicitly confirms the amount.'),
+};
+
+export const trackOrderInput = {
+  order_id: z.string().min(1).describe('Order ID belonging to the authenticated user (e.g. "ord-...").'),
+};
+
+export const cancelOrderInput = {
+  order_id: z.string().min(1).describe('Order ID belonging to the authenticated user. Cancellation is only allowed while status is PLACED or ACCEPTED.'),
+};

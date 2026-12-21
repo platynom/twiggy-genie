@@ -28,3 +28,10 @@ Plain-English guide to every module so the owner can explain the codebase clearl
 - **`src/domain/preview.ts`**: Re-validates the whole cart, emits a `safety_receipt` (budget warnings without blocking; `over_2000`/`requires_high_value_ack`), and stores a 128-bit random `confirmation_id` bound to a SHA-256 `cart_hash` expiring in 10 minutes.
 - **`src/domain/order.ts`**: `placeOrder` validates ownership, expiry, `high_value_ack === true` above ₹2,000, cart hash unchanged, restaurant open, and item compliance; then executes ONE atomic conditional `UPDATE order_previews SET used_at = ... WHERE used_at IS NULL AND expires_at > now RETURNING *` to guarantee single-use. `trackOrder` and `cancelOrder` strictly scope by `user_id` (`ORDER_NOT_FOUND` on cross-user access).
 - **`src/app/api/**`**: Thin REST handlers wrapping `src/domain/*`.
+
+## Phase 4: Remote Stateless MCP Server at `/mcp`
+
+- **`src/mcp/schemas.ts`**: Typed Zod input and output shapes for all 8 required tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`).
+- **`src/mcp/server.ts`**: Creates a fresh per-request `McpServer` bound to one authenticated user (`auth.user.id`). Handlers are thin wrappers around `src/domain/*`, returning both JSON text and `structuredContent` on success, or `{ isError: true, content: [{ type: 'text', text: JSON.stringify({ error_code, message, next_step }) }] }` on error. Tool descriptions double as instructions for external grader LLMs.
+- **`src/app/mcp/route.ts`**: Served at exact path `/mcp` (not `/api/mcp`). Strictly enforces Bearer token auth (`401` with `WWW-Authenticate: Bearer`), instantiates `WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })` for stateless serverless compatibility, adds CORS headers for MCP Inspector, and returns `405` on `GET`/`DELETE`.
+- **`scripts/test-mcp.ts`**: Smoke test using the official `@modelcontextprotocol/sdk` `Client` + `StreamableHTTPClientTransport` to verify auth, `listTools()`, schemas, and the full 8-tool ordering lifecycle.
