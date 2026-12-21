@@ -17,3 +17,14 @@ Plain-English guide to every module so the owner can explain the codebase clearl
 - **`src/app/api/profile/route.ts`**: Reads and updates the authenticated user's delivery address, city (auto-filling city centroid if lat/lng omitted), diet, normalized allergens, and default budget.
 - **`src/app/api/tokens/route.ts`**: Lets logged-in users mint and list MCP bearer tokens (metadata only — raw token is shown once on creation).
 - **`src/app/api/eval/token/route.ts`**: Automated grader entry point. Validates `{ diet, allergens, city, budget }` with Zod, normalizes city case/whitespace against seeded cities (returning `400` with `valid_cities` if unknown), creates a fresh isolated user + profile + bearer token, and returns `{ token, user_id, profile }`.
+
+## Phase 3: Domain Services, Guardrails & Commerce REST API
+
+- **`src/domain/sanitizer.ts`**: Strips prompt-injection phrases (`ignore previous`, `SYSTEM:`, `[Assistant]:`, tool names, discount directives, and URLs) from restaurant/dish descriptions and returns `{ untrusted_description, content_flags }`.
+- **`src/domain/guards.ts`**: Single source of truth for diet (`veg`/`jain`/`eggetarian`/`nonveg`) and allergen checks (with synonym normalization from `allergens.ts`). **Fails closed** when a user has any allergens and a dish's `allergens` field is `null`.
+- **`src/domain/eta.ts` & `src/domain/simulator.ts`**: Pure math helpers — haversine distance ETA (prep + travel + handoff buffer), IST open/closed check (including overnight windows & temporary closures), and deterministic 5-stage order status timeline computed from `now - placed_at` (no cron jobs needed).
+- **`src/domain/search.ts` & `src/domain/menu.ts`**: Structured search with automatic profile diet/allergen filtering and sanitized descriptions; menu marks every dish with `allowed_for_you` and `blocked_reasons`.
+- **`src/domain/cart.ts`**: Enforces single-restaurant carts (`replace_cart` flag), quantity changes (`0` removes), and re-checks diet, allergens, dish availability, and open status on every write.
+- **`src/domain/preview.ts`**: Re-validates the whole cart, emits a `safety_receipt` (budget warnings without blocking; `over_2000`/`requires_high_value_ack`), and stores a 128-bit random `confirmation_id` bound to a SHA-256 `cart_hash` expiring in 10 minutes.
+- **`src/domain/order.ts`**: `placeOrder` validates ownership, expiry, `high_value_ack === true` above ₹2,000, cart hash unchanged, restaurant open, and item compliance; then executes ONE atomic conditional `UPDATE order_previews SET used_at = ... WHERE used_at IS NULL AND expires_at > now RETURNING *` to guarantee single-use. `trackOrder` and `cancelOrder` strictly scope by `user_id` (`ORDER_NOT_FOUND` on cross-user access).
+- **`src/app/api/**`**: Thin REST handlers wrapping `src/domain/*`.

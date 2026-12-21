@@ -10,7 +10,7 @@
 
 - [x] **Phase 1 — Scaffold, schema, migrations, data adapter, synthetic fixture** (verified: 12 restaurants, 80 dishes, 10 intents; idempotent re-seed; real seed fails clearly on empty `data/`)
 - [x] **Phase 2 — Auth, sessions, profile, `/api/eval/token`, core auth REST routes** (verified live: signup/login/logout/profile/tokens + eval token city normalization & unknown-city 400 + SWC WASM Windows fallback via `scripts/next-run.mjs`)
-- [ ] **Phase 3 — Domain services, guardrails, simulator, commerce REST API, vitest unit tests**
+- [x] **Phase 3 — Domain services, guardrails, simulator, commerce REST API, vitest unit tests** (verified: 24/24 tests pass in 3.7s, lint & typecheck green)
 - [ ] **Phase 4 — Remote stateless MCP server at `/mcp` (8 tools, zod input+output schemas) + SDK client test**
 - [ ] **Phase 5 — Red-team suite (`scripts/redteam.ts`, 20 trap scenarios, target 0 violations)**
 - [ ] **Phase 6 — Genie agent + UI (PENDING after Phases 1–5; live LLM keys pending)**

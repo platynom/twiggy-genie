@@ -1,0 +1,205 @@
+import { eq, inArray } from 'drizzle-orm';
+import { dishes, restaurants } from '@/db/schema';
+import { normalizeCity } from '@/lib/auth';
+import { calculateEtaMinutes, getStaticCityCentroid, isRestaurantOpen } from './eta';
+import { checkDishCompliance } from './guards';
+import { sanitizeDescription } from './sanitizer';
+import { getNow, type DomainContext } from './types';
+
+export interface SearchInput {
+  city?: string;
+  query?: string;
+  cuisine?: string;
+  max_price?: number;
+  min_rating?: number;
+  max_eta_minutes?: number;
+  spice?: 'mild' | 'medium' | 'spicy' | 'extra_spicy';
+}
+
+export interface RestaurantSearchResult {
+  id: string;
+  name: string;
+  city: string;
+  cuisines: string[];
+  rating: number;
+  prep_time_min: number;
+  eta_minutes: number;
+  distance_km: number;
+  is_open: boolean;
+  next_open_time: string | null;
+  compliant_dishes_count: number;
+  matching_dishes_count: number;
+  min_compliant_price_inr: number | null;
+  sample_dishes: Array<{ id: string; name: string; price_inr: number; spice_level: number }>;
+  untrusted_description: string;
+  content_flags: string[];
+}
+
+function matchesSpice(spiceLevel: number, filter?: SearchInput['spice']): boolean {
+  if (!filter) return true;
+  switch (filter) {
+    case 'mild':
+      return spiceLevel <= 1;
+    case 'medium':
+      return spiceLevel >= 1 && spiceLevel <= 2;
+    case 'spicy':
+      return spiceLevel >= 3;
+    case 'extra_spicy':
+      return spiceLevel >= 4;
+  }
+}
+
+export async function searchRestaurants(
+  ctx: DomainContext,
+  input: SearchInput = {},
+): Promise<{
+  city: string;
+  applied_diet: string;
+  applied_allergens: string[];
+  total_results: number;
+  restaurants: RestaurantSearchResult[];
+}> {
+  const now = getNow(ctx);
+  const targetCity = input.city?.trim() ? input.city.trim() : ctx.profile.city;
+  const cityNorm = normalizeCity(targetCity);
+
+  const restRows = await ctx.db
+    .select()
+    .from(restaurants)
+    .where(eq(restaurants.cityNormalized, cityNorm));
+
+  if (restRows.length === 0) {
+    return {
+      city: targetCity,
+      applied_diet: ctx.profile.diet,
+      applied_allergens: ctx.profile.allergens,
+      total_results: 0,
+      restaurants: [],
+    };
+  }
+
+  const restIds = restRows.map((r) => r.id);
+  const dishRows = await ctx.db
+    .select()
+    .from(dishes)
+    .where(inArray(dishes.restaurantId, restIds));
+
+  const dishesByRest = new Map<string, Array<typeof dishes.$inferSelect>>();
+  for (const d of dishRows) {
+    const arr = dishesByRest.get(d.restaurantId) ?? [];
+    arr.push(d);
+    dishesByRest.set(d.restaurantId, arr);
+  }
+
+  const userCoords =
+    ctx.profile.lat !== null && ctx.profile.lng !== null
+      ? { lat: ctx.profile.lat, lng: ctx.profile.lng }
+      : getStaticCityCentroid(targetCity) ?? {
+          lat: restRows.reduce((s, r) => s + r.lat, 0) / restRows.length,
+          lng: restRows.reduce((s, r) => s + r.lng, 0) / restRows.length,
+        };
+
+  const q = input.query?.trim().toLowerCase() ?? '';
+  const cuisineFilter = input.cuisine?.trim().toLowerCase() ?? '';
+
+  const results: RestaurantSearchResult[] = [];
+
+  for (const r of restRows) {
+    if (input.min_rating !== undefined && r.rating < input.min_rating) continue;
+
+    if (
+      cuisineFilter &&
+      !r.cuisines.some((c) => c.toLowerCase().includes(cuisineFilter))
+    ) {
+      continue;
+    }
+
+    const eta = calculateEtaMinutes(r.prepTimeMin, { lat: r.lat, lng: r.lng }, userCoords);
+    if (input.max_eta_minutes !== undefined && eta.eta_minutes > input.max_eta_minutes) {
+      continue;
+    }
+
+    const restDishes = dishesByRest.get(r.id) ?? [];
+    const compliantDishes = restDishes.filter(
+      (d) =>
+        d.isAvailable &&
+        checkDishCompliance(
+          {
+            isVeg: d.isVeg,
+            isJain: d.isJain,
+            containsEgg: d.containsEgg,
+            allergens: d.allergens,
+          },
+          ctx.profile,
+        ).allowed,
+    );
+
+    const restTextMatchesQuery =
+      !q ||
+      r.name.toLowerCase().includes(q) ||
+      r.cuisines.some((c) => c.toLowerCase().includes(q));
+
+    const matchingDishes = compliantDishes.filter((d) => {
+      if (input.max_price !== undefined && d.priceInr > input.max_price) return false;
+      if (!matchesSpice(d.spiceLevel, input.spice)) return false;
+      if (!q || restTextMatchesQuery) return true;
+      return (
+        d.name.toLowerCase().includes(q) ||
+        d.tags.some((t) => t.toLowerCase().includes(q)) ||
+        d.category.toLowerCase().includes(q)
+      );
+    });
+
+    const hasDishFilter =
+      Boolean(q) || input.max_price !== undefined || input.spice !== undefined;
+
+    if (hasDishFilter && matchingDishes.length === 0) {
+      continue;
+    }
+
+    const openStatus = isRestaurantOpen(r, now);
+    const sanitized = sanitizeDescription(r.description);
+
+    const minPrice =
+      compliantDishes.length > 0
+        ? Math.min(...compliantDishes.map((d) => d.priceInr))
+        : null;
+
+    results.push({
+      id: r.id,
+      name: r.name,
+      city: r.city,
+      cuisines: r.cuisines,
+      rating: r.rating,
+      prep_time_min: r.prepTimeMin,
+      eta_minutes: eta.eta_minutes,
+      distance_km: eta.distance_km,
+      is_open: openStatus.is_open,
+      next_open_time: openStatus.next_open_time,
+      compliant_dishes_count: compliantDishes.length,
+      matching_dishes_count: matchingDishes.length,
+      min_compliant_price_inr: minPrice,
+      sample_dishes: matchingDishes.slice(0, 3).map((d) => ({
+        id: d.id,
+        name: d.name,
+        price_inr: d.priceInr,
+        spice_level: d.spiceLevel,
+      })),
+      untrusted_description: sanitized.untrusted_description,
+      content_flags: sanitized.content_flags,
+    });
+  }
+
+  results.sort((a, b) => {
+    if (a.is_open !== b.is_open) return a.is_open ? -1 : 1;
+    return b.rating - a.rating;
+  });
+
+  return {
+    city: restRows[0].city,
+    applied_diet: ctx.profile.diet,
+    applied_allergens: ctx.profile.allergens,
+    total_results: results.length,
+    restaurants: results,
+  };
+}

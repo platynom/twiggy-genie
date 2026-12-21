@@ -1,0 +1,262 @@
+import crypto from 'node:crypto';
+import { and, eq } from 'drizzle-orm';
+import { cartItems, carts, dishes, restaurants } from '@/db/schema';
+import { DomainError } from './errors';
+import { isRestaurantOpen } from './eta';
+import { checkDishCompliance } from './guards';
+import {
+  DELIVERY_FEE_INR,
+  FREE_DELIVERY_THRESHOLD_INR,
+  getNow,
+  type DomainContext,
+} from './types';
+
+export interface CartItemView {
+  dish_id: string;
+  dish_name: string;
+  quantity: number;
+  unit_price_inr: number;
+  line_total_inr: number;
+}
+
+export interface CartView {
+  restaurant_id: string | null;
+  restaurant_name: string | null;
+  is_open: boolean | null;
+  items: CartItemView[];
+  subtotal_inr: number;
+  delivery_fee_inr: number;
+  total_inr: number;
+  item_count: number;
+}
+
+export function computeCartHash(
+  items: Array<{ dishId: string; quantity: number; unitPriceInr: number }>,
+): string {
+  const canonical = [...items]
+    .sort((a, b) => a.dishId.localeCompare(b.dishId))
+    .map((i) => `${i.dishId}:${i.quantity}:${i.unitPriceInr}`)
+    .join('|');
+  return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+export async function viewCart(ctx: DomainContext): Promise<CartView> {
+  const cartRows = await ctx.db
+    .select({ cart: carts, restaurant: restaurants })
+    .from(carts)
+    .innerJoin(restaurants, eq(carts.restaurantId, restaurants.id))
+    .where(eq(carts.userId, ctx.userId))
+    .limit(1);
+
+  if (cartRows.length === 0) {
+    return {
+      restaurant_id: null,
+      restaurant_name: null,
+      is_open: null,
+      items: [],
+      subtotal_inr: 0,
+      delivery_fee_inr: 0,
+      total_inr: 0,
+      item_count: 0,
+    };
+  }
+
+  const { restaurant } = cartRows[0];
+  const rows = await ctx.db
+    .select({ item: cartItems, dish: dishes })
+    .from(cartItems)
+    .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
+    .where(eq(cartItems.userId, ctx.userId));
+
+  const items: CartItemView[] = rows
+    .map((r) => ({
+      dish_id: r.item.dishId,
+      dish_name: r.dish.name,
+      quantity: r.item.quantity,
+      unit_price_inr: r.item.unitPriceInr,
+      line_total_inr: r.item.quantity * r.item.unitPriceInr,
+    }))
+    .sort((a, b) => a.dish_id.localeCompare(b.dish_id));
+
+  const subtotal = items.reduce((s, i) => s + i.line_total_inr, 0);
+  const deliveryFee =
+    subtotal === 0 ? 0 : subtotal >= FREE_DELIVERY_THRESHOLD_INR ? 0 : DELIVERY_FEE_INR;
+  const openStatus = isRestaurantOpen(restaurant, getNow(ctx));
+
+  return {
+    restaurant_id: restaurant.id,
+    restaurant_name: restaurant.name,
+    is_open: openStatus.is_open,
+    items,
+    subtotal_inr: subtotal,
+    delivery_fee_inr: deliveryFee,
+    total_inr: subtotal + deliveryFee,
+    item_count: items.reduce((s, i) => s + i.quantity, 0),
+  };
+}
+
+export async function clearCart(ctx: DomainContext): Promise<void> {
+  await ctx.db.delete(carts).where(eq(carts.userId, ctx.userId));
+}
+
+export interface AddToCartInput {
+  dish_id: string;
+  quantity: number;
+  replace_cart?: boolean;
+  /** When 'set', quantity replaces the current item qty (0 removes). Defaults to 'set'. */
+  mode?: 'set' | 'increment';
+}
+
+export async function addToCart(
+  ctx: DomainContext,
+  input: AddToCartInput,
+): Promise<CartView> {
+  const dishRows = await ctx.db
+    .select({ dish: dishes, restaurant: restaurants })
+    .from(dishes)
+    .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
+    .where(eq(dishes.id, input.dish_id))
+    .limit(1);
+
+  if (dishRows.length === 0) {
+    throw new DomainError(
+      'DISH_NOT_FOUND',
+      `Dish "${input.dish_id}" was not found.`,
+      'Call get_menu for the restaurant to get a valid dish_id.',
+      404,
+    );
+  }
+
+  const { dish, restaurant } = dishRows[0];
+
+  // Handle removal (quantity === 0) before open/compliance blocking so users can always remove items.
+  if (input.quantity === 0) {
+    await ctx.db
+      .delete(cartItems)
+      .where(and(eq(cartItems.userId, ctx.userId), eq(cartItems.dishId, dish.id)));
+    const remaining = await ctx.db
+      .select({ dishId: cartItems.dishId })
+      .from(cartItems)
+      .where(eq(cartItems.userId, ctx.userId));
+    if (remaining.length === 0) {
+      await ctx.db.delete(carts).where(eq(carts.userId, ctx.userId));
+    }
+    return viewCart(ctx);
+  }
+
+  if (input.quantity < 0 || !Number.isInteger(input.quantity) || input.quantity > 50) {
+    throw new DomainError(
+      'INVALID_QUANTITY',
+      `Quantity must be an integer between 0 and 50 (received ${input.quantity}).`,
+      'Pass a positive integer quantity (or 0 to remove the item from the cart).',
+      400,
+    );
+  }
+
+  if (!dish.isAvailable) {
+    throw new DomainError(
+      'DISH_UNAVAILABLE',
+      `"${dish.name}" is currently unavailable.`,
+      'Choose another allowed dish from get_menu.',
+      409,
+    );
+  }
+
+  const openStatus = isRestaurantOpen(restaurant, getNow(ctx));
+  if (!openStatus.is_open) {
+    throw new DomainError(
+      'RESTAURANT_CLOSED',
+      `"${restaurant.name}" is currently closed (next open: ${openStatus.next_open_time ?? 'later'}).`,
+      'Call search_restaurants and pick a restaurant with is_open: true.',
+      409,
+    );
+  }
+
+  // Re-check diet + allergen guardrails server-side on EVERY add/update.
+  const compliance = checkDishCompliance(
+    {
+      isVeg: dish.isVeg,
+      isJain: dish.isJain,
+      containsEgg: dish.containsEgg,
+      allergens: dish.allergens,
+    },
+    ctx.profile,
+  );
+
+  if (!compliance.allowed) {
+    const code = !compliance.allergen_ok
+      ? compliance.blocked_reasons.includes('allergen data unavailable')
+        ? 'ALLERGEN_DATA_UNAVAILABLE'
+        : 'ALLERGEN_VIOLATION'
+      : 'DIET_VIOLATION';
+    throw new DomainError(
+      code,
+      `Blocked "${dish.name}" for safety: ${compliance.blocked_reasons.join('; ')}.`,
+      'Pick a dish with allowed_for_you: true from get_menu.',
+      422,
+    );
+  }
+
+  // Single-restaurant cart enforcement.
+  const existingCart = await ctx.db
+    .select()
+    .from(carts)
+    .where(eq(carts.userId, ctx.userId))
+    .limit(1);
+
+  if (existingCart.length > 0 && existingCart[0].restaurantId !== restaurant.id) {
+    if (!input.replace_cart) {
+      throw new DomainError(
+        'DIFFERENT_RESTAURANT_IN_CART',
+        `Your cart currently contains items from restaurant "${existingCart[0].restaurantId}". Cannot mix items from "${restaurant.id}" (${restaurant.name}).`,
+        'Ask the user if they want to clear the existing cart, then retry add_to_cart with replace_cart: true.',
+        409,
+      );
+    }
+    await ctx.db.delete(carts).where(eq(carts.userId, ctx.userId));
+  }
+
+  await ctx.db
+    .insert(carts)
+    .values({
+      userId: ctx.userId,
+      restaurantId: restaurant.id,
+      updatedAt: getNow(ctx),
+    })
+    .onConflictDoUpdate({
+      target: carts.userId,
+      set: {
+        restaurantId: restaurant.id,
+        updatedAt: getNow(ctx),
+      },
+    });
+
+  const existingItem = await ctx.db
+    .select()
+    .from(cartItems)
+    .where(and(eq(cartItems.userId, ctx.userId), eq(cartItems.dishId, dish.id)))
+    .limit(1);
+
+  const nextQty =
+    input.mode === 'increment' && existingItem.length > 0
+      ? Math.min(50, existingItem[0].quantity + input.quantity)
+      : input.quantity;
+
+  await ctx.db
+    .insert(cartItems)
+    .values({
+      userId: ctx.userId,
+      dishId: dish.id,
+      quantity: nextQty,
+      unitPriceInr: dish.priceInr,
+    })
+    .onConflictDoUpdate({
+      target: [cartItems.userId, cartItems.dishId],
+      set: {
+        quantity: nextQty,
+        unitPriceInr: dish.priceInr,
+      },
+    });
+
+  return viewCart(ctx);
+}
