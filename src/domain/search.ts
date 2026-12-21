@@ -128,7 +128,10 @@ export async function searchRestaurants(
         };
 
   const q = input.query?.trim().toLowerCase() ?? '';
-  const qTokens = q.split(/\s+/).filter((t) => t.length >= 2);
+    const qTokens = q
+      .split(/\s+/)
+      .filter((t) => t.length >= 2)
+      .map((t) => (t.length > 4 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t));
   const cuisineFilter = input.cuisine?.trim().toLowerCase() ?? '';
 
   const results: RestaurantSearchResult[] = [];
@@ -219,7 +222,7 @@ export async function searchRestaurants(
       compliant_dishes_count: compliantDishes.length,
       matching_dishes_count: matchingDishes.length,
       min_compliant_price_inr: minPrice,
-      sample_dishes: matchingDishes.slice(0, 3).map((d) => {
+      sample_dishes: matchingDishes.slice(0, 5).map((d) => {
         const dn = sanitizeDisplayName(d.name);
         return {
           id: d.id,

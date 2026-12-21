@@ -512,6 +512,11 @@ async function main() {
       failedChecks,
       note,
     });
+    if (providerMode === 'live') {
+      console.log(
+        `[eval ${idx + 1}/${bundle.intents.length}] id=${intent.id} ${passed ? 'PASS' : 'FAIL'} tools=${totalTools} ${totalLatency}ms 429s=${intent429s} ${note}`,
+      );
+    }
   }
 
   const passedCount = rows.filter((r) => r.passed).length;
