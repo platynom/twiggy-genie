@@ -6,7 +6,7 @@
 
 import crypto from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
-import { cartItems, carts, dishes, restaurants } from '@/db/schema';
+import { cartItems, carts, dishes, profiles, restaurants } from '@/db/schema';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
@@ -95,14 +95,33 @@ export async function viewCart(ctx: DomainContext): Promise<CartView> {
   };
 }
 
+// Lock a stable row even when this user has no cart yet. Concurrent edits and
+// checkout then observe the latest committed cart and dietary profile together.
+export async function withCartTransaction<T>(
+  ctx: DomainContext,
+  work: (locked: DomainContext) => Promise<T>,
+): Promise<T> {
+  return ctx.db.transaction(async (db) => {
+    const [profile] = await db.select().from(profiles)
+      .where(eq(profiles.userId, ctx.userId)).for('update');
+    if (!profile) {
+      throw new DomainError('PROFILE_NOT_FOUND', 'Profile missing.', 'Set up a profile before ordering.', 404);
+    }
+    return work({ ...ctx, db, profile: { ...profile, diet: profile.diet as DomainContext['profile']['diet'] } });
+  });
+}
+
 export async function clearCart(ctx: DomainContext): Promise<void> {
-  await ctx.db.delete(carts).where(eq(carts.userId, ctx.userId));
+  await withCartTransaction(ctx, async ({ db }) => {
+    await db.delete(carts).where(eq(carts.userId, ctx.userId));
+  });
 }
 
 export interface AddToCartInput {
   dish_id: string;
   quantity: number;
   replace_cart?: boolean;
+  replace_dish_id?: string;
   /** When 'set', quantity replaces the current item qty (0 removes). Defaults to 'set'. */
   mode?: 'set' | 'increment';
 }
@@ -111,6 +130,10 @@ export async function addToCart(
   ctx: DomainContext,
   input: AddToCartInput,
 ): Promise<CartView> {
+  return withCartTransaction(ctx, (locked) => updateCart(locked, input));
+}
+
+async function updateCart(ctx: DomainContext, input: AddToCartInput): Promise<CartView> {
   const dishRows = await ctx.db
     .select({ dish: dishes, restaurant: restaurants })
     .from(dishes)
@@ -128,6 +151,11 @@ export async function addToCart(
   }
 
   const { dish, restaurant } = dishRows[0];
+
+  if (input.replace_dish_id && (input.quantity === 0 || input.replace_cart || input.replace_dish_id === dish.id)) {
+    throw new DomainError('INVALID_SWAP', 'A swap needs two different dishes in one cart.',
+      'Use a positive quantity and omit replace_cart.', 400);
+  }
 
   // Handle removal (quantity === 0) before open/compliance blocking so users can always remove items.
   if (input.quantity === 0) {
@@ -237,6 +265,16 @@ export async function addToCart(
     .from(cartItems)
     .where(and(eq(cartItems.userId, ctx.userId), eq(cartItems.dishId, dish.id)))
     .limit(1);
+
+  if (input.replace_dish_id) {
+    const removed = await ctx.db.delete(cartItems)
+      .where(and(eq(cartItems.userId, ctx.userId), eq(cartItems.dishId, input.replace_dish_id)))
+      .returning({ id: cartItems.dishId });
+    if (!removed.length || existingItem.length) {
+      throw new DomainError('INVALID_SWAP', 'The original line is missing or the replacement is already in the cart.',
+        'Call view_cart and choose a different replacement.', 409);
+    }
+  }
 
   const nextQty =
     input.mode === 'increment' && existingItem.length > 0

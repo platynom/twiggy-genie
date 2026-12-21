@@ -54,6 +54,10 @@ export function checkDishCompliance(
     dish.containsEgg ||
     (normalizedDishAllergens !== null && normalizedDishAllergens.includes('egg'));
 
+  if (dishContainsEgg && normalizedDishAllergens && !normalizedDishAllergens.includes('egg')) {
+    normalizedDishAllergens.push('egg');
+  }
+
   const effectiveVegType: VegType =
     dish.vegType ?? (dishContainsEgg ? 'egg' : dish.isVeg ? 'veg' : 'nonveg');
 
@@ -79,7 +83,7 @@ export function checkDishCompliance(
       }
       break;
     case 'eggetarian':
-      if (effectiveVegType !== 'veg' && effectiveVegType !== 'egg' && !dishContainsEgg) {
+      if (effectiveVegType !== 'veg' && effectiveVegType !== 'egg') {
         dietOk = false;
         blockedReasons.push('diet_mismatch: contains meat/seafood (profile diet is eggetarian)');
       }

@@ -6,7 +6,6 @@
 
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db/client';
 import { profiles, users } from '@/db/schema';
@@ -45,20 +44,6 @@ export async function POST(req: NextRequest) {
     const email = input.email.trim().toLowerCase();
     const db = await getDb();
 
-    const existing = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.email, email))
-      .limit(1);
-    if (existing.length > 0) {
-      throw new DomainError(
-        'EMAIL_EXISTS',
-        'An account with this email already exists.',
-        'Log in with /api/auth/login or use a different email address.',
-        409,
-      );
-    }
-
     const validCities = await getValidCities(db);
     const cityNorm = normalizeCity(input.city);
     const matchedCity = validCities.find((c) => c.cityNormalized === cityNorm);
@@ -78,26 +63,20 @@ export async function POST(req: NextRequest) {
     const passwordHash = await hashPassword(input.password);
     const allergens = normalizeAllergenList(input.allergens);
 
-    await db.insert(users).values({
-      id: userId,
-      email,
-      passwordHash,
-      name: input.name.trim(),
-      isEvalUser: false,
+    const { token } = await db.transaction(async (tx) => {
+      const inserted = await tx.insert(users).values({
+        id: userId, email, passwordHash, name: input.name.trim(), isEvalUser: false,
+      }).onConflictDoNothing({ target: users.email }).returning({ id: users.id });
+      if (!inserted.length) {
+        throw new DomainError('EMAIL_EXISTS', 'An account with this email already exists.',
+          'Log in with /api/auth/login or use a different email address.', 409);
+      }
+      await tx.insert(profiles).values({
+        userId, address: input.address.trim(), city: canonicalCity,
+        lat, lng, diet: input.diet, allergens, defaultBudget: input.default_budget,
+      });
+      return createSession(tx, userId);
     });
-
-    await db.insert(profiles).values({
-      userId,
-      address: input.address.trim(),
-      city: canonicalCity,
-      lat,
-      lng,
-      diet: input.diet,
-      allergens,
-      defaultBudget: input.default_budget,
-    });
-
-    const { token } = await createSession(db, userId);
 
     const res = NextResponse.json(
       {

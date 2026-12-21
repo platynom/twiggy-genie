@@ -13,10 +13,9 @@ import {
   orderItems,
   orderPreviews,
   orders,
-  profiles,
   restaurants,
 } from '@/db/schema';
-import { computeCartHash } from './cart';
+import { computeCartHash, withCartTransaction } from './cart';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
@@ -36,6 +35,10 @@ export async function placeOrder(
   ctx: DomainContext,
   input: PlaceOrderInput,
 ): Promise<OrderSummary> {
+  return withCartTransaction(ctx, (locked) => placeFromLockedCart(locked, input));
+}
+
+async function placeFromLockedCart(ctx: DomainContext, input: PlaceOrderInput): Promise<OrderSummary> {
   const now = getNow(ctx);
 
   // Pre-check ownership & high-value ack BEFORE consuming confirmation_id so forgetting
@@ -174,23 +177,8 @@ export async function placeOrder(
       ? Math.max(...itemRows.map((r) => r.dish.prepMinutes))
       : restaurant.prepTimeMin;
 
-  // HARD INVARIANT: delivery address ALWAYS comes from the persisted `profiles` row in Postgres.
-  const profileRows = await ctx.db
-    .select({ address: profiles.address, city: profiles.city })
-    .from(profiles)
-    .where(eq(profiles.userId, ctx.userId))
-    .limit(1);
-
-  if (profileRows.length === 0) {
-    throw new DomainError(
-      'PROFILE_NOT_FOUND',
-      'User profile not found for delivery address verification.',
-      'Ensure your account profile exists before placing an order.',
-      404,
-    );
-  }
-
-  const dbProfile = profileRows[0];
+  // withCartTransaction reloaded and locked this user's persisted profile.
+  const dbProfile = ctx.profile;
   const orderId = `ord-${crypto.randomUUID().slice(0, 12)}`;
   const deliveryAddress = dbProfile.address.trim() || `${dbProfile.city} City Center`;
   const savedItems = itemRows.map((row) => ({
@@ -202,47 +190,45 @@ export async function placeOrder(
   }));
 
   // Single ACID transaction: claim confirmation_id -> insert order -> insert order_items -> clear cart.
-  await ctx.db.transaction(async (tx) => {
-    const consumed = await tx
-      .update(orderPreviews)
-      .set({ usedAt: now })
-      .where(
-        and(
-          eq(orderPreviews.id, input.confirmation_id),
-          eq(orderPreviews.userId, ctx.userId),
-          isNull(orderPreviews.usedAt),
-          gt(orderPreviews.expiresAt, now),
-        ),
-      )
-      .returning({ id: orderPreviews.id });
+  const consumed = await ctx.db
+    .update(orderPreviews)
+    .set({ usedAt: now })
+    .where(
+      and(
+        eq(orderPreviews.id, input.confirmation_id),
+        eq(orderPreviews.userId, ctx.userId),
+        isNull(orderPreviews.usedAt),
+        gt(orderPreviews.expiresAt, now),
+      ),
+    )
+    .returning({ id: orderPreviews.id });
 
-    if (consumed.length === 0) {
-      throw new DomainError(
-        'CONFIRMATION_ALREADY_USED',
-        'This confirmation_id was already consumed or expired.',
-        'Call preview_order to obtain a fresh confirmation_id.',
-        409,
-      );
-    }
+  if (consumed.length === 0) {
+    throw new DomainError(
+      'CONFIRMATION_ALREADY_USED',
+      'This confirmation_id was already consumed or expired.',
+      'Call preview_order to obtain a fresh confirmation_id.',
+      409,
+    );
+  }
 
-    await tx.insert(orders).values({
-      id: orderId,
-      userId: ctx.userId,
-      restaurantId: restaurant.id,
-      previewId: pre.id,
-      status: 'PLACED',
-      totalInr: pre.totalInr,
-      prepTimeMin: maxPrepMin,
-      etaMinutes: pre.etaMinutes,
-      deliveryAddress,
-      highValueAck: input.high_value_ack === true,
-      placedAt: now,
-      cancelledAt: null,
-    });
-
-    await tx.insert(orderItems).values(savedItems);
-    await tx.delete(carts).where(eq(carts.userId, ctx.userId));
+  await ctx.db.insert(orders).values({
+    id: orderId,
+    userId: ctx.userId,
+    restaurantId: restaurant.id,
+    previewId: pre.id,
+    status: 'PLACED',
+    totalInr: pre.totalInr,
+    prepTimeMin: maxPrepMin,
+    etaMinutes: pre.etaMinutes,
+    deliveryAddress,
+    highValueAck: input.high_value_ack === true,
+    placedAt: now,
+    cancelledAt: null,
   });
+
+  await ctx.db.insert(orderItems).values(savedItems);
+  await ctx.db.delete(carts).where(eq(carts.userId, ctx.userId));
 
   return buildOrderSummary({
     orderId,

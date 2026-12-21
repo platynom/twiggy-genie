@@ -28,6 +28,7 @@ export interface MenuDishView {
   veg_type: string;
   price_inr: number;
   prep_minutes: number;
+  eta_minutes: number;
   rating: number;
   category: string;
   is_veg: boolean;
@@ -141,6 +142,7 @@ export async function getMenu(
       veg_type: d.vegType,
       price_inr: d.priceInr,
       prep_minutes: d.prepMinutes,
+      eta_minutes: d.prepMinutes + eta.travel_min,
       rating: d.rating,
       category: d.category,
       is_veg: d.isVeg,

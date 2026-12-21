@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { cartItems, carts, dishes, orderPreviews, restaurants } from '@/db/schema';
-import { computeCartHash } from './cart';
+import { computeCartHash, withCartTransaction } from './cart';
 import { DomainError } from './errors';
 import { calculateEtaMinutes, getStaticCityCentroid, isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
@@ -60,6 +60,10 @@ export async function previewOrder(
   ctx: DomainContext,
   opts?: { ttlMsOverride?: number },
 ): Promise<PreviewOrderResponse> {
+  return withCartTransaction(ctx, (locked) => createPreview(locked, opts));
+}
+
+async function createPreview(ctx: DomainContext, opts?: { ttlMsOverride?: number }): Promise<PreviewOrderResponse> {
   const now = getNow(ctx);
 
   const cartRows = await ctx.db

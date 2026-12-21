@@ -1,5 +1,5 @@
 /**
- * What: GET/PATCH /api/profile routes for reading and updating dietary profile.
+ * What: GET/PUT /api/profile routes for reading and updating dietary profile.
  * Why: Normalizes allergens, fills city centroids, and updates delivery address.
  * Called by: src/app/profile/page.tsx, src/app/chat/page.tsx.
  */
@@ -86,7 +86,10 @@ export async function PUT(req: NextRequest) {
       const cityNorm = normalizeCity(input.city);
       const matched = validCities.find((c) => c.cityNormalized === cityNorm);
       nextCity = matched ? matched.city : input.city.trim();
-      if (input.lat === undefined && input.lng === undefined && matched) {
+      if (!matched && input.lat === undefined && input.lng === undefined) {
+        nextLat = null;
+        nextLng = null;
+      } else if (input.lat === undefined && input.lng === undefined && matched) {
         const centroid = await getCityCentroidFromDb(db, matched.cityNormalized);
         if (centroid) {
           nextLat = centroid.lat;

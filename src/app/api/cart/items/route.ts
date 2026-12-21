@@ -17,6 +17,7 @@ export const dynamic = 'force-dynamic';
 const addItemSchema = z.object({
   dish_id: z.string().min(1),
   quantity: z.number().int().min(0).max(50),
+  replace_dish_id: z.string().min(1).optional(),
   replace_cart: z.boolean().optional(),
   mode: z.enum(['set', 'increment']).optional(),
 });

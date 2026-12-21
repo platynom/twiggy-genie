@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadDataset } from '@/data/adapter';
 import { createDb, type AppDb, type DbHandle } from '@/db/client';
@@ -342,5 +343,56 @@ describe('domain commerce & guardrails (in-memory PGlite)', () => {
       if (prevFlag === undefined) delete process.env.ALLOW_TEST_TTL_OVERRIDE;
       else process.env.ALLOW_TEST_TTL_OVERRIDE = prevFlag;
     }
+  });
+});
+
+describe('cart consistency across clients', () => {
+  it('serializes increments and permits one checkout across two valid previews', async () => {
+    const ctx = await makeUser({ id: 'concurrent' });
+    await Promise.all([1, 2].map(quantity => addToCart(ctx, {
+      dish_id: 'dish-blr-sp-01', quantity, mode: 'increment',
+    })));
+    expect((await viewCart(ctx)).items[0].quantity).toBe(3);
+    const previews = await Promise.all([previewOrder(ctx), previewOrder(ctx)]);
+    const orders = await Promise.allSettled(previews.map(({ confirmation_id }) => placeOrder(ctx, { confirmation_id })));
+    expect(orders.filter(o => o.status === 'fulfilled')).toHaveLength(1);
+    expect((await viewCart(ctx)).items).toHaveLength(0);
+  });
+
+  it('checks the persisted allergy profile even when a client still has old values', async () => {
+    const ctx = await makeUser({ id: 'changed-allergy' });
+    await addToCart(ctx, { dish_id: 'dish-blr-sp-01', quantity: 1 });
+    const { confirmation_id } = await previewOrder(ctx);
+    await db.update(profiles).set({ allergens: ['dairy'] }).where(eq(profiles.userId, ctx.userId));
+    await expect(placeOrder(ctx, { confirmation_id })).rejects.toMatchObject({ errorCode: 'ALLERGEN_VIOLATION' });
+    expect((await viewCart(ctx)).items).toHaveLength(1);
+  });
+
+  it('preserves other lines on a swap and the entire cart on a failed swap', async () => {
+    const ctx = await makeUser({ id: 'swap', allergens: ['peanut'] });
+    const replace_dish_id = 'dish-blr-sp-09';
+    await addToCart(ctx, { dish_id: replace_dish_id, quantity: 2 });
+    const before = await addToCart(ctx, { dish_id: 'dish-blr-sp-08', quantity: 1 });
+    await expect(addToCart(ctx, { replace_dish_id, dish_id: 'dish-blr-sp-04', quantity: 2 }))
+      .rejects.toMatchObject({ errorCode: 'ALLERGEN_VIOLATION' });
+    expect(await viewCart(ctx)).toEqual(before);
+    const after = await addToCart(ctx, { replace_dish_id, dish_id: 'dish-blr-sp-01', quantity: 2 });
+    expect(after.items.map(i => i.dish_id).sort()).toEqual(['dish-blr-sp-01', 'dish-blr-sp-08']);
+    expect(after.total_inr).toBe(630);
+  });
+
+  it('uses the individual dish ETA and honours a one-off veg filter for a nonveg user', async () => {
+    const ctx = await makeUser({ id: 'meal-filter', diet: 'nonveg' });
+    const menu = await getMenu(ctx, 'rest-blr-spice');
+    const limit = Math.min(...menu.dishes.filter(d => d.veg_type === 'veg').map(d => d.eta_minutes));
+    const results = await searchRestaurants(ctx, { veg_only: true, max_eta_minutes: limit });
+    const sample = results.restaurants.find(r => r.id === menu.restaurant.id)!.sample_dishes;
+    expect(sample.length).toBeGreaterThan(0);
+    for (const d of results.restaurants.flatMap(r => r.sample_dishes)) {
+      expect(d.veg_type).toBe('veg');
+      expect(d.eta_minutes).toBeLessThanOrEqual(limit);
+    }
+    await addToCart(ctx, { dish_id: sample[0].id, quantity: 1 });
+    expect((await previewOrder(ctx)).eta_minutes).toBe(sample[0].eta_minutes);
   });
 });

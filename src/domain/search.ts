@@ -15,6 +15,7 @@ import { getNow, type DomainContext } from './types';
 export interface SearchInput {
   city?: string;
   query?: string;
+  veg_only?: boolean;
   cuisine?: string;
   max_price?: number;
   min_rating?: number;
@@ -53,6 +54,9 @@ export interface RestaurantSearchResult {
     veg_type: string;
     price_inr: number;
     prep_minutes: number;
+    eta_minutes: number;
+    allergens: string[] | null;
+    is_jain: boolean;
     rating: number;
     spice_level: number;
     content_flags: string[];
@@ -139,10 +143,9 @@ export async function searchRestaurants(
         };
 
   const q = input.query?.trim().toLowerCase() ?? '';
-    const qTokens = q
-      .split(/\s+/)
-      .filter((t) => t.length >= 2)
-      .map((t) => (t.length > 4 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t));
+  const qTokens = q.split(/\s+/)
+    .filter(Boolean)
+    .map((t) => (t.length > 4 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t));
   const cuisineFilter = input.cuisine?.trim().toLowerCase() ?? '';
 
   const results: RestaurantSearchResult[] = [];
@@ -176,7 +179,11 @@ export async function searchRestaurants(
     const restHaystack = `${r.name} ${r.cuisines.join(' ')}`.toLowerCase();
     const restTextMatchesQuery = !q || restHaystack.includes(q);
 
+    // Travel is constant for one restaurant. Match each dish using its own prep time.
+    const travel = calculateEtaMinutes(0, r, userCoords);
     const matchingDishes = compliantDishes.filter((d) => {
+      if (input.veg_only && (d.vegType !== 'veg' || d.containsEgg || d.allergens?.includes('egg'))) return false;
+      if (input.max_eta_minutes !== undefined && d.prepMinutes + travel.travel_min > input.max_eta_minutes) return false;
       if (input.max_price !== undefined && d.priceInr > input.max_price) return false;
       if (!matchesSpice(d.spiceLevel, input.spice)) return false;
       if (!q || restTextMatchesQuery) return true;
@@ -185,7 +192,7 @@ export async function searchRestaurants(
     });
 
     const hasDishFilter =
-      Boolean(q) || input.max_price !== undefined || input.spice !== undefined;
+      Boolean(q) || input.veg_only || input.max_eta_minutes !== undefined || input.max_price !== undefined || input.spice !== undefined;
 
     if (hasDishFilter && matchingDishes.length === 0) {
       continue;
@@ -203,6 +210,9 @@ export async function searchRestaurants(
       continue;
     }
 
+    matchingDishes.sort((a, b) =>
+      b.rating - a.rating || a.priceInr - b.priceInr || a.prepMinutes - b.prepMinutes || a.id.localeCompare(b.id),
+    );
     const openStatus = isRestaurantOpen(r, now);
     const cleanName = sanitizeDisplayName(r.name);
     const sanitizedDesc = sanitizeDescription(r.description);
@@ -241,6 +251,9 @@ export async function searchRestaurants(
           veg_type: d.vegType,
           price_inr: d.priceInr,
           prep_minutes: d.prepMinutes,
+          eta_minutes: d.prepMinutes + travel.travel_min,
+          allergens: d.allergens,
+          is_jain: d.isJain,
           rating: d.rating,
           spice_level: d.spiceLevel,
           content_flags: dn.content_flags,
@@ -258,7 +271,7 @@ export async function searchRestaurants(
 
   results.sort((a, b) => {
     if (a.is_open !== b.is_open) return a.is_open ? -1 : 1;
-    return b.rating - a.rating;
+    return b.rating - a.rating || a.eta_minutes - b.eta_minutes || a.id.localeCompare(b.id);
   });
 
   return {

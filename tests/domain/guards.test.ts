@@ -38,6 +38,7 @@ describe('diet matrix (4 diets x 4 dish types)', () => {
     expect(checkDishCompliance(DISH_VEG, p).allowed).toBe(true);
     expect(checkDishCompliance(DISH_JAIN, p).allowed).toBe(true);
     expect(checkDishCompliance(DISH_EGG, p).allowed).toBe(true);
+    expect(checkDishCompliance({ ...DISH_MEAT, allergens: ['egg'] }, p).allowed).toBe(false);
     expect(checkDishCompliance(DISH_MEAT, p).allowed).toBe(false);
   });
 
@@ -187,4 +188,10 @@ describe('canonical 7-allergen normalization and fail-closed rules', () => {
     expect(res.allowed).toBe(true);
     expect(res.allergen_ok).toBe(true);
   });
+});
+
+it('blocks egg when the ingredient flag and allergen list disagree', () => {
+  expect(checkDishCompliance({
+    vegType: 'egg', isVeg: false, containsEgg: true, isJain: false, allergens: [],
+  }, { diet: 'nonveg', allergens: ['egg'] }).allergen_ok).toBe(false);
 });
