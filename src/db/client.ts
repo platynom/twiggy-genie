@@ -1,12 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
-import { neon } from '@neondatabase/serverless';
-import { drizzle as drizzleNeon, type NeonHttpDatabase } from 'drizzle-orm/neon-http';
-import { drizzle as drizzlePglite, type PgliteDatabase } from 'drizzle-orm/pglite';
+import { Pool } from '@neondatabase/serverless';
+import { drizzle as drizzleNeon } from 'drizzle-orm/neon-serverless';
+import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
+import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
 import * as schema from './schema';
 
-export type AppDb = PgliteDatabase<typeof schema> | NeonHttpDatabase<typeof schema>;
+/**
+ * Shared Postgres database type usable with both PGlite (local/tests) and
+ * Neon `neon-serverless` Pool (production). Both support interactive SQL
+ * transactions via `.transaction(...)`.
+ */
+export type AppDb = PgDatabase<PgQueryResultHKT, typeof schema>;
 
 export interface DbHandle {
   db: AppDb;
@@ -14,12 +20,20 @@ export interface DbHandle {
   kind: 'pglite' | 'neon';
 }
 
+export function extractRows<T>(res: unknown): T[] {
+  if (Array.isArray(res)) return res as T[];
+  if (res && typeof res === 'object' && 'rows' in res) {
+    const rows = (res as { rows?: unknown }).rows;
+    if (Array.isArray(rows)) return rows as T[];
+  }
+  return [];
+}
+
 const MIGRATIONS_DIR = path.resolve(process.cwd(), 'drizzle');
 
 /**
  * Applies SQL statements in `drizzle/*.sql` directly.
- * Safe to call repeatedly (uses CREATE TABLE/INDEX IF NOT EXISTS fallback on first boot
- * and records applied files in `__twiggy_migrations`).
+ * Safe to call repeatedly; records applied files in `__twiggy_migrations`.
  */
 export async function ensureMigrated(db: AppDb): Promise<void> {
   if (!fs.existsSync(MIGRATIONS_DIR)) {
@@ -32,19 +46,15 @@ export async function ensureMigrated(db: AppDb): Promise<void> {
 
   if (sqlFiles.length === 0) return;
 
-  // Use raw execute on the underlying client/db for multi-statement DDL.
-  const executor = db as PgliteDatabase<typeof schema>;
-  await executor.execute(`
+  await db.execute(`
     CREATE TABLE IF NOT EXISTS "__twiggy_migrations" (
       "name" text PRIMARY KEY,
       "applied_at" timestamptz NOT NULL DEFAULT now()
     );
   `);
 
-  const appliedRes = await executor.execute(`SELECT "name" FROM "__twiggy_migrations"`);
-  const applied = new Set(
-    (appliedRes.rows as Array<{ name: string }>).map((r) => r.name),
-  );
+  const appliedRes = await db.execute(`SELECT "name" FROM "__twiggy_migrations"`);
+  const applied = new Set(extractRows<{ name: string }>(appliedRes).map((r) => r.name));
 
   for (const file of sqlFiles) {
     if (applied.has(file)) continue;
@@ -55,10 +65,10 @@ export async function ensureMigrated(db: AppDb): Promise<void> {
       .filter(Boolean);
 
     for (const stmt of statements) {
-      await executor.execute(stmt);
+      await db.execute(stmt);
     }
     const escaped = file.replace(/'/g, "''");
-    await executor.execute(
+    await db.execute(
       `INSERT INTO "__twiggy_migrations" ("name") VALUES ('${escaped}') ON CONFLICT DO NOTHING`,
     );
   }
@@ -73,8 +83,9 @@ export async function createDb(opts?: {
   const shouldMigrate = opts?.migrate ?? true;
 
   if (databaseUrl && databaseUrl.trim().length > 0) {
-    const sqlClient = neon(databaseUrl.trim());
-    const db = drizzleNeon(sqlClient, { schema });
+    // Use neon-serverless Pool (WebSocket) so full ACID transactions work in production.
+    const pool = new Pool({ connectionString: databaseUrl.trim() });
+    const db: AppDb = drizzleNeon(pool, { schema });
     if (shouldMigrate) {
       await ensureMigrated(db);
     }
@@ -82,7 +93,7 @@ export async function createDb(opts?: {
       db,
       kind: 'neon',
       close: async () => {
-        // Neon HTTP driver is stateless; nothing to close.
+        await pool.end();
       },
     };
   }
@@ -91,7 +102,7 @@ export async function createDb(opts?: {
   const client =
     dataDir === 'memory://' ? new PGlite() : new PGlite(path.resolve(process.cwd(), dataDir));
   await client.waitReady;
-  const db = drizzlePglite(client, { schema });
+  const db: AppDb = drizzlePglite(client, { schema });
 
   if (shouldMigrate) {
     await ensureMigrated(db);

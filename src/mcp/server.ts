@@ -37,11 +37,20 @@ function errResult(err: unknown) {
   };
 }
 
+export interface McpServerOptions {
+  /** Test-only preview TTL override (strictly ignored when NODE_ENV === 'production'). */
+  testPreviewTtlMs?: number;
+}
+
 /**
  * Creates a stateless per-request McpServer scoped strictly to `auth.user.id`.
  * All business rules and safety guardrails live in `src/domain/*`.
  */
-export function createMcpServer(auth: AuthContext, db: AppDb): McpServer {
+export function createMcpServer(
+  auth: AuthContext,
+  db: AppDb,
+  opts?: McpServerOptions,
+): McpServer {
   const server = new McpServer({
     name: 'twiggy-genie-mcp',
     version: '0.1.0',
@@ -155,7 +164,7 @@ export function createMcpServer(auth: AuthContext, db: AppDb): McpServer {
     },
     async () => {
       try {
-        const result = await previewOrder(ctx);
+        const result = await previewOrder(ctx, { ttlMsOverride: opts?.testPreviewTtlMs });
         return okResult(result);
       } catch (err) {
         return errResult(err);

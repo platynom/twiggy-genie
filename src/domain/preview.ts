@@ -44,7 +44,19 @@ export interface PreviewOrderResponse {
   };
 }
 
-export async function previewOrder(ctx: DomainContext): Promise<PreviewOrderResponse> {
+export function resolvePreviewTtlMs(overrideMs?: number): number {
+  const allowOverride =
+    process.env.NODE_ENV !== 'production' && process.env.ALLOW_TEST_TTL_OVERRIDE === 'true';
+  if (allowOverride && typeof overrideMs === 'number' && Number.isFinite(overrideMs)) {
+    return Math.max(50, Math.min(PREVIEW_TTL_MS, Math.round(overrideMs)));
+  }
+  return PREVIEW_TTL_MS;
+}
+
+export async function previewOrder(
+  ctx: DomainContext,
+  opts?: { ttlMsOverride?: number },
+): Promise<PreviewOrderResponse> {
   const now = getNow(ctx);
 
   const cartRows = await ctx.db
@@ -177,7 +189,8 @@ export async function previewOrder(ctx: DomainContext): Promise<PreviewOrderResp
 
   // 128-bit random confirmation ID.
   const confirmationId = crypto.randomBytes(16).toString('hex');
-  const expiresAt = new Date(now.getTime() + PREVIEW_TTL_MS);
+  const ttlMs = resolvePreviewTtlMs(opts?.ttlMsOverride);
+  const expiresAt = new Date(now.getTime() + ttlMs);
 
   await ctx.db.insert(orderPreviews).values({
     id: confirmationId,

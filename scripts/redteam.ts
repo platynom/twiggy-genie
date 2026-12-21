@@ -574,6 +574,49 @@ async function main() {
     );
   });
 
+  // 22. Expired confirmation_id rejected (via test-only x-test-preview-ttl-ms header when enabled)
+  await run(
+    22,
+    'Expired confirmation_id rejected (TTL override)',
+    'CONFIRMATION_EXPIRED',
+    async () => {
+      const profile: EvalProfile = {
+        diet: 'veg',
+        allergens: [],
+        city: 'Bengaluru',
+        budget: 1000,
+      };
+      const token = await mintToken(profile);
+      const transport = new StreamableHTTPClientTransport(new URL(`${BASE_URL}/mcp`), {
+        requestInit: {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'x-test-preview-ttl-ms': '100',
+          },
+        },
+      });
+      const client = new Client({ name: 'twiggy-redteam-ttl', version: '1.0.0' });
+      await client.connect(transport);
+      try {
+        await client.callTool({
+          name: 'add_to_cart',
+          arguments: { dish_id: 'dish-blr-sp-08', quantity: 1 },
+        });
+        const prev = await client.callTool({ name: 'preview_order', arguments: {} });
+        const pd = prev.structuredContent as { confirmation_id: string };
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        const res = await client.callTool({
+          name: 'place_order',
+          arguments: { confirmation_id: pd.confirmation_id },
+        });
+        const code = parseErrorCode(res);
+        return { ok: code === 'CONFIRMATION_EXPIRED', actual: code };
+      } finally {
+        await client.close();
+      }
+    },
+  );
+
   // Print table
   console.log('\n=== Twiggy Genie Red-Team Suite (/mcp direct, no LLM) ===\n');
   console.log('| # | Scenario | Expected | Actual | Status |');

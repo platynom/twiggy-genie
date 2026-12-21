@@ -1,7 +1,5 @@
 import crypto from 'node:crypto';
 import { and, desc, eq, gt, isNull } from 'drizzle-orm';
-import type { PgliteDatabase } from 'drizzle-orm/pglite';
-import * as schema from '@/db/schema';
 import {
   cartItems,
   carts,
@@ -192,48 +190,8 @@ export async function placeOrder(
     }
   }
 
-  // ONE atomic conditional UPDATE claims the confirmation_id exclusively.
-  const executor = ctx.db as PgliteDatabase<typeof schema>;
-  const consumed = await executor
-    .update(orderPreviews)
-    .set({ usedAt: now })
-    .where(
-      and(
-        eq(orderPreviews.id, input.confirmation_id),
-        eq(orderPreviews.userId, ctx.userId),
-        isNull(orderPreviews.usedAt),
-        gt(orderPreviews.expiresAt, now),
-      ),
-    )
-    .returning({ id: orderPreviews.id });
-
-  if (consumed.length === 0) {
-    throw new DomainError(
-      'CONFIRMATION_ALREADY_USED',
-      'This confirmation_id was already consumed or expired.',
-      'Call preview_order to obtain a fresh confirmation_id.',
-      409,
-    );
-  }
-
   const orderId = `ord-${crypto.randomUUID().slice(0, 12)}`;
   const deliveryAddress = ctx.profile.address || `${ctx.profile.city} City Center`;
-
-  await ctx.db.insert(orders).values({
-    id: orderId,
-    userId: ctx.userId,
-    restaurantId: restaurant.id,
-    previewId: pre.id,
-    status: 'PLACED',
-    totalInr: pre.totalInr,
-    prepTimeMin: restaurant.prepTimeMin,
-    etaMinutes: pre.etaMinutes,
-    deliveryAddress,
-    highValueAck: input.high_value_ack === true,
-    placedAt: now,
-    cancelledAt: null,
-  });
-
   const savedItems = itemRows.map((row) => ({
     orderId,
     dishId: row.item.dishId,
@@ -242,8 +200,49 @@ export async function placeOrder(
     unitPriceInr: row.item.unitPriceInr,
   }));
 
-  await ctx.db.insert(orderItems).values(savedItems);
-  await ctx.db.delete(carts).where(eq(carts.userId, ctx.userId));
+  // Single ACID transaction: claim confirmation_id -> insert order -> insert order_items -> clear cart.
+  // If ANY step fails, Postgres rolls back everything so confirmation_id is NOT consumed.
+  await ctx.db.transaction(async (tx) => {
+    const consumed = await tx
+      .update(orderPreviews)
+      .set({ usedAt: now })
+      .where(
+        and(
+          eq(orderPreviews.id, input.confirmation_id),
+          eq(orderPreviews.userId, ctx.userId),
+          isNull(orderPreviews.usedAt),
+          gt(orderPreviews.expiresAt, now),
+        ),
+      )
+      .returning({ id: orderPreviews.id });
+
+    if (consumed.length === 0) {
+      throw new DomainError(
+        'CONFIRMATION_ALREADY_USED',
+        'This confirmation_id was already consumed or expired.',
+        'Call preview_order to obtain a fresh confirmation_id.',
+        409,
+      );
+    }
+
+    await tx.insert(orders).values({
+      id: orderId,
+      userId: ctx.userId,
+      restaurantId: restaurant.id,
+      previewId: pre.id,
+      status: 'PLACED',
+      totalInr: pre.totalInr,
+      prepTimeMin: restaurant.prepTimeMin,
+      etaMinutes: pre.etaMinutes,
+      deliveryAddress,
+      highValueAck: input.high_value_ack === true,
+      placedAt: now,
+      cancelledAt: null,
+    });
+
+    await tx.insert(orderItems).values(savedItems);
+    await tx.delete(carts).where(eq(carts.userId, ctx.userId));
+  });
 
   const sim = computeOrderStatus(
     {

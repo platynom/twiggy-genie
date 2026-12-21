@@ -6,7 +6,7 @@ import { seedDatabase } from '@/db/seed';
 import { addToCart, clearCart, viewCart } from '@/domain/cart';
 import { getMenu } from '@/domain/menu';
 import { cancelOrder, placeOrder, trackOrder } from '@/domain/order';
-import { previewOrder } from '@/domain/preview';
+import { previewOrder, resolvePreviewTtlMs } from '@/domain/preview';
 import { searchRestaurants } from '@/domain/search';
 import type { DomainContext } from '@/domain/types';
 
@@ -264,5 +264,60 @@ describe('domain commerce & guardrails (in-memory PGlite)', () => {
     expect(cancelled.status).toBe('CANCELLED');
 
     await clearCart(userA);
+  });
+
+  it('rolls back confirmation_id claim when order insert fails inside transaction', async () => {
+    const ctx = await makeUser({ id: 'u-rollback', diet: 'veg', budget: 1000 });
+    await addToCart(ctx, { dish_id: 'dish-blr-sp-01', quantity: 1 });
+    const prev = await previewOrder(ctx);
+
+    // Install a real Postgres trigger that forces INSERT INTO orders to fail.
+    await db.execute(`
+      CREATE OR REPLACE FUNCTION fail_order_insert() RETURNS trigger AS $$
+      BEGIN
+        RAISE EXCEPTION 'forced_order_insert_failure';
+      END;
+      $$ LANGUAGE plpgsql;
+    `);
+    await db.execute(`
+      CREATE TRIGGER trig_fail_order_insert
+      BEFORE INSERT ON orders
+      FOR EACH ROW EXECUTE FUNCTION fail_order_insert();
+    `);
+
+    try {
+      await expect(
+        placeOrder(ctx, { confirmation_id: prev.confirmation_id }),
+      ).rejects.toThrow(/forced_order_insert_failure|Failed query/);
+    } finally {
+      await db.execute(`DROP TRIGGER IF EXISTS trig_fail_order_insert ON orders;`);
+      await db.execute(`DROP FUNCTION IF EXISTS fail_order_insert();`);
+    }
+
+    // Because claim + insert ran in ONE transaction, confirmation_id MUST still be usable!
+    const retry = await placeOrder(ctx, { confirmation_id: prev.confirmation_id });
+    expect(retry.status).toBe('PLACED');
+    expect(retry.order_id).toMatch(/^ord-/);
+  });
+
+  it('ignores preview TTL override when NODE_ENV is production', () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevFlag = process.env.ALLOW_TEST_TTL_OVERRIDE;
+    try {
+      (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
+      process.env.ALLOW_TEST_TTL_OVERRIDE = 'true';
+      expect(resolvePreviewTtlMs(100)).toBe(10 * 60 * 1000);
+
+      (process.env as Record<string, string | undefined>).NODE_ENV = 'test';
+      process.env.ALLOW_TEST_TTL_OVERRIDE = 'true';
+      expect(resolvePreviewTtlMs(100)).toBe(100);
+
+      process.env.ALLOW_TEST_TTL_OVERRIDE = 'false';
+      expect(resolvePreviewTtlMs(100)).toBe(10 * 60 * 1000);
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
+      if (prevFlag === undefined) delete process.env.ALLOW_TEST_TTL_OVERRIDE;
+      else process.env.ALLOW_TEST_TTL_OVERRIDE = prevFlag;
+    }
   });
 });

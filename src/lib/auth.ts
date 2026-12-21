@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { NextRequest } from 'next/server';
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
-import { getDb, type AppDb } from '@/db/client';
+import { getDb, extractRows, type AppDb } from '@/db/client';
 import { apiTokens, profiles, restaurants, sessions, users } from '@/db/schema';
 import type { DietType } from '@/data/types';
 
@@ -70,7 +70,7 @@ export async function getCityCentroidFromDb(
   const res = await db.execute(
     sql`SELECT AVG(lat)::double precision AS lat, AVG(lng)::double precision AS lng FROM restaurants WHERE city_normalized = ${cityNormalized}`,
   );
-  const row = res.rows[0] as { lat: number | null; lng: number | null } | undefined;
+  const row = extractRows<{ lat: number | null; lng: number | null }>(res)[0];
   if (!row || row.lat === null || row.lng === null) return null;
   return { lat: Number(row.lat), lng: Number(row.lng) };
 }

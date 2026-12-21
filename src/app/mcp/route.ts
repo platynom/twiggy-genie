@@ -49,8 +49,15 @@ export async function POST(req: Request) {
     );
   }
 
+  const allowTtlOverride =
+    process.env.NODE_ENV !== 'production' && process.env.ALLOW_TEST_TTL_OVERRIDE === 'true';
+  const rawTtl = allowTtlOverride ? req.headers.get('x-test-preview-ttl-ms') : null;
+  const parsedTtl = rawTtl !== null ? Number(rawTtl) : undefined;
+  const testPreviewTtlMs =
+    parsedTtl !== undefined && Number.isFinite(parsedTtl) ? parsedTtl : undefined;
+
   const db = await getDb();
-  const server = createMcpServer(auth, db);
+  const server = createMcpServer(auth, db, { testPreviewTtlMs });
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
     enableJsonResponse: true,

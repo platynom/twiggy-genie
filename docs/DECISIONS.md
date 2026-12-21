@@ -17,10 +17,10 @@ All versions in `package.json` are pinned without `^` or `~`:
 | `typescript` | `5.9.3` | **Critical**: `eslint-config-next@16.5.3` requires `typescript >=4.8.4 <6.1.0`; npm `latest` was `7.1.2`, which breaks ESLint peer compatibility |
 | `eslint` | `9.39.5` | Compatible with `eslint-config-next@16.5.3` flat config |
 | `eslint-config-next` | `16.5.3` | Matches `next@16.5.3` |
-| `drizzle-orm` | `0.45.4` | Supports both `drizzle-orm/pglite` and `drizzle-orm/neon-http` |
+| `drizzle-orm` | `0.45.4` | Supports both `drizzle-orm/pglite` and `drizzle-orm/neon-serverless` sharing `PgDatabase<PgQueryResultHKT, typeof schema>` |
 | `drizzle-kit` | `0.31.11` | Matches `drizzle-orm@0.45.4` |
 | `@electric-sql/pglite` | `0.6.3` | Embedded Postgres for zero-install local dev & in-memory unit tests |
-| `@neondatabase/serverless` | `1.2.2` | Stateless HTTP Postgres driver for production Neon |
+| `@neondatabase/serverless` | `1.2.2` | Used via `drizzle-orm/neon-serverless` (`Pool` over WebSocket), **not** `neon-http`, so interactive ACID transactions work in production (`placeOrder` rolls back `confirmation_id` claim if order insert fails) |
 | `@modelcontextprotocol/sdk` | `1.32.3` | Official MCP SDK with stateless `WebStandardStreamableHTTPServerTransport` + `McpServer` |
 | `zod` | `3.25.76` | Compatible with `@modelcontextprotocol/sdk@1.32.3` (`^3.25 \|\| ^4.0`), `zod-to-json-schema`, and future AI SDK v7 |
 | `bcryptjs` | `3.0.3` | Pure JS password hashing (no native build toolchain required on Windows) |
@@ -39,7 +39,7 @@ All versions in `package.json` are pinned without `^` or `~`:
 
 - `src/db/client.ts` inspects `DATABASE_URL`:
   - Empty → embedded PGlite (`PGLITE_DATA_DIR`, default `./pglite-data`). Stored on `globalThis.__twiggyDbPromise` so Next.js dev HMR doesn't hit PGlite's single-process directory lock.
-  - Set → Neon serverless HTTP (`drizzle-orm/neon-http`).
+  - Set → Neon `drizzle-orm/neon-serverless` (`Pool` over WebSocket), enabling full interactive SQL transactions in production (switched from `neon-http` which cannot wrap multi-statement claim→insert→clear in one ACID transaction).
 - Unit tests pass `pgliteDataDir: 'memory://'` so tests are isolated, fast, and never lock `./pglite-data`.
 - `next.config.ts` sets `serverExternalPackages: ['@electric-sql/pglite']` so WASM assets load properly at runtime.
 
