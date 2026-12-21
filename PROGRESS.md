@@ -29,6 +29,7 @@
 - [x] **Phase 8 — Good-to-have G1–G3** (verified: G1 inline safety badges & expandable tool args, G2 `GET /api/preferences/usual` with allergen re-check + unit test, G3 `GET /api/orders/[id]/stream` SSE pushed live into chat; `37/37` tests pass)
 - [x] **Item 1 — LLM readiness (`GEMINI_MODEL`/`GROQ_MODEL`, `npm run check:llm`, `npm run eval:external`, explicit `--provider`)** (verified: `40/40` tests, `eval:external --provider mock` **16/16, 0 violations**, `eval:synthetic --provider mock` **25/25, 0 violations**; live LLM `PENDING`)
 - [x] **Item 3 / Phase 10 — Bonus (Hinglish, IST time-of-day suggestions, Web Speech voice)** (verified: `45/45` unit tests, `23/23` redteam, `31/31` synthetic mock evals, 0 violations)
+- [x] **Item 4 — "Connect an Assistant" page (`/connect`) & token revocation (`DELETE /api/tokens/[id]`)** (verified: `tokens.test.ts` + live mint→`/mcp` 200→revoke→`/mcp` 401)
 
 ## How to Resume
 

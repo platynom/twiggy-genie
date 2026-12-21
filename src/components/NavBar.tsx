@@ -33,8 +33,11 @@ export function NavBar() {
           <Link href="/chat" className={linkClass('/chat')}>
             Chat
           </Link>
+          <Link href="/connect" className={linkClass('/connect')}>
+            Connect
+          </Link>
           <Link href="/profile" className={linkClass('/profile')}>
-            Profile &amp; Tokens
+            Profile
           </Link>
           <Link href="/login" className={linkClass('/login')}>
             Login

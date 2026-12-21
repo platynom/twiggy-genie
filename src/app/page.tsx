@@ -35,10 +35,16 @@ export default function HomePage() {
             Create Account
           </Link>
           <Link
+            href="/connect"
+            className="rounded-lg border border-slate-700 bg-slate-900 px-5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-800"
+          >
+            Connect an Assistant
+          </Link>
+          <Link
             href="/profile"
             className="rounded-lg border border-slate-700 px-5 py-2.5 text-sm font-medium text-slate-200 hover:bg-slate-800"
           >
-            Profile &amp; MCP Tokens
+            Profile
           </Link>
         </div>
 
