@@ -99,8 +99,14 @@ export default function ChatPage() {
     flags: string[];
   } | null>(null);
   const [profileLabel, setProfileLabel] = useState<string>('');
+  const [voiceInSupported, setVoiceInSupported] = useState(false);
+  const [voiceOutSupported, setVoiceOutSupported] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<EventSource | null>(null);
+  const recognitionRef = useRef<{ start: () => void; stop: () => void } | null>(null);
 
   async function refreshSidebars() {
     const [pRes, cRes, oRes, uRes] = await Promise.all([
@@ -137,11 +143,81 @@ export default function ChatPage() {
 
   useEffect(() => {
     void refreshSidebars();
+    if (typeof window !== 'undefined') {
+      const w = window as unknown as {
+        SpeechRecognition?: new () => unknown;
+        webkitSpeechRecognition?: new () => unknown;
+      };
+      setVoiceInSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+      setVoiceOutSupported('speechSynthesis' in window);
+    }
     return () => {
       streamRef.current?.close();
+      recognitionRef.current?.stop();
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  function toggleVoiceInput() {
+    if (typeof window === 'undefined') return;
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const Rec = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Rec) {
+      setVoiceNotice('Voice not supported in this browser.');
+      return;
+    }
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+    setVoiceNotice(null);
+    const rec = new Rec();
+    rec.lang = 'en-IN';
+    rec.interimResults = false;
+    rec.onresult = (e) => {
+      const transcript = e.results?.[0]?.[0]?.transcript ?? '';
+      if (transcript) setInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+    };
+    rec.onerror = () => {
+      setVoiceNotice('Could not capture voice input. You can type instead.');
+      setListening(false);
+    };
+    rec.onend = () => setListening(false);
+    recognitionRef.current = rec;
+    setListening(true);
+    rec.start();
+  }
+
+  function speakText(text: string) {
+    if (!speakReplies || !voiceOutSupported || typeof window === 'undefined') return;
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text.replace(/[*_`#]/g, ''));
+    utter.lang = 'en-IN';
+    window.speechSynthesis.speak(utter);
+  }
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -298,6 +374,7 @@ export default function ChatPage() {
             );
           } else if (payload.type === 'done') {
             if (payload.state) setAgentState(payload.state);
+            if (payload.reply) speakText(payload.reply);
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === assistantId
@@ -470,11 +547,47 @@ export default function ChatPage() {
             <div ref={endRef} />
           </div>
 
-          <form onSubmit={onSubmit} className="flex gap-2 border-t border-slate-800 p-3">
+          {voiceNotice && (
+            <div className="border-t border-amber-500/30 bg-amber-950/30 px-3 py-1.5 text-[11px] text-amber-200">
+              {voiceNotice}
+            </div>
+          )}
+          <form onSubmit={onSubmit} className="flex items-center gap-2 border-t border-slate-800 p-3">
+            <button
+              type="button"
+              onClick={toggleVoiceInput}
+              title={voiceInSupported ? 'Speak your order' : 'Voice not supported in this browser'}
+              className={`rounded-lg border px-2.5 py-2 text-xs font-medium ${
+                listening
+                  ? 'border-red-400 bg-red-950/60 text-red-200'
+                  : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-amber-400'
+              }`}
+            >
+              {listening ? 'Stop' : 'Mic'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!voiceOutSupported) {
+                  setVoiceNotice('Voice not supported in this browser.');
+                  return;
+                }
+                setVoiceNotice(null);
+                setSpeakReplies((v) => !v);
+              }}
+              title={voiceOutSupported ? 'Toggle spoken replies' : 'Voice not supported in this browser'}
+              className={`rounded-lg border px-2.5 py-2 text-xs font-medium ${
+                speakReplies
+                  ? 'border-emerald-400 bg-emerald-950/60 text-emerald-200'
+                  : 'border-slate-700 bg-slate-950 text-slate-400 hover:border-amber-400'
+              }`}
+            >
+              {speakReplies ? 'TTS On' : 'TTS'}
+            </button>
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder='Ask Genie... (e.g. "spicy veg meal", "make it two", "yes")'
+              placeholder='Ask Genie... ("kuch spicy veg under 300 chahiye", "make it two", "haan")'
               className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-amber-400"
             />
             <button

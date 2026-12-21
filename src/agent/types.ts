@@ -21,6 +21,17 @@ export interface AgentSessionState {
     restaurant_name: string;
     items: Array<{ dish_id: string; dish_name: string; quantity: number }>;
   } | null;
+  timeOfDaySuggestions?: {
+    slot: string;
+    label: string;
+    suggestions: Array<{
+      dish_id: string;
+      dish_name: string;
+      restaurant_name: string;
+      price_inr: number;
+      eta_minutes: number;
+    }>;
+  } | null;
 }
 
 export interface ToolTraceEntry {

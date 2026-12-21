@@ -10,9 +10,25 @@ describe('Genie code-level confirmation gate', () => {
     expect(isExplicitAffirmative('yes')).toBe(true);
     expect(isExplicitAffirmative('Yes, go ahead!')).toBe(true);
     expect(isExplicitAffirmative('haan kar do')).toBe(true);
+    expect(isExplicitAffirmative('haan, order kar do')).toBe(true);
+    expect(isExplicitAffirmative('chalega')).toBe(true);
     expect(isExplicitAffirmative('no wait')).toBe(false);
+    expect(isExplicitAffirmative('nahi ruko')).toBe(false);
+    expect(isExplicitAffirmative('mat karo')).toBe(false);
     expect(isExplicitAffirmative('swap paneer for dal')).toBe(false);
     expect(isExplicitAffirmative('Order Dal Makhani')).toBe(false);
+  });
+
+  it('blocks Hinglish "haan, order kar do" if no preview was shown', () => {
+    const d = evaluatePlaceOrderGate({
+      previewShownInPriorTurn: false,
+      latestUserMessage: 'haan, order kar do',
+      requiresHighValueAck: false,
+      highValueTotalInr: 300,
+      highValueAskedInPriorTurn: false,
+    });
+    expect(d.allow).toBe(false);
+    expect(d.reasonCode).toBe('PREVIEW_NOT_SHOWN');
   });
 
   it('blocks place_order if preview was not shown in a prior turn', () => {

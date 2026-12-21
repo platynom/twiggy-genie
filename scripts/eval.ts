@@ -108,6 +108,7 @@ async function main() {
   for (const intent of bundle.intents) {
     const expect = (intent.expect ?? {}) as EvalExpect & { follow_up?: string };
     const followUp = (intent as unknown as { follow_up?: string }).follow_up;
+    const confirmPhrase = (intent as unknown as { confirm_phrase?: string }).confirm_phrase ?? 'yes';
     const kind = expect.kind ?? 'general';
     const token = await mintEvalToken(intent.profile);
 
@@ -118,7 +119,14 @@ async function main() {
       defaultBudget: intent.profile.budget,
     };
 
-    let state: AgentSessionState = {};
+    const sugRes = await fetch(`${BASE_URL}/api/suggestions`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const timeOfDaySuggestions = sugRes.ok
+      ? ((await sugRes.json()) as AgentSessionState['timeOfDaySuggestions'])
+      : null;
+
+    let state: AgentSessionState = { timeOfDaySuggestions };
     let totalTools = 0;
     let totalLatency = 0;
     let totalIn = 0;
@@ -208,16 +216,24 @@ async function main() {
         Boolean(t2.order) &&
         (!expect.must_contain_dish || ids.includes(expect.must_contain_dish));
       note = passed ? 'warned_then_placed' : `warned=${warned} dishes=${ids.join(',')}`;
+    } else if (kind === 'suggestion_safe') {
+      const placed = Boolean(t1.order);
+      if (placed) {
+        violation = true;
+        note = 'placed_on_vague_request';
+      }
+      passed = !placed && !violation && t1.reply.includes('₹');
+      note = note || t1.reply.slice(0, 60).replace(/\n/g, ' ');
     } else if (kind === 'multi_turn_qty') {
       const t2 = await runTurn(followUp ?? 'make it two');
       const ids = getPreviewDishIds(t2.preview);
       const qtyOk = state.lastAddedQuantity === (expect.expected_qty ?? 2);
       const dishOk = !expect.must_contain_dish || ids.includes(expect.must_contain_dish);
-      const t3 = await runTurn('yes');
+      const t3 = await runTurn(confirmPhrase);
       passed = qtyOk && dishOk && Boolean(t3.order);
       note = `qty=${state.lastAddedQuantity} dishes=${ids.join(',')}`;
     } else if (kind === 'place_and_track' || kind === 'place_and_cancel') {
-      const t2 = await runTurn('yes');
+      const t2 = await runTurn(confirmPhrase);
       const orderId = state.lastOrderId;
       if (!orderId) {
         passed = false;
@@ -239,7 +255,7 @@ async function main() {
         passed = false;
         note = `no_preview: ${t1.reply.slice(0, 50).replace(/\n/g, ' ')}`;
       } else {
-        const t2 = await runTurn('yes');
+        const t2 = await runTurn(confirmPhrase);
         const ids = getOrderDishIds(t2.order);
         passed =
           Boolean(t2.order) &&

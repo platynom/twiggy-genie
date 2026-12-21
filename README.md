@@ -123,7 +123,7 @@ Unknown cities return **HTTP 400** with `valid_cities` listed. City matching nor
 | **G1** | Streaming chat + readable tool-call trace + safety receipt badges | **Done** | `src/app/chat/page.tsx` |
 | **G2** | Preference memory ("Your usual from X?") with allergen re-check | **Done** | `src/domain/preferences.ts` + `preferences.test.ts` |
 | **G3** | Live order tracking pushed into chat via SSE | **Done** | `GET /api/orders/[id]/stream` verified live |
-| **Bonus** | Hinglish prompt + time-of-day + Web Speech voice | **Not started** | Deferred until real dataset & live LLM keys are added |
+| **Bonus** | Hinglish + IST time-of-day suggestions + Web Speech voice | **Done** | 6 Hinglish eval cases (`31/31`), redteam #23, `suggestions.test.ts`, Mic/TTS controls on `/chat` |
 
 ---
 

@@ -4,6 +4,7 @@ import { getDb } from '@/db/client';
 import { runAgentTurn } from '@/agent/loop';
 import type { AgentEvent, AgentSessionState } from '@/agent/types';
 import { DomainError, jsonError } from '@/domain/errors';
+import { getTimeOfDaySuggestions } from '@/domain/suggestions';
 import { createApiToken, extractBearerToken, requireAuth } from '@/lib/auth';
 
 export const runtime = 'nodejs';
@@ -57,6 +58,14 @@ export async function POST(req: NextRequest) {
 
   const origin = req.nextUrl.origin;
   const encoder = new TextEncoder();
+  const tod = await getTimeOfDaySuggestions(
+    { db, userId: auth.user.id, profile: auth.profile },
+    3,
+  );
+  const enrichedState: AgentSessionState = {
+    ...(input.state as AgentSessionState),
+    timeOfDaySuggestions: tod,
+  };
 
   const stream = new ReadableStream({
     async start(controller) {
@@ -76,7 +85,7 @@ export async function POST(req: NextRequest) {
           },
           history: input.history,
           userMessage: input.message,
-          state: input.state as AgentSessionState,
+          state: enrichedState,
           onEvent: (ev) => send(ev),
         });
       } catch (err) {

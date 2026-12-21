@@ -28,7 +28,7 @@
 - [x] **Phase 7 — Evals (synthetic mock baseline verified; live LLM / real 40 intents `PENDING`)** (Run 1: 16/25 [64%], 0 violations → fixed search token matching + dish overlap scoring → Run 2: **25/25 [100%], 0 violations**, avg 3.4 tool calls, p50 147ms / p95 221ms)
 - [x] **Phase 8 — Good-to-have G1–G3** (verified: G1 inline safety badges & expandable tool args, G2 `GET /api/preferences/usual` with allergen re-check + unit test, G3 `GET /api/orders/[id]/stream` SSE pushed live into chat; `37/37` tests pass)
 - [x] **Item 1 — LLM readiness (`GEMINI_MODEL`/`GROQ_MODEL`, `npm run check:llm`, `npm run eval:external`, explicit `--provider`)** (verified: `40/40` tests, `eval:external --provider mock` **16/16, 0 violations**, `eval:synthetic --provider mock` **25/25, 0 violations**; live LLM `PENDING`)
-- [ ] **Phase 10 — Bonus features** (PENDING — Hinglish prompt, time-of-day suggestions, Web Speech voice)
+- [x] **Item 3 / Phase 10 — Bonus (Hinglish, IST time-of-day suggestions, Web Speech voice)** (verified: `45/45` unit tests, `23/23` redteam, `31/31` synthetic mock evals, 0 violations)
 
 ## How to Resume
 

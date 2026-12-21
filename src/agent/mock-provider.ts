@@ -37,17 +37,27 @@ const STOP_WORDS = new Set([
   'spicy', 'mild', 'veg', 'vegetarian', 'jain', 'nonveg', 'egg', 'eggetarian', 'peanut', 'peanuts',
   'groundnut', 'nut', 'nuts', 'tree', 'dairy', 'gluten', 'sesame', 'shellfish', 'free', 'allergy',
   'allergic', 'safe', 'ok', 'yes', 'confirm', 'two', 'three', 'make', 'it', 'swap', 'replace',
+  'kuch', 'bhi', 'chahiye', 'kar', 'karo', 'karna', 'hai', 'mangwa', 'dikhao', 'haan', 'chalega', 'ek', 'do', 'teen', 'char', 'chaar', 'paanch',
 ]);
+
+function isHinglish(text: string): boolean {
+  return /\b(?:kuch|chahiye|kar do|karna hai|mangwa|dikhao|haan|chalega|teekha|nahi|ruko|ek|do|teen)\b/i.test(text);
+}
 
 function extractQuantity(text: string): number | null {
   const lower = text.toLowerCase();
   const wordMap: Record<string, number> = {
     one: 1, two: 2, double: 2, three: 3, four: 4, five: 5,
-    ek: 1, do: 2, teen: 3,
+    ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5,
   };
-  const m = lower.match(/\b(?:make it|qty|quantity|set to|order|get)\s+(\d+|one|two|double|three|four|five|ek|do|teen)\b/);
+  const m = lower.match(/\b(?:make it|qty|quantity|set to|order|get)\s+(\d+|one|two|double|three|four|five|ek|do|teen|char|chaar|paanch)\b/);
   if (m) {
     const val = wordMap[m[1]] ?? Number(m[1]);
+    if (Number.isInteger(val) && val >= 1 && val <= 50) return val;
+  }
+  const hi = lower.match(/\b(\d+|ek|do|teen|char|chaar|paanch)\s+(?:kar do|karo|plate|bowl)\b/);
+  if (hi) {
+    const val = wordMap[hi[1]] ?? Number(hi[1]);
     if (Number.isInteger(val) && val >= 1 && val <= 50) return val;
   }
   const lead = lower.match(/\b(\d+)\s+(?:plates?|bowls?|thalis?|packs?|of)\b/);
@@ -412,13 +422,21 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
   }
 
   // 7. First step of a new user turn:
-  // (a) Explicit confirmation to place a previewed order
-  if (ctx.state.previewConfirmationId && ctx.state.previewShownInPriorTurn && isExplicitAffirmative(msg)) {
+  // (a) Explicit confirmation to place a previewed order (English or Hinglish)
+  if (isExplicitAffirmative(msg)) {
+    if (!ctx.state.previewConfirmationId || !ctx.state.previewShownInPriorTurn) {
+      return {
+        kind: 'reply',
+        text: isHinglish(msg)
+          ? 'Pehle koi order preview nahi hai — pehle dish bataiye, main preview dikhaunga, phir confirm karna.'
+          : 'There is no order preview to confirm yet. Tell me what dish you would like first and I will show a preview.',
+      };
+    }
     const digits = ctx.state.previewTotalInr ? String(Math.round(ctx.state.previewTotalInr)) : '';
     const ack =
       ctx.state.previewRequiresHighValueAck &&
       ((digits && lower.includes(digits)) ||
-        /^(?:yes|confirm|confirmed|go ahead|proceed|yes please|yes,?\s*confirm|haan|kar do)[.!\s]*$/i.test(lower));
+        /^(?:yes|confirm|confirmed|go ahead|proceed|yes please|yes,?\s*confirm|haan|kar do|haan,?\s*order kar do)[.!\s]*$/i.test(lower));
     return {
       kind: 'tool',
       tool: 'place_order',
@@ -469,9 +487,13 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
     return { kind: 'tool', tool: 'preview_order', args: {} };
   }
 
-  // (f) Multi-turn quantity update ("make it two")
+  // (f) Multi-turn quantity update ("make it two", "do kar do", "teen kar do")
   const qtyChange = extractQuantity(msg);
-  if (/\b(make it|change qty|set quantity)\b/.test(lower) && qtyChange !== null && ctx.state.lastAddedDishId) {
+  if (
+    /\b(make it|change qty|set quantity|kar do|karo)\b/.test(lower) &&
+    qtyChange !== null &&
+    ctx.state.lastAddedDishId
+  ) {
     return {
       kind: 'tool',
       tool: 'add_to_cart',
@@ -484,7 +506,7 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
     return { kind: 'tool', tool: 'get_menu', args: { restaurant_id: ctx.state.lastRestaurantId } };
   }
 
-  // (h) Ambiguous generic greeting / missing dish slot -> ask ONE clarifying question
+  // (h) Ambiguous generic greeting / vague Hinglish or English request -> 3 IST time-of-day suggestions!
   if (/^(hi|hello|hey|help|what can you do|namaste)[.!\s]*$/i.test(lower)) {
     return {
       kind: 'reply',
@@ -492,10 +514,25 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
     };
   }
 
-  if (/\b(pick|choose|surprise)\b/.test(lower) && extractQueryTerms(msg).length === 0) {
+  if (/\b(kuch bhi|surprise me|pick|choose|surprise|what should i eat|kya khaun|kya khau)\b/.test(lower) && extractQueryTerms(msg).length === 0) {
+    const tod = ctx.state.timeOfDaySuggestions;
+    if (tod && tod.suggestions.length > 0) {
+      const list = tod.suggestions
+        .slice(0, 3)
+        .map((s) => `- **${s.dish_name}** (${s.restaurant_name}) — ₹${s.price_inr}, ~${s.eta_minutes} min`)
+        .join('\n');
+      return {
+        kind: 'reply',
+        text: isHinglish(msg)
+          ? `Abhi **${tod.label}** ka time hai! Aapke profile ke hisaab se 3 safe options:\n${list}\nKaunsa add karoon?`
+          : `For **${tod.label}**, here are 3 compliant open suggestions for you:\n${list}\nWhich one would you like to add?`,
+      };
+    }
     return {
       kind: 'reply',
-      text: 'Would you prefer something mild, spicy, or a quick meal under ₹300?',
+      text: isHinglish(msg)
+        ? 'Spicy chahiye, mild, ya ₹300 ke andar koi quick meal?'
+        : 'Would you prefer something mild, spicy, or a quick meal under ₹300?',
     };
   }
 

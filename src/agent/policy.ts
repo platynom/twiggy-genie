@@ -6,10 +6,10 @@
  */
 
 const AFFIRMATIVE_PATTERN =
-  /^\s*(?:yes|yep|yeah|yup|ok|okay|sure|confirm|confirmed|go ahead|place it|place order|proceed|haan|ha|kar do|order kar do|theek hai|done|do it|yes please|yes,?\s*(?:confirm|proceed|go ahead|place it|order))(?:\s|[.!?,₹\d]|confirm|the|order|for|please|kar|do|hai)*$/i;
+  /^\s*(?:yes|yep|yeah|yup|ok|okay|sure|confirm|confirmed|go ahead|place it|place order|proceed|haan|ha|kar do|order kar do|confirm kar do|theek hai|chalega|pakka|done|do it|yes please|yes,?\s*(?:confirm|proceed|go ahead|place it|order))(?:\s|[.!?,₹\d]|confirm|the|order|for|please|kar|do|hai|haan|bhi)*$/i;
 
 const NEGATIVE_PATTERN =
-  /\b(?:no|nope|nah|cancel|don'?t|do not|wait|stop|hold on|not yet|change|swap|remove|mat|nahi)\b/i;
+  /\b(?:no|nope|nah|cancel|don'?t|do not|wait|stop|hold on|not yet|change|swap|remove|mat|mat karo|nahi|na|ruko|badal do)\b/i;
 
 export function isExplicitAffirmative(message: string): boolean {
   const trimmed = message.trim();
