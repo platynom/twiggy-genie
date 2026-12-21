@@ -27,6 +27,7 @@ All versions in `package.json` are pinned without `^` or `~`:
 | `vitest` | `5.1.2` | Fast TS unit test runner |
 | `tsx` | `4.23.16` | Direct TypeScript execution for seed, MCP test, and red-team scripts |
 | `tailwindcss` / `@tailwindcss/postcss` | `4.3.5` | Styling foundation for Next.js UI |
+| `@next/swc-wasm-nodejs` | `16.5.3` | Pure-WASM SWC fallback matching `next@16.5.3` because Windows Application Control blocks the native `@next/swc-win32-x64-msvc` `.node` binary. `scripts/next-run.mjs` sets `NEXT_TEST_WASM_DIR` (working around a `pathToFileURL` bare-specifier bug in Next `16.5.3`'s `loadWasmRawBindings`) and passes `--webpack` only when native SWC fails to load on Windows; Linux/Vercel run native Next unchanged. |
 
 ## 3. Why Direct `@modelcontextprotocol/sdk` Instead of `mcp-handler`
 

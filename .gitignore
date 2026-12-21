@@ -8,3 +8,4 @@ evals/results/raw/
 out/
 coverage/
 .DS_Store
+tsconfig.tsbuildinfo

@@ -2,14 +2,14 @@
 
 - **Project location**: `C:\Users\Admin\dev\twiggy-genie` (shortcut at `C:\Users\Admin\Documents\twiggy-genie.lnk`)
 - **Why outside Documents**: `C:\Users\Admin\Documents` has `.tmp.driveupload` and active Google DriveFS sync.
-- **GitHub remote**: pending initial push (`platynom/twiggy-genie`, public)
+- **GitHub remote**: pushed to `https://github.com/platynom/twiggy-genie` (public)
 - **Real `data/` check**: Empty (only `.gitkeep`). Using `fixtures/synthetic/` via `SEED_SOURCE=synthetic` for dev/tests until real contest files are placed in `data/`.
 - **LLM API keys**: None configured yet (`GEMINI_API_KEY`, `GROQ_API_KEY`). Live-LLM verification is **PENDING**.
 
 ## Phase Checklist
 
 - [x] **Phase 1 — Scaffold, schema, migrations, data adapter, synthetic fixture** (verified: 12 restaurants, 80 dishes, 10 intents; idempotent re-seed; real seed fails clearly on empty `data/`)
-- [ ] **Phase 2 — Auth, sessions, profile, `/api/eval/token`, core auth REST routes**
+- [x] **Phase 2 — Auth, sessions, profile, `/api/eval/token`, core auth REST routes** (verified live: signup/login/logout/profile/tokens + eval token city normalization & unknown-city 400 + SWC WASM Windows fallback via `scripts/next-run.mjs`)
 - [ ] **Phase 3 — Domain services, guardrails, simulator, commerce REST API, vitest unit tests**
 - [ ] **Phase 4 — Remote stateless MCP server at `/mcp` (8 tools, zod input+output schemas) + SDK client test**
 - [ ] **Phase 5 — Red-team suite (`scripts/redteam.ts`, 20 trap scenarios, target 0 violations)**

@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "node scripts/next-run.mjs dev",
+    "build": "node scripts/next-run.mjs build",
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
@@ -20,6 +20,7 @@
     "@electric-sql/pglite": "0.6.3",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@neondatabase/serverless": "1.2.2",
+    "@next/swc-wasm-nodejs": "16.5.3",
     "bcryptjs": "3.0.3",
     "drizzle-orm": "0.45.4",
     "next": "16.5.3",
