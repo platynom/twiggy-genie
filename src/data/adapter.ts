@@ -156,6 +156,7 @@ export function loadDataset(source?: string, rootDir: string = process.cwd()): D
 
   const restaurantsPath = path.join(sourceDir, 'restaurants.json');
   const dishesPath = path.join(sourceDir, 'dishes.json');
+  const evalIntentsPath = path.join(sourceDir, 'eval-intents.json');
   const intentsPath = path.join(sourceDir, 'intents.json');
 
   if (!fs.existsSync(restaurantsPath) || !fs.existsSync(dishesPath)) {
@@ -167,7 +168,10 @@ export function loadDataset(source?: string, rootDir: string = process.cwd()): D
 
   const rawRestaurants = readJson<RawRestaurant[]>(restaurantsPath);
   const rawDishes = readJson<RawDish[]>(dishesPath);
-  const rawIntents = fs.existsSync(intentsPath) ? readJson<RawIntent[]>(intentsPath) : [];
+  const chosenIntentsPath = fs.existsSync(evalIntentsPath) ? evalIntentsPath : intentsPath;
+  const rawIntents = fs.existsSync(chosenIntentsPath)
+    ? readJson<RawIntent[]>(chosenIntentsPath)
+    : [];
 
   return {
     source: resolved,

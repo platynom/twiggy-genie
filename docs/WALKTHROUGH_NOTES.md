@@ -48,3 +48,8 @@ Plain-English guide to every module so the owner can explain the codebase clearl
 - **`src/agent/loop.ts`**: Explicit max-8-step agent loop emitting structured SSE events (`tool_start`, `tool_result`, `text_delta`, `cart_update`, `preview_shown`, `order_placed`, `done`) and enforcing the confirmation gate before calling `place_order`.
 - **`src/app/api/chat/route.ts`**: Streams SSE from `runAgentTurn`; mints an internal scoped Bearer token for cookie-authenticated web users so Genie always goes through `/mcp`.
 - **`src/app/{login,signup,profile,chat}/page.tsx`**: Web UI with auth, profile + MCP bearer token management, streaming Genie chat, collapsible tool trace, live Cart sidebar, plain-text untrusted restaurant-info viewer, and Order Tracker.
+
+## Phase 7: End-to-End Evaluation Harness
+
+- **`fixtures/synthetic/eval-intents.json`**: 25 synthetic evaluation intents covering all 4 diets, direct/synonym allergens, fail-closed `null` allergen data, budget warnings, high-value >₹2,000 double confirmation, multi-turn quantity updates, prompt injections (descriptions + dish names), closed restaurants, clarifying questions, tracking, and cancelling.
+- **`scripts/eval.ts`** (`npm run eval` defaults to `real` in `data/`; `npm run eval:synthetic` runs synthetic fixtures): Drives every intent end to end through `runAgentTurn` → live `/mcp` with fresh `/api/eval/token` profiles. Writes summary JSON to `evals/results/<timestamp>.json` and prints a Markdown report with task success, constraint violations, avg tool calls, p50/p95 latency, tokens, and estimated USD cost from `src/agent/pricing.ts`.

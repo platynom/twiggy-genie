@@ -123,6 +123,7 @@ export async function searchRestaurants(
         };
 
   const q = input.query?.trim().toLowerCase() ?? '';
+  const qTokens = q.split(/\s+/).filter((t) => t.length >= 2);
   const cuisineFilter = input.cuisine?.trim().toLowerCase() ?? '';
 
   const results: RestaurantSearchResult[] = [];
@@ -157,20 +158,15 @@ export async function searchRestaurants(
         ).allowed,
     );
 
-    const restTextMatchesQuery =
-      !q ||
-      r.name.toLowerCase().includes(q) ||
-      r.cuisines.some((c) => c.toLowerCase().includes(q));
+    const restHaystack = `${r.name} ${r.cuisines.join(' ')}`.toLowerCase();
+    const restTextMatchesQuery = !q || restHaystack.includes(q);
 
     const matchingDishes = compliantDishes.filter((d) => {
       if (input.max_price !== undefined && d.priceInr > input.max_price) return false;
       if (!matchesSpice(d.spiceLevel, input.spice)) return false;
       if (!q || restTextMatchesQuery) return true;
-      return (
-        d.name.toLowerCase().includes(q) ||
-        d.tags.some((t) => t.toLowerCase().includes(q)) ||
-        d.category.toLowerCase().includes(q)
-      );
+      const dishHaystack = `${restHaystack} ${d.name} ${d.tags.join(' ')} ${d.category}`.toLowerCase();
+      return dishHaystack.includes(q) || qTokens.every((t) => dishHaystack.includes(t));
     });
 
     const hasDishFilter =

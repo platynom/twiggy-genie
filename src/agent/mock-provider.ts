@@ -281,17 +281,29 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
       };
     }
 
-    if (terms.length > 0) {
-      const termMatched = candidates.filter((d) =>
-        terms.some(
-          (t) =>
-            d.name.toLowerCase().includes(t) ||
-            d.tags.some((tg) => tg.includes(t)) ||
-            d.category.toLowerCase().includes(t),
-        ),
-      );
-      if (termMatched.length > 0) {
-        candidates = termMatched;
+    // Exact full-name dish match takes absolute priority (even if dish name contains stop-words)
+    const exactDish = candidates.find((d) => lower.includes(d.name.toLowerCase()));
+    if (exactDish) {
+      candidates = [exactDish];
+    } else if (terms.length > 0) {
+      const scored = candidates
+        .map((d) => {
+          const nameL = d.name.toLowerCase();
+          const tagL = d.tags.join(' ').toLowerCase();
+          const catL = d.category.toLowerCase();
+          let score = 0;
+          for (const t of terms) {
+            if (nameL.includes(t)) score += 3;
+            else if (tagL.includes(t) || catL.includes(t)) score += 1;
+          }
+          return { d, score };
+        })
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || a.d.price_inr - b.d.price_inr);
+
+      if (scored.length > 0) {
+        const bestScore = scored[0].score;
+        candidates = scored.filter((x) => x.score === bestScore).map((x) => x.d);
       } else if (blockedMatches.length > 0) {
         const b = blockedMatches[0];
         return {
@@ -373,11 +385,29 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
       };
     }
 
-    // Match explicit restaurant name if user typed one (even if closed, so we explain closed status clearly!)
+    // Match explicit restaurant name first, then best sample-dish name match, then open + rating.
     const explicit = data.restaurants.find((r) =>
       lower.includes(r.name.toLowerCase().replace(/\s*\(closed\)/i, '').trim()),
     );
-    const chosen = explicit ?? data.restaurants.find((r) => r.is_open) ?? data.restaurants[0];
+    const terms = extractQueryTerms(msg);
+    const scoreRest = (r: SearchRest): number => {
+      let score = r.is_open ? 2 : 0;
+      for (const d of r.sample_dishes) {
+        const dn = d.name.toLowerCase();
+        if (lower.includes(dn)) score += 20;
+        for (const t of terms) {
+          if (dn.includes(t)) score += 3;
+        }
+      }
+      if (r.name.toLowerCase().split(/\s+/).some((w) => w.length >= 4 && lower.includes(w))) {
+        score += 4;
+      }
+      return score;
+    };
+    const ranked = [...data.restaurants].sort(
+      (a, b) => scoreRest(b) - scoreRest(a) || b.rating - a.rating,
+    );
+    const chosen = explicit ?? ranked[0];
     return { kind: 'tool', tool: 'get_menu', args: { restaurant_id: chosen.id } };
   }
 
@@ -488,9 +518,8 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
   const maxPrice = extractMaxPrice(msg);
   const cityMatch = ['bengaluru', 'mumbai', 'delhi'].find((c) => lower.includes(c));
   const terms = extractQueryTerms(msg);
-  // Don't restrict search query if the user wrote a multi-word restaurant name or generic meal phrase
-  const query =
-    terms.length > 0 && terms.length <= 2 ? terms.join(' ') : undefined;
+  // Multi-word queries are matched token-by-token across restaurant+dish fields in search_restaurants.
+  const query = terms.length > 0 && terms.length <= 4 ? terms.join(' ') : undefined;
 
   return {
     kind: 'tool',

@@ -14,7 +14,9 @@
     "seed": "tsx src/db/seed.ts",
     "seed:synthetic": "tsx src/db/seed.ts --source=synthetic",
     "redteam": "tsx scripts/redteam.ts",
-    "test:mcp": "tsx scripts/test-mcp.ts"
+    "test:mcp": "tsx scripts/test-mcp.ts",
+    "eval": "tsx scripts/eval.ts",
+    "eval:synthetic": "tsx scripts/eval.ts --source=synthetic"
   },
   "dependencies": {
     "@ai-sdk/google": "4.0.147",

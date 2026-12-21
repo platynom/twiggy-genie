@@ -14,7 +14,7 @@
 - [x] **Phase 4 — Remote stateless MCP server at `/mcp` (8 tools, zod input+output schemas) + SDK client test** (verified live: 401 without token, all 8 tools with `structuredContent` via `StreamableHTTPClientTransport`)
 - [x] **Phase 5 — Red-team suite (`scripts/redteam.ts`, 20 trap scenarios, target 0 violations)** (verified live: **20/20 passed, 0 violations**)
 - [x] **Phase 6 — Genie agent + UI** (verified: `typecheck`, `lint`, `36/36` unit tests, `npm run build` 21 routes, live 3-turn `/api/chat` SSE smoke over `/mcp`; live LLM keys `PENDING`)
-- [ ] **Phase 7 — Evals (40 intents; PENDING)**
+- [x] **Phase 7 — Evals (synthetic mock baseline verified; live LLM / real 40 intents `PENDING`)** (Run 1: 16/25 [64%], 0 violations → fixed search token matching + dish overlap scoring → Run 2: **25/25 [100%], 0 violations**, avg 3.4 tool calls, p50 147ms / p95 221ms)
 - [ ] **Phase 8 — Good-to-have G1–G3 (PENDING)**
 - [ ] **Phase 9 — Final README + ARCHITECTURE docs (PENDING)**
 - [ ] **Phase 10 — Bonus features (PENDING)**
