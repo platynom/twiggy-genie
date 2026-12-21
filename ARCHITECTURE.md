@@ -37,7 +37,7 @@ flowchart TD
 ## Data Model (12 Postgres Tables)
 
 - **Identity & Auth**: `users`, `profiles` (address, city, lat/lng, diet, normalized allergens, default_budget), `sessions` (SHA-256 token hash), `api_tokens` (SHA-256 bearer token hash, prefix, revoked_at, last_used_at).
-- **Catalog**: `restaurants` (`city_normalized` index, coordinates, IST hours, `is_temporarily_closed`), `dishes` (`allergens` **nullable** JSONB — `null` triggers fail-closed blocking for allergic users; `[]` means verified allergen-free).
+- **Catalog**: `restaurants` (`city_normalized` index, coordinates, informational `open_hours`, authoritative `is_open`, `price_band`, `is_temporarily_closed`), `dishes` (`veg_type`, `prep_minutes`, `rating`, `allergens` **nullable** JSONB — `null` triggers fail-closed blocking for allergic users; `[]` means verified allergen-free). Real dataset (`120` restaurants `R001`–`R120`, `3,000` dishes `D0001`–`D3000`, `40` intents) is committed in `data/`.
 - **Commerce**: `carts` (1 row per user → single restaurant enforced), `cart_items` (`user_id`, `dish_id` PK), `order_previews` (128-bit random `id`, `cart_hash`, `total_inr`, `requires_high_value_ack`, `expires_at`, `used_at`), `orders` (base state `PLACED`/`CANCELLED`, `placed_at`, `prep_time_min`, `eta_minutes`), `order_items`.
 - **Observability**: `eval_runs`.
 
@@ -48,7 +48,7 @@ flowchart TD
 1. User sends a message in `/chat` → `POST /api/chat` (authenticated via `twiggy_session` cookie or Bearer token).
 2. For cookie users, `/api/chat` mints a scoped internal `twg_...` Bearer token so Genie always executes through the real `/mcp` boundary.
 3. `runAgentTurn` (`src/agent/loop.ts`) iterates up to 8 steps:
-   - Calls Gemini (`gemini-2.5-flash`) → Groq (`llama-3.3-70b-versatile`) fallback, or deterministic mock provider when no keys exist.
+   - Calls Gemini (`gemini-3.5-flash-lite`, env-configurable via `GEMINI_MODEL`) → Groq (`llama-3.3-70b-versatile`, `GROQ_MODEL`) fallback with 429 exponential backoff (`5s/15s/30s/45s`) and compacted menu/search observations, or deterministic mock provider when no keys exist.
    - Before dispatching `place_order`, `evaluatePlaceOrderGate` verifies in code that (a) a preview was shown in a **prior** turn, (b) the latest user message is an explicit affirmative, and (c) above ₹2,000 a second explicit confirmation of the exact amount occurred.
    - Calls `/mcp` via `StreamableHTTPClientTransport` (`Authorization: Bearer <token>`).
 4. `/mcp` applies per-IP rate limiting (300/min), authenticates the Bearer token to one `userId` + `profile`, creates a stateless per-request `McpServer`, and invokes `src/domain/*`.
@@ -63,11 +63,12 @@ flowchart TD
 ## Guardrail Placement & Prompt-Injection Defense
 
 1. **Domain Layer (enforced under both REST and MCP)**:
-   - Diet matrix (`veg`, `jain`, `eggetarian`, `nonveg`) and egg derivation (`containsEgg || allergens includes 'egg'`).
-   - Allergen normalization & synonym resolution (`groundnut` → `peanut`, `cashew`/`almond`/`walnut`/`pistachio` → `tree_nuts`, etc.).
+   - Diet matrix (`veg`, `jain`, `eggetarian`, `nonveg`) keyed on `veg_type` (`veg` → `veg` only; `jain` → `veg` AND `jain_friendly`; `eggetarian` → `veg` or `egg`; `nonveg` → all). Allergen check ALWAYS wins (e.g. eggetarian + `egg` allergy blocks egg dishes).
+   - Canonical 7-allergen normalization & synonym resolution (`dairy`, `gluten`, `soy`, `peanut`, `tree_nut` **singular**, `egg`, `shellfish`; `"nuts"`/`"nut"` expands to BOTH `peanut` and `tree_nut` fail-closed; unknown strings kept verbatim for exact-match blocking).
    - **Fail-closed missing allergens**: `allergens === null` blocks the dish whenever the user has any allergy.
    - **Withheld MCP descriptions**: `search_restaurants` and `get_menu` omit all free-text descriptions by default (`description_policy: "withheld_untrusted_text"`), returning only structured fields plus sanitized display names (`sanitizeDisplayName` never drops items, only removes injected suffixes). Regex sanitization is kept for plain-text web UI display only, clearly labelled `"Restaurant-provided info (untrusted)"`.
-   - Closed restaurant enforcement on `add_to_cart`, `preview_order`, and `place_order`.
+   - **Hard delivery-address invariant**: `placeOrder` re-fetches the authenticated user's persisted `profiles` row from Postgres so `delivery_address` can NEVER be overridden via tool input or injected restaurant text.
+   - **Open/closed & ETA**: `is_open` is the sole open/closed ordering gate (`open_hours` is informational only so tests pass at any IST hour). ETA uses `prep_minutes` (fastest matching compliant dish in search; slowest cart item in preview/order) + haversine travel from fixed centroids for all 6 contest cities.
    - Strict per-user scoping everywhere (`ORDER_NOT_FOUND` / `CONFIRMATION_NOT_FOUND` on cross-user access — zero existence leakage).
 2. **Agent Layer**:
    - Code-level confirmation gate in `src/agent/policy.ts` blocks premature `place_order` even if an LLM tries to skip preview or user confirmation.

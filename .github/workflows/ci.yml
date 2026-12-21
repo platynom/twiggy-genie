@@ -36,8 +36,8 @@ jobs:
       - name: Production build
         run: npm run build
 
-      - name: Seed synthetic fixture (local PGlite)
-        run: npm run seed:synthetic
+      - name: Seed real contest dataset (local PGlite, 120 restaurants / 3,000 dishes)
+        run: npm run seed
 
       - name: Live MCP smoke, red-team & external mock eval
         env:
@@ -61,3 +61,4 @@ jobs:
           npm run test:mcp
           npm run redteam
           npm run eval:external -- --provider mock
+          npm run eval -- --provider mock
