@@ -6,6 +6,8 @@
 
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
+import { eq } from 'drizzle-orm';
+import { apiTokens } from '@/db/schema';
 import { getDb } from '@/db/client';
 import { runAgentTurn } from '@/agent/loop';
 import type { AgentEvent, AgentSessionState } from '@/agent/types';
@@ -64,13 +66,6 @@ export async function POST(req: NextRequest) {
   }
 
   const db = await getDb();
-  let bearerToken = extractBearerToken(req);
-  if (!bearerToken) {
-    // Mint a scoped internal token so Genie ALWAYS calls our real /mcp over Streamable HTTP.
-    const minted = await createApiToken(db, auth.user.id, 'genie-chat-internal');
-    bearerToken = minted.token;
-  }
-
   const origin = req.nextUrl.origin;
   const encoder = new TextEncoder();
   const tod = await getTimeOfDaySuggestions(
@@ -82,6 +77,8 @@ export async function POST(req: NextRequest) {
     timeOfDaySuggestions: tod,
   };
 
+  const bearer = extractBearerToken(req);
+  const internal = bearer ? null : await createApiToken(db, auth.user.id, 'genie-chat-internal');
   const stream = new ReadableStream({
     async start(controller) {
       const send = (event: AgentEvent | { type: 'error'; message: string }) => {
@@ -90,7 +87,7 @@ export async function POST(req: NextRequest) {
 
       try {
         await runAgentTurn({
-          bearerToken,
+          bearerToken: bearer ?? internal!.token,
           baseUrl: origin,
           profile: {
             diet: auth.profile.diet,
@@ -109,7 +106,11 @@ export async function POST(req: NextRequest) {
           message: err instanceof Error ? err.message : 'Agent turn failed',
         });
       } finally {
-        controller.close();
+        try {
+          if (internal) await db.delete(apiTokens).where(eq(apiTokens.id, internal.id));
+        } finally {
+          controller.close();
+        }
       }
     },
   });

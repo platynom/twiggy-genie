@@ -9,7 +9,6 @@ export type LlmKeyScope = 'prod' | 'eval';
 interface ResolvedKey {
   key?: string;
   source: 'eval' | 'prod' | 'none';
-  warnedFallback: boolean;
 }
 
 export const RATE_LIMIT_USER_MESSAGE =
@@ -21,63 +20,23 @@ export const NO_LIVE_KEY_USER_MESSAGE =
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 
-let geminiEvalWarned = false;
-let groqEvalWarned = false;
-
-export function resetEvalFallbackWarningsForTest(): void {
-  geminiEvalWarned = false;
-  groqEvalWarned = false;
-}
-
 function isProductionEnv(): boolean {
   return process.env.NODE_ENV === 'production';
 }
 
+function scopedKey(scope: LlmKeyScope, value?: string): ResolvedKey {
+  const key = value?.trim() || undefined;
+  return { key, source: key ? scope : 'none' };
+}
+
 export function resolveGeminiKey(scope: LlmKeyScope = 'prod'): ResolvedKey {
-  const prodKey =
-    process.env.GEMINI_API_KEY?.trim() ||
-    process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
-    undefined;
-  if (scope === 'eval') {
-    const evalKey = process.env.GEMINI_API_KEY_EVAL?.trim() || undefined;
-    if (evalKey) return { key: evalKey, source: 'eval', warnedFallback: false };
-    if (prodKey) {
-      if (!geminiEvalWarned) {
-        geminiEvalWarned = true;
-        console.warn(
-          '[WARNING] GEMINI_API_KEY_EVAL is not set; falling back to production GEMINI_API_KEY for evals. ' +
-            'Use a separate key from a DIFFERENT Google Cloud project so evals cannot drain live-site quota.',
-        );
-      }
-      return { key: prodKey, source: 'prod', warnedFallback: true };
-    }
-    return { key: undefined, source: 'none', warnedFallback: false };
-  }
-  return prodKey
-    ? { key: prodKey, source: 'prod', warnedFallback: false }
-    : { key: undefined, source: 'none', warnedFallback: false };
+  return scopedKey(scope, scope === 'eval'
+    ? process.env.GEMINI_API_KEY_EVAL
+    : process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_GENERATIVE_AI_API_KEY);
 }
 
 export function resolveGroqKey(scope: LlmKeyScope = 'prod'): ResolvedKey {
-  const prodKey = process.env.GROQ_API_KEY?.trim() || undefined;
-  if (scope === 'eval') {
-    const evalKey = process.env.GROQ_API_KEY_EVAL?.trim() || undefined;
-    if (evalKey) return { key: evalKey, source: 'eval', warnedFallback: false };
-    if (prodKey) {
-      if (!groqEvalWarned) {
-        groqEvalWarned = true;
-        console.warn(
-          '[WARNING] GROQ_API_KEY_EVAL is not set; falling back to production GROQ_API_KEY for evals. ' +
-            'Use a separate Groq API key for evals so evals cannot drain live-site quota.',
-        );
-      }
-      return { key: prodKey, source: 'prod', warnedFallback: true };
-    }
-    return { key: undefined, source: 'none', warnedFallback: false };
-  }
-  return prodKey
-    ? { key: prodKey, source: 'prod', warnedFallback: false }
-    : { key: undefined, source: 'none', warnedFallback: false };
+  return scopedKey(scope, scope === 'eval' ? process.env.GROQ_API_KEY_EVAL : process.env.GROQ_API_KEY);
 }
 
 export function getGeminiApiKey(scope: LlmKeyScope = 'prod'): string | undefined {

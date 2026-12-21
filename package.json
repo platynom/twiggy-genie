@@ -15,6 +15,7 @@
     "seed:demo": "tsx src/db/seed-demo.ts",
     "seed:synthetic": "tsx src/db/seed.ts --source=synthetic",
     "redteam": "tsx scripts/redteam.ts",
+    "test:chat": "tsx scripts/test-chat.ts",
     "test:mcp": "tsx scripts/test-mcp.ts",
     "eval": "tsx scripts/eval.ts",
     "eval:synthetic": "tsx scripts/eval.ts --source=synthetic",

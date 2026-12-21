@@ -4,7 +4,6 @@ import { isDailyQuotaError, withRateLimitRetry } from '@/agent/retry';
 import {
   canUseMockProvider,
   RATE_LIMIT_USER_MESSAGE,
-  resetEvalFallbackWarningsForTest,
   resolveGeminiKey,
   resolveGroqKey,
 } from '@/agent/providers';
@@ -13,7 +12,6 @@ const ORIG_ENV = { ...process.env };
 
 afterEach(() => {
   process.env = { ...ORIG_ENV };
-  resetEvalFallbackWarningsForTest();
   vi.restoreAllMocks();
 });
 
@@ -40,23 +38,16 @@ describe('production mock lockout & separate eval keys', () => {
     expect(canUseMockProvider({ forceProvider: 'mock' })).toBe(true);
   });
 
-  it('prefers *_EVAL keys and warns loudly on fallback to prod key', () => {
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('isolates eval credentials even if only production keys exist', () => {
     process.env.GEMINI_API_KEY = 'prod-gemini';
     process.env.GEMINI_API_KEY_EVAL = 'eval-gemini';
-    expect(resolveGeminiKey('prod')).toEqual({ key: 'prod-gemini', source: 'prod', warnedFallback: false });
-    expect(resolveGeminiKey('eval')).toEqual({ key: 'eval-gemini', source: 'eval', warnedFallback: false });
-    expect(warnSpy).not.toHaveBeenCalled();
-
+    expect(resolveGeminiKey('prod').key).toBe('prod-gemini');
+    expect(resolveGeminiKey('eval').key).toBe('eval-gemini');
     delete process.env.GEMINI_API_KEY_EVAL;
-    const fallback = resolveGeminiKey('eval');
-    expect(fallback).toEqual({ key: 'prod-gemini', source: 'prod', warnedFallback: true });
-    expect(warnSpy).toHaveBeenCalledTimes(1);
-
+    expect(resolveGeminiKey('eval').source).toBe('none');
     process.env.GROQ_API_KEY = 'prod-groq';
-    delete process.env.GROQ_API_KEY_EVAL;
-    expect(resolveGroqKey('eval')).toEqual({ key: 'prod-groq', source: 'prod', warnedFallback: true });
-    expect(warnSpy).toHaveBeenCalledTimes(2);
+    process.env.GROQ_API_KEY_EVAL = ' ';
+    expect(resolveGroqKey('eval').source).toBe('none');
   });
 
   it('exports clear production rate-limit user message', () => {

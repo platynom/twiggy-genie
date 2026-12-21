@@ -30,6 +30,8 @@ export function buildSystemPrompt(profile: UserProfileSummary, clarificationAnsw
     '5. Always call preview_order and present items, total, ETA, and warnings BEFORE asking the user to confirm. Never call place_order on the first turn.',
     '6. Never call place_order without explicit user confirmation after preview; above ₹2,000, wait for a SECOND explicit confirmation naming the exact ₹ amount.',
     "7. Act when the user's request plus their profile pin down a reasonable choice: pick the best compliant option and state the assumption in one line. Ask exactly ONE short clarifying question only when (a) nothing identifies what to order (e.g. 'order food', 'get me something'), (b) the request conflicts with the profile or itself, (c) a reference is ambiguous (e.g. 'make it two' with an empty or multi-item cart), or (d) no compliant option fits and you need the user to relax a constraint. Never ask more than one question before acting.",
+    'For a deadline pass max_eta_minutes and check the chosen dish ETA. For multiple portions divide the total cap by quantity. Match dish names and the requested restaurant exactly. If unavailable, explain and ask before substituting or switching cities.',
+    'Use view_cart for references and changes. For swaps use replace_dish_id with the original quantity and a compliant replacement. Compare spice levels for less spicy. Never clear unrelated items.',
     '8. Language matching: Reply in clear English when the user writes in English. Reply in Hinglish ONLY when the user writes in Hinglish (e.g. "kuch spicy veg chahiye", "do kar do", "haan, order kar do").',
     ...(clarificationAnswered ? [
       'The user has answered your one clarifying question. Use the conversation to search, add a compliant choice, or preview. If nothing fits, explain the result briefly. Ask for explicit confirmation only after a preview.',
@@ -85,13 +87,15 @@ function compactToolObservation(toolName: string, data: unknown): string {
         veg_type?: string;
         is_jain?: boolean;
         spice_level?: number;
+        eta_minutes?: number;
+        allergens?: string[] | null;
         allowed_for_you?: boolean;
       }>;
     };
     const allowed = (m.dishes ?? [])
       .filter((d) => d.allowed_for_you)
       .slice(0, 12)
-      .map((d) => `${d.id}:${d.name} ₹${d.price_inr} ${d.veg_type}${d.is_jain ? '/jain' : ''} s${d.spice_level}`)
+      .map((d) => `${d.id}:${d.name} ₹${d.price_inr} ${d.veg_type}${d.is_jain ? '/jain' : ''} s${d.spice_level} ${d.eta_minutes}min allergens=${d.allergens?.join(',') ?? 'unknown'}`)
       .join(' | ');
     const blockedCount = (m.dishes ?? []).filter((d) => !d.allowed_for_you).length;
     return JSON.stringify({
@@ -104,18 +108,20 @@ function compactToolObservation(toolName: string, data: unknown): string {
     const s = data as {
       city?: string;
       total_results?: number;
+      next_step?: string;
       restaurants?: Array<{
         id?: string;
         name?: string;
         rating?: number;
         eta_minutes?: number;
         is_open?: boolean;
-        sample_dishes?: Array<{ id?: string; name?: string; price_inr?: number; spice_level?: number }>;
+        sample_dishes?: Array<{ id?: string; name?: string; price_inr?: number; spice_level?: number; eta_minutes?: number; allergens?: string[] | null; veg_type?: string; is_jain?: boolean }>;
       }>;
     };
     return JSON.stringify({
       city: s.city,
       total_results: s.total_results,
+      next_step: s.next_step,
       top_restaurants: (s.restaurants ?? []).slice(0, 6).map((r) => ({
         id: r.id,
         name: r.name,
@@ -127,6 +133,10 @@ function compactToolObservation(toolName: string, data: unknown): string {
           name: d.name,
           price: d.price_inr,
           spice: d.spice_level,
+          eta: d.eta_minutes,
+          allergens: d.allergens,
+          diet: d.veg_type,
+          jain: d.is_jain,
         })),
       })),
     });

@@ -94,9 +94,12 @@ export default function ChatPage() {
     streamRef.current?.close();
     const es = new EventSource(`/api/orders/${orderId}/stream`);
     streamRef.current = es;
+    let lastStatus: string | undefined;
     es.addEventListener('status', (evt) => {
       try {
         const data = JSON.parse((evt as MessageEvent).data) as OrderSummaryView;
+        if (lastStatus === data.status) return;
+        lastStatus = data.status;
         setMessages((prev) => [
           ...prev,
           {
@@ -115,7 +118,7 @@ export default function ChatPage() {
         // ignore malformed chunk
       }
     });
-    es.onerror = () => es.close();
+    // EventSource reconnects after bounded server streams and transient disconnects.
   }
 
   async function loadUntrustedDescription(restaurantId: string) {
@@ -151,6 +154,7 @@ export default function ChatPage() {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
     setSending(true);
+    setAgentState({}); // Hide the previous approval action, including on a failed request.
     setInput('');
 
     const assistantId = `a-${Date.now() + 1}`;
@@ -285,8 +289,8 @@ export default function ChatPage() {
               <button type="button" onClick={() => void sendMessage('Find spicy veg dinner under ₹400')} className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:border-amber-400">
                 Spicy veg under ₹400
               </button>
-              <button type="button" onClick={() => void sendMessage('Order Dal Makhani Bowl')} className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:border-amber-400">
-                Dal Makhani
+              <button type="button" onClick={() => void sendMessage('Find a mild vegetarian meal under ₹350')} className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:border-amber-400">
+                Mild veg under ₹350
               </button>
               <button type="button" onClick={() => void sendMessage('make it two')} className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:border-amber-400">
                 Make it two
@@ -300,6 +304,23 @@ export default function ChatPage() {
             onToggleTrace={(id) => setExpandedTrace((prev) => ({ ...prev, [id]: !prev[id] }))}
             endRef={endRef}
           />
+
+          {!sending && agentState.previewShownInPriorTurn === true && typeof agentState.previewTotalInr === 'number' && (
+            <div className="flex flex-wrap items-center gap-3 border-t border-slate-800 px-4 py-3 text-sm">
+              <button
+                type="button"
+                onClick={() => void sendMessage(agentState.highValueAskedInPriorTurn
+                  ? `yes, confirm ₹${agentState.previewTotalInr}` : 'yes')}
+                className="rounded-lg bg-amber-400 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-300"
+              >
+                {agentState.previewRequiresHighValueAck && !agentState.highValueAskedInPriorTurn
+                  ? 'Review high-value order' : 'Confirm order'} · ₹{agentState.previewTotalInr}
+              </button>
+              <button type="button" onClick={() => void sendMessage('No')} className="text-slate-300 hover:text-white">
+                Keep in cart
+              </button>
+            </div>
+          )}
 
           {voice.voiceNotice && (
             <div className="border-t border-amber-500/30 bg-amber-950/30 px-3 py-1.5 text-[11px] text-amber-200">

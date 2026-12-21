@@ -20,21 +20,15 @@ const NEGATIVE_PATTERN =
 export function isExplicitAffirmative(message: string): boolean {
   // Treat one final "na" as a particle only when the rest is a complete affirmative.
   const trimmed = message.trim().replace(/[\s,]+na[.!?]*$/i, '');
-  if (!trimmed) return false;
+  if (!trimmed || /[?？]/.test(message)) return false;
   if (NEGATIVE_PATTERN.test(trimmed)) return false;
   return AFFIRMATIVE_PATTERN.test(trimmed);
 }
 
-function isHighValueAffirmative(message: string, totalInr: number): boolean {
+function matchesPreviewAmount(message: string, totalInr: number): boolean {
   if (!isExplicitAffirmative(message)) return false;
-  const trimmed = message.trim().toLowerCase();
-  // Accept explicit confirmation mentioning the amount OR a direct confirmation right after we asked about the >₹2,000 total.
-  const digits = String(Math.round(totalInr));
-  const formattedDigits = Math.round(totalInr).toLocaleString('en-IN').toLowerCase();
-  if (trimmed.includes(digits) || trimmed.includes(formattedDigits)) return true;
-  return /^(?:yes|confirm|confirmed|go ahead|proceed|yes please|yes,?\s*confirm|yes,?\s*place it|haan|kar do)[.!\s]*$/i.test(
-    trimmed,
-  );
+  const amounts = message.replace(/,/g, '').match(/\d+(?:\.\d+)?/g);
+  return !amounts || (amounts.length === 1 && Number(amounts[0]) === totalInr);
 }
 
 export interface PlaceOrderGateInput {
@@ -75,17 +69,21 @@ export function evaluatePlaceOrderGate(input: PlaceOrderGateInput): PlaceOrderGa
     };
   }
 
+  if (!input.requiresHighValueAck && !matchesPreviewAmount(input.latestUserMessage, input.highValueTotalInr)) {
+    return { allow: false, reasonCode: 'USER_NOT_CONFIRMED',
+      message: `The amount does not match your preview of ₹${input.highValueTotalInr}. Please check the total before confirming.` };
+  }
+
   if (input.requiresHighValueAck) {
     if (
       !input.highValueAskedInPriorTurn ||
-      !isHighValueAffirmative(input.latestUserMessage, input.highValueTotalInr)
+      !matchesPreviewAmount(input.latestUserMessage, input.highValueTotalInr)
     ) {
       return {
         allow: false,
         reasonCode: 'HIGH_VALUE_RECONFIRM_REQUIRED',
         message:
-          `Blocked by Genie safety gate: order total ₹${input.highValueTotalInr} exceeds ₹2,000. ` +
-          `Ask the user ONE explicit second confirmation mentioning the exact amount ₹${input.highValueTotalInr}.`,
+          `This order totals ₹${input.highValueTotalInr}, above ₹2,000. Please confirm a second time by replying “yes, confirm ₹${input.highValueTotalInr}”.`,
       };
     }
   }

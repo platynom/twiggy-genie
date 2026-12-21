@@ -5,13 +5,12 @@
  */
 
 import {
+  extractMaxEta,
   extractMaxPrice,
   extractQuantity,
   extractQueryTerms,
   extractSpice,
-  formatPreviewReply,
   isHinglish,
-  type PreviewReplyInput,
 } from './mock-parsers';
 import { evaluateAskVsAct, isExplicitAffirmative } from './policy';
 import type { AgentSessionState, UserProfileSummary } from './types';
@@ -38,9 +37,10 @@ interface SearchRest {
   rating: number;
   eta_minutes: number;
   is_open: boolean;
+  cuisines: string[];
   compliant_dishes_count: number;
   matching_dishes_count: number;
-  sample_dishes: Array<{ id: string; name: string; price_inr: number; spice_level: number }>;
+  sample_dishes: Array<{ id: string; name: string; price_inr: number; spice_level: number; is_jain: boolean; rating: number; eta_minutes: number }>;
 }
 
 interface MockStepContext {
@@ -76,22 +76,6 @@ function handleGetMenuResult(ctx: MockStepContext, msg: string, lower: string, d
   const blockedMatches = menu.dishes.filter(
     (d) => !d.allowed_for_you && terms.some((t) => d.name.toLowerCase().includes(t) || d.tags.includes(t)),
   );
-
-  if (/\b(swap|change|replace)\b/.test(lower) && ctx.state.lastAddedDishId) {
-    candidates = candidates.filter((d) => d.id !== ctx.state.lastAddedDishId);
-    if (spiceFilter === 'mild') {
-      candidates.sort((a, b) => a.spice_level - b.spice_level || a.price_inr - b.price_inr);
-    }
-    const replacement = candidates[0];
-    if (!replacement) {
-      return { kind: 'reply', text: `No other compliant alternative found on ${menu.restaurant.name}'s menu.` };
-    }
-    return {
-      kind: 'tool',
-      tool: 'add_to_cart',
-      args: { dish_id: replacement.id, quantity: ctx.state.lastAddedQuantity ?? 1, replace_cart: true },
-    };
-  }
 
   const exactDish = candidates.find((d) => lower.includes(d.name.toLowerCase()));
   if (exactDish) {
@@ -184,27 +168,7 @@ function handleGetMenuResult(ctx: MockStepContext, msg: string, lower: string, d
 
 function handleFirstStep(ctx: MockStepContext, msg: string, lower: string): MockAction {
   if (isExplicitAffirmative(msg)) {
-    if (!ctx.state.previewConfirmationId || !ctx.state.previewShownInPriorTurn) {
-      return {
-        kind: 'reply',
-        text: isHinglish(msg)
-          ? 'Pehle koi order preview nahi hai — pehle dish bataiye, main preview dikhaunga, phir confirm karna.'
-          : 'There is no order preview to confirm yet. Tell me what dish you would like first and I will show a preview.',
-      };
-    }
-    const digits = ctx.state.previewTotalInr ? String(Math.round(ctx.state.previewTotalInr)) : '';
-    const ack =
-      ctx.state.previewRequiresHighValueAck &&
-      ((digits && lower.includes(digits)) ||
-        /^(?:yes|confirm|confirmed|go ahead|proceed|yes please|yes,?\s*confirm|haan|kar do|haan,?\s*order kar do)[.!\s]*$/i.test(lower));
-    return {
-      kind: 'tool',
-      tool: 'place_order',
-      args: {
-        confirmation_id: ctx.state.previewConfirmationId,
-        ...(ctx.state.previewRequiresHighValueAck ? { high_value_ack: Boolean(ack) } : {}),
-      },
-    };
+    return { kind: 'reply', text: 'There is no active preview. Ask to preview your cart before confirming.' };
   }
 
   if (/\b(track|status|where is my order)\b/.test(lower)) {
@@ -228,22 +192,6 @@ function handleFirstStep(ctx: MockStepContext, msg: string, lower: string): Mock
   if (/\b(checkout|preview)\b/.test(lower)) return { kind: 'tool', tool: 'preview_order', args: {} };
 
   const qtyChange = extractQuantity(msg);
-  if (/\b(make it|change qty|set quantity|kar do|karo)\b/.test(lower) && qtyChange !== null) {
-    if (!ctx.state.lastAddedDishId) {
-      return {
-        kind: 'reply',
-        text: isHinglish(msg)
-          ? 'Aapke cart mein abhi koi dish nahi hai — kis dish ke do chahiye?'
-          : 'Your cart is currently empty — which dish would you like two of?',
-      };
-    }
-    return { kind: 'tool', tool: 'add_to_cart', args: { dish_id: ctx.state.lastAddedDishId, quantity: qtyChange, mode: 'set' } };
-  }
-
-  if (/\b(swap|replace|switch)\b/.test(lower) && ctx.state.lastRestaurantId) {
-    return { kind: 'tool', tool: 'get_menu', args: { restaurant_id: ctx.state.lastRestaurantId } };
-  }
-
   if (/^(hi|hello|hey|help|what can you do|namaste)[.!\s]*$/i.test(lower)) {
     return {
       kind: 'reply',
@@ -253,7 +201,7 @@ function handleFirstStep(ctx: MockStepContext, msg: string, lower: string): Mock
 
   if (
     (/\b(kuch bhi|surprise me|pick|choose|surprise|what should i eat|kya khaun|kya khau)\b/.test(lower) ||
-      /^\s*something\s+nice[.!\s]*$/i.test(lower)) &&
+      /^\s*(?:something\s+nice|order food|get me something|order something)[.!\s]*$/i.test(lower)) &&
     extractQueryTerms(msg).length === 0
   ) {
     const tod = ctx.state.timeOfDaySuggestions;
@@ -285,7 +233,8 @@ function handleFirstStep(ctx: MockStepContext, msg: string, lower: string): Mock
   const maxPrice = extractMaxPrice(msg);
   const cityMatch = ['bengaluru', 'mumbai', 'delhi', 'hyderabad', 'chennai', 'pune'].find((c) => lower.includes(c));
   const terms = extractQueryTerms(msg);
-  const query = terms.length > 0 && terms.length <= 4 ? terms.join(' ') : undefined;
+  const query = terms.join(' ') || undefined;
+  const maxEta = extractMaxEta(msg);
 
   return {
     kind: 'tool',
@@ -294,7 +243,9 @@ function handleFirstStep(ctx: MockStepContext, msg: string, lower: string): Mock
       ...(cityMatch ? { city: cityMatch } : {}),
       ...(query ? { query } : {}),
       ...(spice ? { spice } : {}),
-      ...(maxPrice !== undefined ? { max_price: maxPrice } : {}),
+      ...(/\b(?:veg|vegetarian|jain)\b/.test(lower.replace(/non[- ]veg(?:etarian)?/g, '')) ? { veg_only: true } : {}),
+      ...(maxEta !== undefined ? { max_eta_minutes: maxEta } : {}),
+      ...(maxPrice !== undefined ? { max_price: Math.floor(maxPrice / (qtyChange ?? 1)) } : {}),
     },
   };
 }
@@ -304,30 +255,12 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
   const lower = msg.toLowerCase();
   const last = ctx.stepResults[ctx.stepResults.length - 1];
 
-  if (last?.tool === 'place_order') {
-    if (last.isError) {
-      const err = last.data as { error_code?: string; message?: string; next_step?: string };
-      if (err.error_code === 'HIGH_VALUE_ACK_REQUIRED') {
-        return {
-          kind: 'reply',
-          text: `${err.message ?? 'High-value confirmation required.'} Please reply "yes, confirm ₹${ctx.state.previewTotalInr ?? ''}" to proceed.`,
-          statePatch: { highValueAskedInPriorTurn: true },
-        };
-      }
-      return { kind: 'reply', text: `Could not place order: ${err.message ?? 'Unknown error'}. ${err.next_step ?? ''}`.trim() };
-    }
-    const ord = last.data as { order_id: string; restaurant_name: string; status: string; total_inr: number; eta_minutes: number };
-    return {
-      kind: 'reply',
-      text: `Order **${ord.order_id}** placed with ${ord.restaurant_name} for **₹${ord.total_inr}** (status: ${ord.status}, ETA ~${ord.eta_minutes} min).`,
-      statePatch: {
-        lastOrderId: ord.order_id,
-        previewConfirmationId: null,
-        previewShownInPriorTurn: false,
-        highValueAskedInPriorTurn: false,
-        previewRequiresHighValueAck: false,
-      },
-    };
+  if (last?.tool === 'view_cart') {
+    if (last.isError) return { kind: 'reply', text: 'I could not load your cart.' };
+    const cart = last.data as { items: Array<{ quantity: number; dish_name: string }>; total_inr: number };
+    return { kind: 'reply', text: cart.items.length
+      ? cart.items.map(i => `${i.quantity}× ${i.dish_name}`).join(', ') + ` · ₹${cart.total_inr}`
+      : 'Your cart is empty.' };
   }
 
   if (last?.tool === 'track_order' || last?.tool === 'cancel_order') {
@@ -339,25 +272,6 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
     return last.tool === 'cancel_order'
       ? { kind: 'reply', text: `Order **${ord.order_id}** at ${ord.restaurant_name} has been **${ord.status}**.` }
       : { kind: 'reply', text: `Order **${ord.order_id}** from ${ord.restaurant_name}: status is **${ord.status}** (${ord.minutes_remaining} min remaining, total ₹${ord.total_inr}).` };
-  }
-
-  if (last?.tool === 'preview_order') {
-    if (last.isError) {
-      const err = last.data as { message?: string; next_step?: string };
-      return { kind: 'reply', text: `Cannot preview order: ${err.message ?? 'Error'}. ${err.next_step ?? ''}`.trim() };
-    }
-    const prev = last.data as PreviewReplyInput;
-    return {
-      kind: 'reply',
-      text: formatPreviewReply(prev),
-      statePatch: {
-        previewConfirmationId: prev.confirmation_id,
-        previewTotalInr: prev.total_inr,
-        previewRequiresHighValueAck: prev.safety_receipt.requires_high_value_ack,
-        previewShownInPriorTurn: true,
-        highValueAskedInPriorTurn: false,
-      },
-    };
   }
 
   if (last?.tool === 'add_to_cart') {
@@ -389,18 +303,31 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
     }
     const explicit = data.restaurants.find((r) => lower.includes(r.name.toLowerCase().replace(/\s*\(closed\)/i, '').trim()));
     const terms = extractQueryTerms(msg);
-    const scoreRest = (r: SearchRest): number => {
-      let score = r.is_open ? 2 : 0;
-      for (const d of r.sample_dishes) {
-        const dn = d.name.toLowerCase();
-        if (lower.includes(dn)) score += 20;
-        for (const t of terms) if (dn.includes(t)) score += 3;
-      }
-      if (r.name.toLowerCase().split(/\s+/).some((w) => w.length >= 4 && lower.includes(w))) score += 4;
-      return score;
-    };
-    const ranked = [...data.restaurants].sort((a, b) => scoreRest(b) - scoreRest(a) || b.rating - a.rating);
-    return { kind: 'tool', tool: 'get_menu', args: { restaurant_id: (explicit ?? ranked[0]).id } };
+    if (explicit || /^(?:tell me|show|browse|list)\b/.test(lower)) {
+      return { kind: 'tool', tool: 'get_menu', args: { restaurant_id: (explicit ?? data.restaurants[0]).id } };
+    }
+    const qty = extractQuantity(msg) ?? 1;
+    const choices = data.restaurants.filter((r) => r.is_open).flatMap((r) =>
+      r.sample_dishes.filter((d) => {
+        if (/\bjain\b/.test(lower) && !d.is_jain) return false;
+        // A restaurant's name alone is not evidence that it serves the requested dish.
+        return terms.every((word) => {
+          const term = word.length > 4 ? word.replace(/s$/, '') : word;
+          return d.name.toLowerCase().includes(term) ||
+            (terms.length === 1 && r.cuisines.some((c) => c.toLowerCase().includes(term)));
+        });
+      }),
+    );
+    const withinBudget = (d: typeof choices[number]) => Number(d.price_inr * qty <= ctx.profile.defaultBudget);
+    choices.sort((a, b) =>
+      withinBudget(b) - withinBudget(a) ||
+      (/\blight\b/.test(lower) ? a.spice_level - b.spice_level : 0) ||
+      b.rating - a.rating || a.eta_minutes - b.eta_minutes || a.price_inr - b.price_inr,
+    );
+    if (!choices.length || /\bfrom\s+[^,]+\d+\b/.test(lower)) {
+      return { kind: 'reply', text: 'I could not find that match at an open restaurant for your profile. Would you like another option?' };
+    }
+    return { kind: 'tool', tool: 'add_to_cart', args: { dish_id: choices[0].id, quantity: qty } };
   }
 
   return handleFirstStep(ctx, msg, lower);

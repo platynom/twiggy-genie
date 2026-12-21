@@ -6,7 +6,9 @@
 
 import { TwiggyMcpClient } from './mcp-client';
 import { decideMockStep } from './mock-provider';
-import { evaluatePlaceOrderGate } from './policy';
+import { extractQuantity, formatPreviewReply, type PreviewReplyInput } from './mock-parsers';
+import { decideCartEdit } from './cart-edit';
+import { evaluatePlaceOrderGate, isExplicitAffirmative } from './policy';
 import { estimateCostUsd } from './pricing';
 import {
   canUseMockProvider,
@@ -90,7 +92,22 @@ function summarizeToolResult(tool: string, isError: boolean, data: unknown): str
 export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurnResult> {
   const startMs = Date.now();
   const state: AgentSessionState = { ...opts.state };
+  const confirming = isExplicitAffirmative(opts.userMessage) && state.previewShownInPriorTurn && state.previewConfirmationId;
+  // An intervening request ends the previous approval exchange.
+  if (!confirming) {
+    state.previewConfirmationId = null;
+    state.previewShownInPriorTurn = false;
+    state.highValueAskedInPriorTurn = false;
+    state.previewRequiresHighValueAck = false;
+    state.previewTotalInr = null;
+  }
   const clarificationAnswered = state.awaitingClarification === true;
+  const declining = /^(?:no|nope|nah|nahi|na|mat karo|ruko|stop|wait|don't order|do not order)[.!\s]*$/i.test(opts.userMessage.trim());
+  const pending = state.pendingQuantity;
+  delete state.pendingQuantity;
+  const plannerMessage = clarificationAnswered && pending && !extractQuantity(opts.userMessage)
+    ? `Order ${pending} ${opts.userMessage}`
+    : opts.userMessage;
   let clarifyingQuestions = 0;
   const traces: ToolTraceEntry[] = [];
   const stepResults: Array<{ tool: string; isError: boolean; data: unknown }> = [];
@@ -127,15 +144,28 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       let decisionReply: string | undefined;
       let statePatch: Partial<AgentSessionState> | undefined;
 
-      if (useMock) {
+      const edit = decideCartEdit(opts.userMessage, stepResults);
+      if (confirming && step === 1) {
+        decisionTool = 'place_order';
+        decisionArgs = { confirmation_id: confirming };
+        if (state.previewRequiresHighValueAck) decisionArgs.high_value_ack = true;
+      } else if (declining) {
+        state.awaitingClarification = false;
+        decisionReply = 'I haven’t placed an order. Your cart is unchanged.';
+      } else if (step === 1 && /^(?:preview(?: my| the)?(?: order| cart)?|checkout)$/i.test(opts.userMessage.trim())) {
+        decisionTool = 'preview_order';
+      } else if (edit?.kind === 'tool') {
+        decisionTool = edit.tool;
+        decisionArgs = edit.args;
+      } else if (edit?.kind === 'reply') {
+        decisionReply = edit.text;
+      } else if (useMock) {
         const mockAct = decideMockStep({
-          userMessage: opts.userMessage,
+          userMessage: plannerMessage,
           state,
           profile: opts.profile,
           stepResults,
         });
-        inputTokens += 40;
-        outputTokens += 25;
         if (mockAct.kind === 'reply') {
           decisionReply = mockAct.text;
           statePatch = mockAct.statePatch;
@@ -149,7 +179,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           llmRes = await runLiveLlmStep({
             profile: opts.profile,
             history: opts.history,
-            userMessage: opts.userMessage,
+            userMessage: plannerMessage,
             toolObservations: stepResults,
             keyScope: scope,
             clarificationAnswered,
@@ -164,7 +194,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
                 ? NO_LIVE_KEY_USER_MESSAGE
                 : isRateLimitError(err)
                   ? RATE_LIMIT_USER_MESSAGE
-                  : RATE_LIMIT_USER_MESSAGE;
+                  : 'Genie could not reach the ordering assistant. Please try again or check your cart.';
             opts.onEvent?.({ type: 'text_delta', text: finalReply });
             break;
           }
@@ -184,7 +214,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         }
       }
 
-      if (decisionReply !== undefined && clarificationAnswered &&
+      if (decisionReply !== undefined && clarificationAnswered && !edit && !declining &&
           !traces.some(({ tool }) => CLARIFICATION_ACTIONS.has(tool))) {
         // Make safe progress if the provider tries to end the turn without acting.
         decisionTool = 'search_restaurants';
@@ -207,6 +237,9 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           } else {
             finalReply = decisionReply.slice(0, end);
             state.awaitingClarification = true;
+            if (edit && /^which dish/i.test(decisionReply)) {
+              state.pendingQuantity = extractQuantity(opts.userMessage) ?? undefined;
+            }
             clarifyingQuestions = 1;
           }
         } else {
@@ -221,7 +254,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       // CODE-LEVEL confirmation gate BEFORE dispatching place_order to /mcp
       if (decisionTool === 'place_order') {
         const gate = evaluatePlaceOrderGate({
-          previewShownInPriorTurn: Boolean(state.previewShownInPriorTurn),
+          previewShownInPriorTurn: Boolean(confirming && step === 1 && decisionArgs.confirmation_id === confirming),
           latestUserMessage: opts.userMessage,
           requiresHighValueAck: Boolean(state.previewRequiresHighValueAck),
           highValueTotalInr: state.previewTotalInr ?? 0,
@@ -256,6 +289,17 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       if (CLARIFICATION_ACTIONS.has(decisionTool)) state.awaitingClarification = false;
       opts.onEvent?.({ type: 'tool_result', entry });
 
+      // Checkout results are rendered directly from MCP. The model never
+      // needs to reconstruct an opaque ID from conversational history.
+      if (res.isError && (decisionTool === 'place_order' || decisionTool === 'preview_order')) {
+        const error = res.data as { message?: string; next_step?: string };
+        finalReply = [error.message, error.next_step].filter(Boolean).join(' ') || 'Checkout failed. Please preview your cart again.';
+        state.previewConfirmationId = null;
+        state.previewShownInPriorTurn = false;
+        opts.onEvent?.({ type: 'text_delta', text: finalReply });
+        break;
+      }
+
       if (!res.isError) {
         if (decisionTool === 'get_menu') {
           const m = res.data as { restaurant?: { id: string; name: string } };
@@ -273,7 +317,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           };
           if (c?.restaurant_id) state.lastRestaurantId = c.restaurant_id;
           if (c?.restaurant_name) state.lastRestaurantName = c.restaurant_name;
-          const first = c?.items?.[0];
+          const first = c.items?.length === 1 ? c.items[0] : undefined;
+          state.lastAddedDishId = null;
+          state.lastAddedDishName = null;
+          state.lastAddedQuantity = null;
           if (first) {
             state.lastAddedDishId = first.dish_id;
             state.lastAddedDishName = first.dish_name;
@@ -290,14 +337,24 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           state.previewConfirmationId = p?.confirmation_id ?? null;
           state.previewTotalInr = p?.total_inr ?? null;
           state.previewRequiresHighValueAck = Boolean(p?.safety_receipt?.requires_high_value_ack);
+          state.highValueAskedInPriorTurn = false;
+          state.awaitingClarification = false;
+          finalReply = formatPreviewReply(res.data as PreviewReplyInput);
+          opts.onEvent?.({ type: 'text_delta', text: finalReply });
+          break;
         } else if (decisionTool === 'place_order') {
           lastOrder = res.data;
           opts.onEvent?.({ type: 'order_placed', order: lastOrder });
-          const o = res.data as { order_id?: string };
+          const o = res.data as { order_id: string; restaurant_name: string; total_inr: number; eta_minutes: number };
           if (o?.order_id) state.lastOrderId = o.order_id;
           state.previewConfirmationId = null;
           state.previewShownInPriorTurn = false;
           state.highValueAskedInPriorTurn = false;
+          state.lastAddedDishId = null;
+          state.awaitingClarification = false;
+          finalReply = `Order **${o.order_id}** placed with ${o.restaurant_name} for **₹${o.total_inr}**. ETA ~${o.eta_minutes} min.`;
+          opts.onEvent?.({ type: 'text_delta', text: finalReply });
+          break;
         }
       }
     }

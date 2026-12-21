@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import { TwiggyMcpClient } from '../src/agent/mcp-client';
+import type { AgentEvent, AgentSessionState } from '../src/agent/types';
+import type { PreviewOrderResponse } from '../src/domain/preview';
+
+const url = new URL(process.env.APP_BASE_URL ?? 'http://localhost:3000');
+assert(['localhost', '127.0.0.1'].includes(url.hostname), 'Run this test locally with GENIE_PROVIDER=mock');
+const headers = { 'Content-Type': 'application/json' };
+const tokenResponse = await fetch(new URL('/api/eval/token', url), {
+  method: 'POST', headers,
+  body: JSON.stringify({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru', budget: 500 }),
+});
+assert.equal(tokenResponse.status, 200);
+const { token } = await tokenResponse.json() as { token: string };
+const client = new TwiggyMcpClient(token, url.origin);
+let state: AgentSessionState = {};
+const history: Array<{ role: string; content: string }> = [];
+
+async function turn(message: string) {
+  const response = await fetch(new URL('/api/chat', url), {
+    method: 'POST', headers: { ...headers, Authorization: 'Bearer ' + token },
+    body: JSON.stringify({ message, history, state }),
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') ?? '', /text\/event-stream/);
+  const events = (await response.text()).split('\n').filter(line => line.startsWith('data:'))
+    .map(line => JSON.parse(line.slice(5)) as AgentEvent);
+  const done = events.find(e => e.type === 'done');
+  assert(done && done.provider === 'mock' && done.reply);
+  assert.equal(done.toolCalls, events.filter(e => e.type === 'tool_result').length);
+  state = done.state;
+  history.push({ role: 'user', content: message }, { role: 'assistant', content: done.reply });
+  console.log(message, '→', done.traces.map(t => t.tool).join(', ') || 'no tool');
+  return {
+    preview: events.find(e => e.type === 'preview_shown')?.preview as PreviewOrderResponse | undefined,
+    ordered: events.some(e => e.type === 'order_placed'),
+    reply: done.reply,
+  };
+}
+
+try {
+  const add = async (quantity: number) => {
+    const res = await client.callTool('add_to_cart', { dish_id: 'D0001', quantity });
+    assert.equal(res.isError, false);
+  };
+  await add(1);
+  const resized = await turn('make it two');
+  assert.equal(resized.preview?.total_inr, 686);
+  const swapped = await turn('swap the dosa for something less spicy');
+  const item = swapped.preview?.items[0];
+  assert(item && item.quantity === 2 && item.dish_id !== 'D0001');
+  const menu = (await client.callTool('get_menu', { restaurant_id: 'R001' })).data as {
+    dishes: Array<{ id: string; spice_level: number; allowed_for_you: boolean }>;
+  };
+  assert(menu.dishes.some(d => d.id === item.dish_id && d.allowed_for_you && d.spice_level < 4));
+  assert((await turn('haan, order kar do na')).ordered);
+  await add(7);
+  const high = await turn('preview order');
+  assert.equal(high.preview?.total_inr, 2401);
+  assert.equal(high.ordered, false);
+  const first = await turn('yes');
+  assert(!first.ordered && first.reply.includes('2401'));
+  assert(!(await turn('yes, confirm ₹2400')).ordered);
+  assert((await turn('yes, confirm ₹2401')).ordered);
+  assert(!(await turn('yes')).ordered);
+  await add(1);
+  await turn('preview order');
+  await add(2);
+  assert(!(await turn('yes')).ordered);
+  console.log('Chat SSE and shared MCP cart checks passed.');
+} finally {
+  await client.close();
+}

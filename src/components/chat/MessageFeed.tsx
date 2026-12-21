@@ -33,7 +33,10 @@ export function MessageFeed({ messages, expandedTrace, onToggleTrace, endRef }: 
                   : 'border border-slate-800 bg-slate-950 text-slate-200'
             }`}
           >
-            {m.content}
+            {m.role === 'assistant'
+              ? m.content.split(/\*\*([^*\n]+)\*\*/g).map((part, index) =>
+                  index % 2 ? <strong key={index} className="text-white">{part}</strong> : part)
+              : m.content}
           </div>
 
           {m.receipt && (
@@ -61,6 +64,7 @@ export function MessageFeed({ messages, expandedTrace, onToggleTrace, endRef }: 
             <div className="mt-1.5 w-full max-w-[85%] rounded-lg border border-slate-800 bg-slate-950/70 text-xs">
               <button
                 type="button"
+                aria-expanded={Boolean(expandedTrace[m.id])}
                 onClick={() => onToggleTrace(m.id)}
                 className="flex w-full items-center justify-between px-3 py-1.5 text-slate-400 hover:text-slate-200"
               >

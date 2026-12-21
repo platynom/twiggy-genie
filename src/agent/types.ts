@@ -11,6 +11,7 @@ export interface AgentMessage {
 
 export interface AgentSessionState {
   awaitingClarification?: boolean;
+  pendingQuantity?: number;
   previewConfirmationId?: string | null;
   previewTotalInr?: number | null;
   previewRequiresHighValueAck?: boolean;

@@ -27,7 +27,6 @@ export {
   hasLiveLlmKey,
   NO_LIVE_KEY_USER_MESSAGE,
   RATE_LIMIT_USER_MESSAGE,
-  resetEvalFallbackWarningsForTest,
   resolveGeminiKey,
   resolveGroqKey,
   type LlmKeyScope,
@@ -67,12 +66,18 @@ export async function runLiveLlmStep(opts: {
     call: () => ReturnType<typeof generateText>;
   }> = [];
 
+  // Keep retries observable and avoid stacking SDK retries on top of our own backoff.
+  const requestOptions = () => ({
+    maxRetries: 0,
+    abortSignal: AbortSignal.timeout(scope === 'prod' ? 12_000 : 45_000),
+  });
+
   if (geminiKey) {
     const google = createGoogleGenerativeAI({ apiKey: geminiKey });
     candidates.push({
       provider: 'gemini',
       modelName: geminiModel,
-      call: () => generateText({ model: google(geminiModel), system, prompt, tools, temperature: 0 }),
+      call: () => generateText({ model: google(geminiModel), system, prompt, tools, temperature: 0, ...requestOptions() }),
     });
   }
 
@@ -81,7 +86,7 @@ export async function runLiveLlmStep(opts: {
     candidates.push({
       provider: 'groq',
       modelName: groqModel,
-      call: () => generateText({ model: groq(groqModel), system, prompt, tools, temperature: 0 }),
+      call: () => generateText({ model: groq(groqModel), system, prompt, tools, temperature: 0, ...requestOptions() }),
     });
   }
 

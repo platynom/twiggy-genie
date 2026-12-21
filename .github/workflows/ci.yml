@@ -41,6 +41,7 @@ jobs:
 
       - name: Live MCP smoke, red-team & external mock eval
         env:
+          GENIE_PROVIDER: 'mock'
           ALLOW_TEST_TTL_OVERRIDE: 'true'
           RATE_LIMIT_EVAL_TOKEN_PER_MIN: '300'
           APP_BASE_URL: 'http://localhost:3000'
@@ -60,6 +61,7 @@ jobs:
           curl -sf http://localhost:3000/api/health
           echo ""
           npm run test:mcp
+          npm run test:chat
           npm run redteam
           npm run eval:external -- --provider mock
           npm run eval -- --provider mock

@@ -60,21 +60,13 @@ export class TwiggyMcpClient {
 
   async callTool(name: string, args: Record<string, unknown>): Promise<McpCallResult> {
     await this.connect();
-    const maxAttempts = name === 'place_order' ? 1 : 2;
+    const maxAttempts = ['search_restaurants', 'get_menu', 'view_cart', 'track_order'].includes(name) ? 2 : 1;
     let lastError: unknown;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const start = Date.now();
       try {
-        const res = await Promise.race([
-          this.client.callTool({ name, arguments: args }),
-          new Promise<never>((_, reject) =>
-            setTimeout(
-              () => reject(new Error(`MCP tool "${name}" timed out after ${this.timeoutMs}ms`)),
-              this.timeoutMs,
-            ),
-          ),
-        ]);
+        const res = await this.client.callTool({ name, arguments: args }, undefined, { timeout: this.timeoutMs });
         const durationMs = Date.now() - start;
         const r = res as {
           isError?: boolean;
