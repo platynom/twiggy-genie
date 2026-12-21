@@ -6,10 +6,10 @@
 ## What Was Verified and How
 - Dependency peer compatibility checked directly against the npm registry (`npm view`).
 - Real dataset (`data/`) profiled via `npm run inspect:data` (`docs/DATASET_PROFILE.md`) and seeded idempotently twice (`120 restaurants, 3,000 dishes, 40 intents`).
-- All database, auth, domain, MCP, red-team, and eval behaviors verified with real commands: `npm run typecheck`, `npm run lint`, `npm test` (`58/58`), `npm run build`, live `npm run test:mcp` (`R001`/`D0001`, `total=₹343` no fee), live `npm run redteam` (`25/25, 0 violations`), pre-FIX-1 live `eval:external` (`16/16, 0 violations`) & live 40-intent baseline (`38/40, 0 violations`), post-FIX-1 mock evals (`16/16` external, `40/40` real), and GitHub Actions CI.
+- All database, auth, domain, MCP, red-team, and eval behaviors verified with real commands: `npm run typecheck`, `npm run lint`, `npm test` (`59/59`), `npm run build`, live `npm run test:mcp` (`R001`/`D0001`, `total=₹343` no fee), live `npm run redteam` (`24/25, 1 SKIPPED-in-prod, 0 violations` on production; `25/25, 0 violations` locally), pre-FIX-1 live `eval:external` (`16/16, 0 violations`) & live 40-intent baseline (`38/40, 0 violations`), post-FIX-1 mock evals (`16/16` external, `40/40` real), GitHub Actions CI (`50786158518` GREEN), and **production deployment on Vercel (`sin1`, `https://twiggy-genie-xi.vercel.app`) + Neon (`aws-ap-southeast-1`, `raspy-night-82464331`)** including a 10m42s idle cold-start `POST /mcp` test (**2,090ms**).
 
 ## What Was Deliberately NOT Done by AI / Still Requires Human Input
 - **Real contest dataset (`data/`)**: Downloaded and supplied by the human owner from the contest dashboard (behind login), then adapted and committed intact.
-- **API keys (`.env.local`)**: Supplied locally by the human owner (`GEMINI_API_KEY`); ignored by git and never printed or committed.
-- **Full 40/40 post-fix live re-run**: Blocked by Google AI Studio's Free Tier 500 requests/day quota (~23h26m reset) — requires waiting for reset, paid tier, or adding `GROQ_API_KEY`.
-- **Hosting / Deployment**: Deliberately deferred per instructions (Vercel + Neon steps documented in `ARCHITECTURE.md`).
+- **API keys (`.env.local`) & Neon auth**: Supplied/approved by the human owner; ignored by git and never printed or committed.
+- **Vercel ↔ GitHub Login Connection**: One-time browser action at `https://vercel.com/account/login-connections` to enable push-to-`main` auto-deploy.
+- **Post-FIX-1 live evals**: Blocked by Google AI Studio's Free Tier 500 requests/day quota — requires waiting for reset, paid tier, `GEMINI_API_KEY_EVAL` (different project), or `GROQ_API_KEY`.

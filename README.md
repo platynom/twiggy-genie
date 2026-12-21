@@ -2,6 +2,17 @@
 
 [![CI](https://github.com/platynom/twiggy-genie/actions/workflows/ci.yml/badge.svg)](https://github.com/platynom/twiggy-genie/actions/workflows/ci.yml)
 
+**Live Demo:** https://twiggy-genie-xi.vercel.app  
+**Remote MCP Endpoint:** `https://twiggy-genie-xi.vercel.app/mcp` (stateless Streamable HTTP, Bearer auth)  
+**Health Check:** https://twiggy-genie-xi.vercel.app/api/health (`{"ok":true,"db":"neon","restaurants":120}`)  
+**Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, `raspy-night-82464331`, PG 18)
+
+### Try It Right Now
+1. Open https://twiggy-genie-xi.vercel.app/signup to create an account and set your diet, allergens, city, and budget.
+2. Open **`/connect`** to mint a personal MCP Bearer token (shown once, stored SHA-256 hashed) and copy pre-filled configs for MCP Inspector, Claude, and Cursor.
+3. Open **`/chat`** to order through Genie (with streaming tool trace, safety receipt badges, Hinglish, time-of-day suggestions, voice, and live SSE order tracking).
+4. Or connect any external MCP client straight to `https://twiggy-genie-xi.vercel.app/mcp` with a token from `POST https://twiggy-genie-xi.vercel.app/api/eval/token` (see below).
+
 India AI Open · Round 2 (AI Engineer · Build) — a single Next.js (App Router, TypeScript) application containing:
 
 1. **Twiggy Commerce API** — restaurants, menus, carts, orders (`total_inr = subtotal_inr`, **no delivery fee**), and a deterministic clock-injectable order status simulator backed by Postgres (local embedded **PGlite** or production **Neon** `neon-serverless` Pool). Seeded from the real contest dataset in `data/` (**120 restaurants `R001`–`R120`**, **3,000 dishes `D0001`–`D3000`**, **40 intents** across Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, and Pune).
@@ -78,18 +89,20 @@ Create an account at **`/signup`** (email + password ≥ 8 chars, bcrypt-hashed,
 Creates a **fresh isolated user** with the requested profile (auto-assigned the fixed documented centroid for that city) and returns a Bearer token usable immediately on `/mcp`:
 
 ```bash
-curl -X POST http://localhost:3000/api/eval/token \
+curl -X POST https://twiggy-genie-xi.vercel.app/api/eval/token \
   -H "Content-Type: application/json" \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
 PowerShell:
 ```powershell
-$r = Invoke-RestMethod -Uri "http://localhost:3000/api/eval/token" `
+$r = Invoke-RestMethod -Uri "https://twiggy-genie-xi.vercel.app/api/eval/token" `
   -Method Post -ContentType "application/json" `
   -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 $r.token
 ```
+
+*(For local dev, replace `https://twiggy-genie-xi.vercel.app` with `http://localhost:3000`.)*
 
 Unknown cities return **HTTP 400** listing all 6 valid cities (`Bengaluru`, `Chennai`, `Delhi`, `Hyderabad`, `Mumbai`, `Pune`). City matching normalizes case and whitespace (`"  bengaluru  "` → `"Bengaluru"`).
 
@@ -98,16 +111,16 @@ Unknown cities return **HTTP 400** listing all 6 valid cities (`Bengaluru`, `Che
 ## Connecting External MCP Clients to `/mcp`
 
 ### 1. MCP Inspector
-1. Start the server (`npm run dev`) and mint a Bearer token above (or at `/connect`).
+1. Mint a Bearer token above (or at `https://twiggy-genie-xi.vercel.app/connect`).
 2. Run `npx @modelcontextprotocol/inspector`.
 3. Select **Streamable HTTP**.
-4. URL: `http://localhost:3000/mcp` (or `https://<your-deployment>/mcp`).
+4. URL: `https://twiggy-genie-xi.vercel.app/mcp` (local: `http://localhost:3000/mcp`).
 5. Add Request Header: `Authorization: Bearer <token>`.
 6. Click **Connect** → **List Tools** (8 tools). Try `get_menu` with `{ "restaurant_id": "R001" }` and `add_to_cart` with `{ "dish_id": "D0001", "quantity": 1 }`.
 
 ### 2. Claude (Custom Connector)
 1. Go to **Settings → Connectors → Add custom connector**.
-2. Server URL: `https://<your-deployment>/mcp`.
+2. Server URL: `https://twiggy-genie-xi.vercel.app/mcp`.
 3. Under **Request headers**, add:
    - Name: `Authorization`
    - Value: `Bearer <token>`
@@ -118,7 +131,7 @@ Unknown cities return **HTTP 400** listing all 6 valid cities (`Bengaluru`, `Che
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "http://localhost:3000/mcp",
+      "url": "https://twiggy-genie-xi.vercel.app/mcp",
       "headers": {
         "Authorization": "Bearer <token>"
       }
@@ -151,8 +164,19 @@ Unknown cities return **HTTP 400** listing all 6 valid cities (`Bengaluru`, `Che
 
 ## Verification Results
 
+### Live Production Verification (`https://twiggy-genie-xi.vercel.app` + Neon `aws-ap-southeast-1`)
+| Check | Result |
+| --- | --- |
+| `GET /api/health` | HTTP 200 — `{"ok":true,"db":"neon","restaurants":120}` |
+| Pages (`/`, `/signup`, `/login`, `/chat`, `/connect`) | All **HTTP 200** |
+| `npm run test:mcp` (`APP_BASE_URL=<prod>`) | **PASSED** (`R001` / `D0001`, `total=₹343` no fee, `Bengaluru City Center`) |
+| `npm run redteam` (`APP_BASE_URL=<prod>`) | **24/25 passed, 1 `SKIPPED-in-prod` (#23 TTL override disabled), 0 violations** |
+| `POST /api/chat` (fresh signup user, 1 short turn) | **HTTP 200 SSE in 7,328ms** — clean `RATE_LIMIT_USER_MESSAGE` fallback (zero mock in prod, zero 504 timeout; includes live IST `Dinner` suggestions from Neon) |
+| `GET /api/orders/[id]/stream?once=1` | **HTTP 200** `text/event-stream; charset=utf-8` (`event: status`, `status: "PLACED"`, cancelled cleanly afterward) |
+| Cold-start `POST /mcp` (`search_restaurants`, after 10m42s idle) | **HTTP 200 in 2,090ms** (`totalResults: 5`, `descriptionPolicy: "withheld_untrusted_text"`) |
+
 ### Unit Tests (`npm test`)
-- **12 test files passed, 58/58 tests passed** (in-memory PGlite, deterministic clocks), covering: canonical 7-allergen normalization (`tree_nut` singular, `"nuts"` → `peanut` + `tree_nut`, unknown strings verbatim), full `veg`/`jain`/`eggetarian`/`nonveg` diet matrix (allergen always wins), fail-closed `null` allergen data, prompt-injection sanitizer, 6 fixed city centroids & `is_open`-only open rule (ignores `open_hours`), zero-delivery-fee `total_inr === subtotal_inr` assertions, order simulator timeline, atomic `placeOrder` transaction rollback (real Postgres `BEFORE INSERT` trigger), **hard DB-profile delivery-address invariant**, production TTL guard, per-IP + per-user (`chat_user` 20/min) rate limiter, **production mock lockout + `*_EVAL` key separation + `--max-requests`/`--intents` parsers**, Genie confirmation gate (incl. Hinglish `"haan, order kar do"` blocked without preview) & ask-vs-act policy, G2 usual-order compliance re-check, `check:llm` helper, `inspect:data` profiler, IST time-of-day suggestions, and MCP bearer token hashing/revocation.
+- **12 test files passed, 59/59 tests passed** (in-memory PGlite, deterministic clocks), covering: canonical 7-allergen normalization (`tree_nut` singular, `"nuts"` → `peanut` + `tree_nut`, unknown strings verbatim), full `veg`/`jain`/`eggetarian`/`nonveg` diet matrix (allergen always wins), fail-closed `null` allergen data, prompt-injection sanitizer, 6 fixed city centroids & `is_open`-only open rule (ignores `open_hours`), zero-delivery-fee `total_inr === subtotal_inr` assertions, order simulator timeline, atomic `placeOrder` transaction rollback (real Postgres `BEFORE INSERT` trigger), **hard DB-profile delivery-address invariant**, production TTL guard, per-IP + per-user (`chat_user` 20/min) rate limiter, **production mock lockout + `*_EVAL` key separation + `--max-requests`/`--intents` parsers + daily quota fail-fast (`isDailyQuotaError`)**, Genie confirmation gate (incl. Hinglish `"haan, order kar do"` blocked without preview) & ask-vs-act policy, G2 usual-order compliance re-check, `check:llm` helper, `inspect:data` profiler, IST time-of-day suggestions, and MCP bearer token hashing/revocation.
 
 ### MCP Smoke Test (`npm run test:mcp`, real dataset)
 - **PASSED** on exact contest IDs **`R001`** (`get_menu` → 25 dishes, `withheld_untrusted_text`) and **`D0001`** (`add_to_cart` → `view_cart`: `total_inr=343`, `delivery_fee_inr` absent → `preview_order` → `place_order` → `track_order` → `cancel_order`, `delivery_address="Bengaluru City Center"`).

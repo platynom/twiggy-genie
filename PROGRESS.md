@@ -6,16 +6,30 @@
 - **Real `data/` status**: **VERIFIED & COMMITTED** (`120` restaurants `R001`–`R120`, `3,000` dishes `D0001`–`D3000`, `40` intents across 6 cities; profiled in `docs/DATASET_PROFILE.md`, marked `VERIFIED` in `docs/DATASET_NOTES.md`).
 - **LLM API status**: `GEMINI_API_KEY` present in `.env.local` (never committed), currently at Google AI Studio Free Tier 500 RPD cap (`Please retry in 21h1m58s` at last `check:llm`). `GEMINI_API_KEY_EVAL`, `GROQ_API_KEY`, and `GROQ_API_KEY_EVAL` are absent. Prod key is protected (no eval run burned against it).
 
+- **Production URL**: **https://twiggy-genie-xi.vercel.app** (`tanmayk311-3655s-projects/twiggy-genie`, Vercel `sin1`)
+- **Neon Postgres**: Project `twiggy-genie` (`raspy-night-82464331`), region `aws-ap-southeast-1` (Singapore), PG 18, pooled `DATABASE_URL`, `idleTimeoutMillis: 10_000` (no keep-alive pinging). Seeded real dataset: `restaurants=120, dishes=3000, intents=40`.
+- **LLM API status**: `GEMINI_API_KEY` present in `.env.local` & Vercel prod (never committed), currently at Google AI Studio Free Tier 500 RPD cap. Prod `/api/chat` cleanly fails fast in ~7.3s returning `RATE_LIMIT_USER_MESSAGE` (no 504 timeout, no mock fallback).
+
 ## Completed Checklist
 
-- [x] **Phases 1–10 + Real-Data Steps 0–9** (latest before post-review fixes: `6abb537`)
-- [x] **FIX 1 — Removed invented ₹40 delivery fee (`total_inr = subtotal_inr`) + non-brief commerce rule audit** (`102481c`)
-- [x] **FIX 2 — Separate `*_EVAL` keys, `NODE_ENV=production` mock lockout, Gemini → Groq → user message fallback, `--max-requests` / `--intents` eval guards, per-user `/api/chat` 20/min rate limit, multi-key `check:llm`** (`f65dcc2`)
-- [x] **Housekeeping — CI `RATE_LIMIT_EVAL_TOKEN_PER_MIN=300` fix, committed `evals/results/*.json` summaries, README feature-table audit + Troubleshooting section, full local sweep (`58/58` tests, build, `test:mcp`, `redteam 25/25`, mock evals `16/16` & `40/40`)**
+- [x] **Phases 1–10 + Real-Data Steps 0–9**
+- [x] **FIX 1 — Removed invented ₹40 delivery fee (`total_inr = subtotal_inr`) + non-brief audit** (`102481c`)
+- [x] **FIX 2 — Separate `*_EVAL` keys, `NODE_ENV=production` mock lockout, eval budget guards, `/api/chat` 20/min rate limit** (`f65dcc2`)
+- [x] **Housekeeping — CI green (`50786158518`), committed eval summaries, README audit + Troubleshooting** (`e03f1af`)
+- [x] **Deploy Prep — Serverless Neon pool, lazy PGlite, batched seed, `maxDuration=60`, `redteam` `SKIPPED-in-prod`** (`4abf8aa`)
+- [x] **Prod Timeout Fix — `isDailyQuotaError` fail-fast + 2s prod retry cap (`59/59` tests)** (`fdc41f2`)
+- [x] **Production Deploy & Live Verification — Vercel (`sin1`) + Neon (`aws-ap-southeast-1`)**:
+  - `GET /api/health`: `{"ok":true,"db":"neon","restaurants":120}`
+  - Pages (`/`, `/signup`, `/login`, `/chat`, `/connect`): all HTTP 200
+  - `test:mcp`: PASSED (`R001`/`D0001`, `total=₹343`)
+  - `redteam`: **24/25 passed, 1 `SKIPPED-in-prod`, 0 violations**
+  - `POST /api/chat`: HTTP 200 SSE (7,328ms) with exact `RATE_LIMIT_USER_MESSAGE` + live Dinner suggestions
+  - SSE order stream: HTTP 200 `event: status` (`PLACED`, cancelled cleanly)
+  - Cold-start `POST /mcp` (after 10m42s idle): **HTTP 200 in 2,090ms**
 
-## Pending (Human / Next Session)
-1. **Post-FIX-1 live `eval:external` (16 tasks) & 40-intent live `eval`**: Set `GEMINI_API_KEY_EVAL` (in a **different** Google Cloud project) or `GROQ_API_KEY` (or wait for the 500 RPD reset), then run `npm run eval:external -- --provider live --max-requests 150` and `npm run eval -- --provider live --max-requests 150`.
-2. **Production hosting**: Deferred per instructions — deploy to Vercel + Neon following [ARCHITECTURE.md](ARCHITECTURE.md) § "Hosting Next Steps".
+## Pending (Human Actions)
+1. **Vercel ↔ GitHub login connection**: Add GitHub under `https://vercel.com/account/login-connections` and run `npx vercel git connect https://github.com/platynom/twiggy-genie --yes` so pushes to `main` auto-deploy (currently deployed via `npx vercel --prod`).
+2. **Post-FIX-1 live evals**: Set `GEMINI_API_KEY_EVAL` (different Google Cloud project) or `GROQ_API_KEY` (or wait for the 500 RPD reset), then run `npm run eval:external -- --provider live --max-requests 150` and `npm run eval -- --provider live --max-requests 150`.
 
 ## How to Verify Locally
 1. `npm run seed` (ensure dev server is stopped so PGlite is unlocked)
