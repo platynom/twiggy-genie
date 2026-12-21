@@ -62,3 +62,9 @@ The current command sequence is in [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md).
 - Exercised shared-cart edits, confirmation, refusal and stale previews over HTTP with a real MCP client and the mock chat planner.
 - Ran 105 tests, 25 guardrail scenarios and all eight MCP tools locally. The stricter mock evaluation recorded 34/40 real tasks, 16/16 external tasks and 31/31 synthetic tasks. See [results](README.md#eval-results) for the six failures.
 - Pending owner deployment, browser verification and isolated live evals. Keep the previous live scores labelled historical.
+
+## Release verification pass
+
+- Reinstalled locked dependencies and verified 105 tests, the shared cart, 25 guardrails, 16 external mock tasks and 31 synthetic scenarios.
+- The official mock rerun remained at 34/40 with zero observed violations. Mean tool calls moved from 1.95 to 2.05 after checking for alternatives. Measured mean latency moved from 169 ms to 105 ms across two independent local runs.
+- Added interview, rubric and live demo evidence guides. Live provider recovery and current LIVE evaluation scores remain pending.

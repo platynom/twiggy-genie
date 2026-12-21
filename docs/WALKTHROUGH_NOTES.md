@@ -140,3 +140,5 @@ Trace of a real two-turn order: **Turn 1 `"Order spicy veg biryani under 400"` �
    - Returns `{ content: [{ type: 'text', text }], structuredContent }` on success, or `{ isError: true, content: [{ type: 'text', text: JSON.stringify({ error_code, message, next_step }) }] }` via `toToolError` (`src/domain/errors.ts`).
 7. **Database Layer** — `getDb` ([src/db/client.ts](../src/db/client.ts)) routes Drizzle queries over `neon-serverless` `Pool` in production (`DATABASE_URL` set) or lazy embedded PGlite locally (`drizzle/0000`–`0001`).
 8. **SSE Response back to UI** — `runAgentTurn` emits `tool_result`, `cart_update`, `preview_shown`, `order_placed`, and `done` events over SSE. `ChatPage` updates `MessageFeed` (inline safety receipt badges + collapsible tool trace) and `ChatSidebars` (live cart + order tracker), and opens an `EventSource` to `GET /api/orders/[id]/stream` for live simulated status pushes.
+
+The [interview prep](INTERVIEW_PREP.md) covers the timed demo, quota fallback and 26 common follow-up questions.

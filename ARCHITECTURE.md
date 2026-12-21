@@ -100,3 +100,5 @@ The [live app](https://twiggy-genie-xi.vercel.app) runs on Vercel in Singapore (
 - Runtime configuration includes `DATABASE_URL`, `APP_BASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, and `GROQ_MODEL`.
 - Optional runtime settings include `RATE_LIMIT_EVAL_TOKEN_PER_MIN`, `RATE_LIMIT_MCP_PER_MIN`, `RATE_LIMIT_CHAT_PER_MIN`, `DELIVERY_SPEED_KMH`, `HANDOFF_BUFFER_MIN`, `SIM_ACCEPTED_MIN`, and `SIM_PREPARING_MIN`.
 - The local eval runner uses `GEMINI_API_KEY_EVAL` and/or `GROQ_API_KEY_EVAL`. The deployment workflow is in [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md).
+
+The health route reports restaurant and dish counts plus the deployment commit when available. Genie requires the exact total on high-value confirmation. The mock planner can offer a constrained substitute for an unavailable biryani or named restaurant. Accepting the offer generates a preview and starts a separate checkout approval.

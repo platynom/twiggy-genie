@@ -39,4 +39,6 @@ The historical scorer could accept missing orders. The stricter run counted six 
 - In the 40-intent live baseline, an unbriefed ₹40 surcharge pushed intent 1 to ₹312 against a ₹300 cap, and intent 28 to ₹378 against a ₹350 cap. The run scored 38/40 with zero reported constraint violations. [Baseline](evals/results/real-live-2026-12-21T08-14-33-695Z.json)
 - A prompt workaround subtracted ₹40 from search limits. The contest's external client uses its own prompt, so the underlying total still broke the expected budget behavior. [Failure log, entry 8](FAILURES.md)
 - Commit `102481c` removed the surcharge and workaround. Item prices times quantities now determine the subtotal and total used by search, cart and preview. [Cart](src/domain/cart.ts) · [Preview](src/domain/preview.ts) · [Commerce tests](tests/domain/commerce.test.ts)
-- The old scorer let missing previews pass. I added a check for actual order evidence after consent. The new mock run passed intent 1 and recorded six unmatched catalog requests as failures. [Mock report](evals/results/real-mock-2026-12-21T19-45-09-972Z.json)
+- The old scorer let missing previews pass. I added a check for actual order evidence after consent. The new mock run passed intent 1 and recorded six unmatched catalog requests as failures. [Mock report](evals/results/real-mock-2026-12-21T20-24-02-640Z.json)
+
+Use the [interview guide](docs/INTERVIEW_PREP.md) for a timed demo and follow-up questions. See the [judging evidence](docs/FINAL_JUDGING_REPORT.md) for remaining live checks.

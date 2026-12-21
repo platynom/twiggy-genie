@@ -32,3 +32,5 @@
 ## Round 2 regression review
 
 Codex compared the organizer inputs, reviewed diet classification, search ETA and checkout consistency, and changed the shared domain, Genie loop, chat controls, eval scoring, tests, CI and documentation. It ran the local MCP and SSE flows with simulated orders. Both eval runners now require isolated credentials for live mode. The current model-backed refresh and production checks remain with the owner. See the [reports](README.md#eval-results).
+
+Codex audited the six unmatched intents against the complete organizer catalog, implemented and exercised constrained substitute approval, and prepared the judging report and interview guide. The deployment and runtime checks use the existing Vercel project and documented public demo accounts.

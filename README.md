@@ -21,7 +21,7 @@ Sign in at [Twiggy Genie](https://twiggy-genie-xi.vercel.app/login) with the sha
 | `demo.jain@twiggy.app` | Jain | Dairy | Mumbai | ₹400 |
 | `demo.nonveg@twiggy.app` | Nonveg | Shellfish | Delhi | ₹800 |
 
-Run `npm run seed:demo` after seeding the catalog locally. The command resets demo profiles and clears demo carts while preserving order history. Production accounts become available after [the production seed](DEPLOY_CHECKLIST.md).
+Run `npm run seed:demo` after seeding the catalog locally. The command resets demo profiles and clears demo carts while preserving order history. All three production demo logins and their profiles were verified through the public site APIs.
 
 ### Try It Right Now
 1. Open https://twiggy-genie-xi.vercel.app/signup to create an account and set your diet, allergens, city, and budget.
@@ -226,15 +226,15 @@ The archived live runs preceded the pricing fix and used a looser scorer. Their 
 
 | Suite | Success | Violations | Mean tools | p50 / p95 latency | Model cost |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [Organizer intents](evals/results/real-mock-2026-12-21T19-45-09-972Z.json) | 34/40 (85%) | 0 | 1.95 | 144 / 330 ms | $0 |
-| [External MCP client](evals/results/external-mock-2026-12-21T19-45-17-522Z.json) | 16/16 | 0 | 2.00 | — | $0 |
-| [Synthetic including Hinglish](evals/results/synthetic-mock-2026-12-21T19-41-37-503Z.json) | 31/31 | 0 | 2.806 | 201 / 679 ms | $0 |
+| [Organizer intents](evals/results/real-mock-2026-12-21T20-24-02-640Z.json) | 34/40 (85%) | 0 | 2.05 | 98 / 186 ms | $0 |
+| [External MCP client](evals/results/external-mock-2026-12-21T20-23-49-978Z.json) | 16/16 | 0 | 2.00 | — | $0 |
+| [Synthetic including Hinglish](evals/results/synthetic-mock-2026-12-21T20-24-54-022Z.json) | 31/31 | 0 | 2.871 | 116 / 204 ms | $0 |
 
-The organizer run used local PGlite and the real HTTP MCP endpoint. Mean agent time was 169 ms per intent, excluding account creation and suggestion setup. It averaged 0.175 clarifying questions per intent with no repeat-question failures. The planner made no LLM requests. These figures measure the deterministic planner and tools.
+The organizer run used local PGlite and the real HTTP MCP endpoint. Mean agent time was 105 ms per intent, excluding account creation and suggestion setup. It averaged 0.175 clarifying questions per intent with no repeat-question failures. The planner made no LLM requests. These figures measure the deterministic planner and tools.
 
 **What counts as success?** The harness checks successful cart and order items against the catalog and profile. It requires a preview for ordering tasks, an actual order after “yes” where confirmation is requested, and evidence for refusals and clarifications. Seventeen intents reached preview and five completed checkout. A preview alone can satisfy a recommendation request. The [older scorer](evals/results/real-mock-2026-12-21T17-28-02-154Z.json) could pass without a preview and is superseded. External tasks now check target-specific MCP results in both modes.
 
-**All six misses** lacked a matching preview. The planner kept the cart unchanged. No substitutes or city changes were assumed.
+**All six misses** lacked a matching preview. The planner kept the cart unchanged. A separate chat regression accepts a suggested alternative after the missing Bengaluru restaurant and reaches preview. It verifies that declining the preview clears approval. No substitutes or city changes were assumed.
 
 | Intent | Catalog finding |
 | --- | --- |
@@ -272,6 +272,8 @@ Common fixes:
 - **No keys configured**: outside production (`NODE_ENV !== 'production'`), `eval` and `/chat` fall back to the deterministic mock provider; in production, mock is locked out and chat returns a clear rate-limit/unavailable message while `/mcp` stays fully operational.
 
 ---
+
+Read the [judging evidence](docs/FINAL_JUDGING_REPORT.md) and [interview and demo guide](docs/INTERVIEW_PREP.md).
 
 ## AI Usage Summary
 See [AI_USAGE.md](AI_USAGE.md) for full disclosure of what was AI-generated, how every layer was verified, and what deliberately remains for the human owner (post-FIX-1 live evals with a separate `*_EVAL` or Groq key, and production hosting on Vercel + Neon).

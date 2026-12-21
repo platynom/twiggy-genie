@@ -28,3 +28,9 @@ Every real bug, schema mismatch, or test failure found during development, with 
 - An egg allergen on a meat dish could override its nonveg classification for an eggetarian. The guard now treats diet and allergy as independent checks.
 - The synthetic adapter discarded follow-up and confirmation text. It now preserves the fixture wording, including Hinglish.
 - A typecheck started during Next dev regeneration saw missing generated route declarations. Run typecheck with the dev server stopped.
+
+## Release verification
+
+- The high-value confirmation prompt asked for an exact number but the gate accepted a bare second yes. The gate now requires the quoted amount and the SSE test checks both missing and incorrect amounts.
+- Rechecking all 3,000 dish names and the restaurant catalog confirmed that the six strict misses still lack exact matches. The alternative acceptance path has separate evidence in `test:chat`.
+- Vercel rejected GitHub linking because the authenticated account needs a GitHub login connection. Direct CLI deployment remains available. Vercel also redacted the sensitive pooled Neon URL on export. Existing demo accounts can be verified using public login, and missing ones can be provisioned through signup.

@@ -10,9 +10,11 @@ Sign in to Vercel and make sure GitHub is connected under [Login Connections](ht
 npx vercel git connect https://github.com/platynom/twiggy-genie --yes
 ```
 
-## 2. Configure Groq for production
+If Vercel returns a GitHub login connection error, complete the account connection in the browser. A direct CLI deployment still works.
 
-Enter the production key and the model ID from `.env.example` at the prompts. See the [Vercel environment CLI guide](https://vercel.com/docs/cli/env). Use `npx vercel env update <NAME> --environment production` for entries that already exist.
+## 2. Configure the live fallback
+
+If using Groq as the fallback, enter its production key and model ID from `.env.example` at the prompts. See the [Vercel environment CLI guide](https://vercel.com/docs/cli/env). Use `npx vercel env update <NAME> --environment production` for entries that already exist.
 
 ```powershell
 npx vercel env add GROQ_API_KEY --environment production --sensitive
@@ -24,12 +26,13 @@ npx vercel env add GROQ_MODEL --environment production --type config
 Use a clean checkout at the final `main` revision. Confirm that Vercel assigns the production alias to this deployment.
 
 ```powershell
-npx vercel deploy --prod --yes
+$revision = git rev-parse HEAD
+npx vercel deploy --prod --yes --env "APP_REVISION=$revision"
 ```
 
 ## 4. Apply migrations and seed the demo users in Neon
 
-Use the production pooled Neon URL. The seed applies the profile budget migration and resets the three public demo carts and profiles. Existing orders are preserved.
+Use the production pooled Neon URL. If Vercel masks the credential and the documented accounts are missing, create them with the public signup flow using the profile values in README, then verify each login. The seed applies the profile budget migration and resets the three public demo carts and profiles. Existing orders are preserved.
 
 ```powershell
 $env:DATABASE_URL = Read-Host -MaskInput 'Production Neon pooled DATABASE_URL'
@@ -55,7 +58,7 @@ npm run redteam
 if ($LASTEXITCODE) { throw 'Production red-team checks failed.' }
 ```
 
-Expected health response includes `db: neon` and `restaurants: 120`. Expect eight tools in the smoke test and 24 passes with one intentional production TTL skip in red-team.
+Expected health response includes `db: neon`, `restaurants: 120`, `dishes: 3000` and the intended commit in `revision`. The manual CLI deploy supplies `APP_REVISION`; Git-connected deployments can use the [Vercel Git commit variable](https://vercel.com/docs/environment-variables/system-environment-variables#vercel_git_commit_sha). Expect eight tools in the smoke test and 24 passes with one intentional production TTL skip in red-team.
 
 ## 6. Refresh live evals with eval-only keys
 
