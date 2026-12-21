@@ -7,6 +7,18 @@
 **Health Check:** https://twiggy-genie-xi.vercel.app/api/health (`{"ok":true,"db":"neon","restaurants":120}`)  
 **Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, `raspy-night-82464331`, PG 18)
 
+### Test logins
+
+Sign in at [Twiggy Genie](https://twiggy-genie-xi.vercel.app/login) with the shared public password `TwiggyDemo2026!`.
+
+| Email | Diet | Avoids | City | Budget |
+| --- | --- | --- | --- | ---: |
+| `demo.veg@twiggy.app` | Veg | Peanut | Bengaluru | ₹500 |
+| `demo.jain@twiggy.app` | Jain | Dairy | Mumbai | ₹400 |
+| `demo.nonveg@twiggy.app` | Nonveg | Shellfish | Delhi | ₹800 |
+
+Run `npm run seed:demo` after seeding the catalog locally. The command resets demo profiles and clears demo carts while preserving order history. Production accounts become available after [the production seed](DEPLOY_CHECKLIST.md).
+
 ### Try It Right Now
 1. Open https://twiggy-genie-xi.vercel.app/signup to create an account and set your diet, allergens, city, and budget.
 2. Open **`/connect`** to mint a personal MCP Bearer token (shown once, stored SHA-256 hashed) and copy pre-filled configs for MCP Inspector, Claude, and Cursor.
@@ -89,9 +101,7 @@ Create an account at **`/signup`** (email + password ≥ 8 chars, bcrypt-hashed,
 Creates a **fresh isolated user** with the requested profile (auto-assigned the fixed documented centroid for that city) and returns a Bearer token usable immediately on `/mcp`:
 
 ```bash
-curl -X POST https://twiggy-genie-xi.vercel.app/api/eval/token \
-  -H "Content-Type: application/json" \
-  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+curl -X POST https://twiggy-genie-xi.vercel.app/api/eval/token -H "Content-Type: application/json" -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
 PowerShell:

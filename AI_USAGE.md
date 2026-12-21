@@ -18,3 +18,5 @@
 - Pre-submission hardening: Updated eval-token provisioning and unserved-city search, including route tests and red-team scenario 3.
 
 - Pre-submission hardening: Aligned live ask-vs-act guidance with the agent loop, added clarification scoring, and corrected the walkthrough.
+
+- Pre-submission hardening: Added idempotent seeding and README login details for three public demo profiles.
