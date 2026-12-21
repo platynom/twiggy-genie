@@ -31,6 +31,8 @@
 - [x] **Item 5 — Explainability Pass**: Split `chat/page.tsx`, `providers.ts`, `order.ts`, and `mock-provider.ts` cleanly; removed stale untracked eval JSONs & unused `export`s; added `What / Why / Called by` headers to every file in `src/`; added End-to-End Request Trace to `docs/WALKTHROUGH_NOTES.md`.
 
 ## Pending (Human Actions)
+
+The current command sequence is in [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md).
 1. **Groq fallback key (Item 1a)**: Add `GROQ_API_KEY` (and optionally `GROQ_MODEL`) to `.env.local` and Vercel prod to enable Groq fallback while Gemini is RPD-capped.
 2. **Vercel ↔ GitHub login connection (Item 1b)**: Still returns `400: You need to add a Login Connection to your GitHub account first.` Add GitHub under `https://vercel.com/account/login-connections` and run `npx vercel git connect https://github.com/platynom/twiggy-genie --yes` so pushes to `main` auto-deploy.
 3. **Post-FIX-1 live evals (Item 3)**: Neither `GEMINI_API_KEY_EVAL` nor `GROQ_API_KEY_EVAL` is set (production key intentionally NOT burned). Set an `*_EVAL` key, then run `npm run eval:external -- --provider live --max-requests 150` and `npm run eval -- --provider live --max-requests 150`.
@@ -51,3 +53,5 @@
 - Pre-submission hardening: Audited feature claims against code and tests, updated client setup and documented the deployed architecture.
 
 - Pre-submission hardening: Drafted the three-line submission copy and a source-linked walkthrough covering the confirmation gate, clarification and a measured eval failure.
+
+- Pre-submission hardening: Added the owner runbook for Vercel, Neon demo seeding, production verification, eval-only refreshes and the incognito review.

@@ -1,0 +1,90 @@
+# Production deployment and submission checklist
+
+Run these commands from the repository root in PowerShell 7. Stop on a failed command and resolve it before continuing. The live project is [twiggy-genie-xi.vercel.app](https://twiggy-genie-xi.vercel.app).
+
+## 1. Link Vercel to GitHub
+
+Sign in to Vercel and make sure GitHub is connected under [Login Connections](https://vercel.com/account/login-connections). If this checkout is unlinked, run `npx vercel link` and select the existing `twiggy-genie` project.
+
+```powershell
+npx vercel git connect https://github.com/platynom/twiggy-genie --yes
+```
+
+## 2. Configure Groq for production
+
+Enter the production key and the model ID from `.env.example` at the prompts. See the [Vercel environment CLI guide](https://vercel.com/docs/cli/env). Use `npx vercel env update <NAME> --environment production` for entries that already exist.
+
+```powershell
+npx vercel env add GROQ_API_KEY --environment production --sensitive
+npx vercel env add GROQ_MODEL --environment production --type config
+```
+
+## 3. Deploy the submission revision
+
+Use a clean checkout at the final `main` revision. Confirm that Vercel assigns the production alias to this deployment.
+
+```powershell
+npx vercel deploy --prod --yes
+```
+
+## 4. Apply migrations and seed the demo users in Neon
+
+Use the production pooled Neon URL. The seed applies the profile budget migration and resets the three public demo carts and profiles. Existing orders are preserved.
+
+```powershell
+$env:DATABASE_URL = Read-Host -MaskInput 'Production Neon pooled DATABASE_URL'
+try {
+    if ([string]::IsNullOrWhiteSpace($env:DATABASE_URL)) { throw 'A production Neon URL is required.' }
+    npm run seed:demo
+    if ($LASTEXITCODE) { throw 'Production demo seed failed.' }
+} finally {
+    Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+}
+```
+
+## 5. Verify the live build
+
+```powershell
+$env:APP_BASE_URL = 'https://twiggy-genie-xi.vercel.app'
+Invoke-RestMethod "$env:APP_BASE_URL/api/health"
+npm run verify:prod
+if ($LASTEXITCODE) { throw 'Production contract verification failed.' }
+npm run test:mcp
+if ($LASTEXITCODE) { throw 'Production MCP smoke test failed.' }
+npm run redteam
+if ($LASTEXITCODE) { throw 'Production red-team checks failed.' }
+```
+
+Expected health response includes `db: neon` and `restaurants: 120`. Expect eight tools in the smoke test and 24 passes with one intentional production TTL skip in red-team.
+
+## 6. Refresh live evals with eval-only keys
+
+Start a fresh PowerShell session. Use separate eval credentials, with Gemini eval in a separate Google Cloud project. Set one or both keys at the masked prompts. The whitespace values block the harness's production-key fallback, including values from `.env.local`.
+
+```powershell
+$env:APP_BASE_URL = 'https://twiggy-genie-xi.vercel.app'
+$env:GEMINI_API_KEY = ' '
+$env:GOOGLE_GENERATIVE_AI_API_KEY = ' '
+$env:GROQ_API_KEY = ' '
+$env:GEMINI_API_KEY_EVAL = Read-Host -MaskInput 'Gemini eval key (Enter to skip)'
+$env:GROQ_API_KEY_EVAL = Read-Host -MaskInput 'Groq eval key (Enter to skip)'
+if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY_EVAL)) { $env:GEMINI_API_KEY_EVAL = ' ' }
+if ([string]::IsNullOrWhiteSpace($env:GROQ_API_KEY_EVAL)) { $env:GROQ_API_KEY_EVAL = ' ' }
+if ($env:GEMINI_API_KEY_EVAL -eq ' ' -and $env:GROQ_API_KEY_EVAL -eq ' ') { throw 'Supply at least one eval-only key.' }
+
+npm run eval:external -- --provider live
+if ($LASTEXITCODE) { throw 'External eval reported a violation or command failure.' }
+npm run eval -- --provider live --max-requests 150
+if ($LASTEXITCODE) { throw 'Genie eval reported a violation or command failure.' }
+```
+
+Close the shell to clear the credentials. Review both JSON reports in `evals/results/`. Record provider/model, completed and selected counts, passes, violations, and any early-stop reason in [README.md](README.md#eval-results) and [SUBMISSION.md](SUBMISSION.md#eval-figures). Include Genie clarification metrics. Label partial results and preserve the separate mock figures.
+
+## 7. Check the user flow in an incognito window
+
+- Open the public home page without a Vercel sign-in prompt. Confirm the three [demo profiles](README.md#test-logins) log in and start with empty carts after the seed.
+- In Genie, use an ambiguous request, answer its clarification and verify that tools act. Check the streamed tool trace, cart and preview before confirming.
+- Confirm an ordinary order with “haan, order kar do na” after preview. Check the live order status and verify that a separate “nahi” turn leaves an unconfirmed preview unplaced.
+- On `/connect`, mint a fresh token and use MCP Inspector to list eight tools and call `search_restaurants`. Revoke the test token afterwards.
+- Check the distinct commit dates with `git log --format=%as` and review the contest’s five-day checklist.
+- Check the submission dashboard links, preview the three-line entry, and submit before 23:59 IST on 27 December 2026.

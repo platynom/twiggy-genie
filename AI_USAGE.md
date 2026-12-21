@@ -26,3 +26,5 @@
 - Pre-submission hardening: Audited feature claims against code and tests, updated client setup and documented the deployed architecture.
 
 - Pre-submission hardening: Drafted the three-line submission copy and a source-linked walkthrough covering the confirmation gate, clarification and a measured eval failure.
+
+- Pre-submission hardening: Added the owner runbook for Vercel, Neon demo seeding, production verification, eval-only refreshes and the incognito review.
