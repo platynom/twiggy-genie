@@ -6,8 +6,6 @@ import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
 import { sanitizeDisplayName } from './sanitizer';
 import {
-  DELIVERY_FEE_INR,
-  FREE_DELIVERY_THRESHOLD_INR,
   getNow,
   type DomainContext,
 } from './types';
@@ -26,7 +24,6 @@ export interface CartView {
   is_open: boolean | null;
   items: CartItemView[];
   subtotal_inr: number;
-  delivery_fee_inr: number;
   total_inr: number;
   item_count: number;
 }
@@ -56,7 +53,6 @@ export async function viewCart(ctx: DomainContext): Promise<CartView> {
       is_open: null,
       items: [],
       subtotal_inr: 0,
-      delivery_fee_inr: 0,
       total_inr: 0,
       item_count: 0,
     };
@@ -80,8 +76,6 @@ export async function viewCart(ctx: DomainContext): Promise<CartView> {
     .sort((a, b) => a.dish_id.localeCompare(b.dish_id));
 
   const subtotal = items.reduce((s, i) => s + i.line_total_inr, 0);
-  const deliveryFee =
-    subtotal === 0 ? 0 : subtotal >= FREE_DELIVERY_THRESHOLD_INR ? 0 : DELIVERY_FEE_INR;
   const openStatus = isRestaurantOpen(restaurant, getNow(ctx));
 
   return {
@@ -90,8 +84,7 @@ export async function viewCart(ctx: DomainContext): Promise<CartView> {
     is_open: openStatus.is_open,
     items,
     subtotal_inr: subtotal,
-    delivery_fee_inr: deliveryFee,
-    total_inr: subtotal + deliveryFee,
+    total_inr: subtotal,
     item_count: items.reduce((s, i) => s + i.quantity, 0),
   };
 }

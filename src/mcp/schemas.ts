@@ -115,7 +115,6 @@ export const cartOutput = {
     }),
   ),
   subtotal_inr: z.number(),
-  delivery_fee_inr: z.number(),
   total_inr: z.number(),
   item_count: z.number(),
 };
@@ -148,7 +147,6 @@ export const previewOrderOutput = {
     }),
   ),
   subtotal_inr: z.number(),
-  delivery_fee_inr: z.number(),
   total_inr: z.number(),
   eta_minutes: z.number(),
   safety_receipt: z.object({

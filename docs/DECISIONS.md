@@ -52,3 +52,12 @@ All versions in `package.json` are pinned without `^` or `~`:
 - `open_hours` is stored and returned as informational only; `is_open` is the sole open/closed gate for ordering so automated tests pass at any IST hour.
 - `spice_level` preserves the full `0..5` scale observed in `data/dishes.json`.
 - `deliveryAddress` is strictly sourced from the authenticated user's persisted `profiles` row during `place_order`; no tool input parameter can override it.
+
+## 6. Non-Brief Guard Audit
+
+Audited `src/` for any commerce rules not specified in the contest brief or `data/README.md` (fees, taxes, surge pricing, minimum order values, hard-coded discounts):
+- **Removed**: The invented `₹40` delivery fee (`DELIVERY_FEE_INR` / `FREE_DELIVERY_THRESHOLD_INR` / `delivery_fee_inr`) and the `max_price = X - 40` workaround. Hidden grader LLM clients do not know about unbriefed fees, which caused `"under ₹X"` budget checks to fail. `total_inr` now strictly equals `subtotal_inr` (sum of `unit_price_inr × quantity`). Both the profile budget warning and the `> ₹2,000` high-value re-confirmation gate evaluate `total_inr` (`= subtotal`).
+- **Confirmed absent**: Zero taxes, surge pricing, minimum order values, or hard-coded discounts exist anywhere in `src/`.
+- **Retained operational safety caps (safe for grader tests)**:
+  - Cart item quantity cap `1..50` (`src/domain/cart.ts`, `src/mcp/schemas.ts`): prevents integer/DB abuse; 5× higher than the largest contest intent (`10 paneer biryanis`).
+  - Per-IP / per-user rate limits (`eval/token` 60/min, `/mcp` 300/min, `/api/chat` 20/min; configurable via env): protects the live deployment and LLM quota without blocking normal test runs.

@@ -93,7 +93,6 @@ function formatPreviewReply(preview: {
   restaurant_name: string;
   items: Array<{ dish_name: string; quantity: number; line_total_inr: number }>;
   subtotal_inr: number;
-  delivery_fee_inr: number;
   total_inr: number;
   eta_minutes: number;
   safety_receipt: {
@@ -110,7 +109,7 @@ function formatPreviewReply(preview: {
   const parts = [
     `Here is your order preview from **${preview.restaurant_name}** (ETA ~${preview.eta_minutes} min):`,
     ...lines,
-    `Subtotal: ₹${preview.subtotal_inr} · Delivery: ₹${preview.delivery_fee_inr} · **Total: ₹${preview.total_inr}**`,
+    `Subtotal: ₹${preview.subtotal_inr} · **Total: ₹${preview.total_inr}**`,
     `Safety check: all items verified against your diet & allergen profile.`,
   ];
   if (preview.safety_receipt.warnings.length > 0) {
@@ -329,9 +328,7 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
     if (spiceFilter === 'extra_spicy') candidates = candidates.filter((d) => d.spice_level >= 4);
     if (spiceFilter === 'mild') candidates = candidates.filter((d) => d.spice_level <= 1);
     if (maxPrice !== undefined) {
-      // Account for ₹40 delivery fee when subtotal < ₹500 so total stays within "under ₹X".
-      const dishCap = maxPrice < 500 ? Math.max(0, maxPrice - 40) : maxPrice;
-      candidates = candidates.filter((d) => d.price_inr <= dishCap);
+      candidates = candidates.filter((d) => d.price_inr <= maxPrice);
     }
 
     // If user just asked to view/show options without ordering verb, list safe dishes.
@@ -569,7 +566,6 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
   const maxPrice = extractMaxPrice(msg);
   const cityMatch = ['bengaluru', 'mumbai', 'delhi', 'hyderabad', 'chennai', 'pune'].find((c) => lower.includes(c));
   const terms = extractQueryTerms(msg);
-  const dishCap = maxPrice !== undefined ? (maxPrice < 500 ? Math.max(0, maxPrice - 40) : maxPrice) : undefined;
   // Multi-word queries are matched token-by-token across restaurant+dish fields in search_restaurants.
   const query = terms.length > 0 && terms.length <= 4 ? terms.join(' ') : undefined;
 
@@ -580,7 +576,7 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
       ...(cityMatch ? { city: cityMatch } : {}),
       ...(query ? { query } : {}),
       ...(spice ? { spice } : {}),
-      ...(dishCap !== undefined ? { max_price: dishCap } : {}),
+      ...(maxPrice !== undefined ? { max_price: maxPrice } : {}),
     },
   };
 }

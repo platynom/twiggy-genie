@@ -7,8 +7,6 @@ import { calculateEtaMinutes, getStaticCityCentroid, isRestaurantOpen } from './
 import { checkDishCompliance } from './guards';
 import { sanitizeDisplayName } from './sanitizer';
 import {
-  DELIVERY_FEE_INR,
-  FREE_DELIVERY_THRESHOLD_INR,
   getNow,
   HIGH_VALUE_ORDER_THRESHOLD_INR,
   PREVIEW_TTL_MS,
@@ -30,7 +28,6 @@ export interface PreviewOrderResponse {
     allergen_ok: boolean;
   }>;
   subtotal_inr: number;
-  delivery_fee_inr: number;
   total_inr: number;
   eta_minutes: number;
   safety_receipt: {
@@ -152,8 +149,8 @@ export async function previewOrder(
   receiptItems.sort((a, b) => a.dish_id.localeCompare(b.dish_id));
 
   const subtotal = receiptItems.reduce((s, i) => s + i.line_total_inr, 0);
-  const deliveryFee = subtotal >= FREE_DELIVERY_THRESHOLD_INR ? 0 : DELIVERY_FEE_INR;
-  const total = subtotal + deliveryFee;
+  // Brief defines no delivery fee, tax, or surcharge: total_inr equals item subtotal.
+  const total = subtotal;
 
   const userCoords =
     ctx.profile.lat !== null && ctx.profile.lng !== null
@@ -216,7 +213,6 @@ export async function previewOrder(
     restaurant_name: sanitizeDisplayName(restaurant.name).clean_name,
     items: receiptItems,
     subtotal_inr: subtotal,
-    delivery_fee_inr: deliveryFee,
     total_inr: total,
     eta_minutes: eta.eta_minutes,
     safety_receipt: {

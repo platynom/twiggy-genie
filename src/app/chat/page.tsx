@@ -43,7 +43,6 @@ interface CartView {
     line_total_inr: number;
   }>;
   subtotal_inr: number;
-  delivery_fee_inr: number;
   total_inr: number;
   item_count: number;
 }
@@ -634,10 +633,6 @@ export default function ChatPage() {
                   <div className="flex justify-between">
                     <span>Subtotal</span>
                     <span>₹{cart.subtotal_inr}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>Delivery</span>
-                    <span>{cart.delivery_fee_inr === 0 ? 'FREE' : `₹${cart.delivery_fee_inr}`}</span>
                   </div>
                   <div className="mt-1 flex justify-between text-sm font-bold text-white">
                     <span>Total</span>

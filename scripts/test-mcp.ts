@@ -94,9 +94,16 @@ async function main() {
 
     const cart = await client.callTool({ name: 'view_cart', arguments: {} });
     assert.ok(!cart.isError, 'view_cart failed');
-    const cartData = cart.structuredContent as { item_count: number; total_inr: number };
+    const cartData = cart.structuredContent as {
+      item_count: number;
+      subtotal_inr: number;
+      total_inr: number;
+    };
     assert.equal(cartData.item_count, 1);
-    console.log(`[OK] view_cart -> item_count=${cartData.item_count}, total=₹${cartData.total_inr}`);
+    assert.equal(cartData.total_inr, 343, 'Expected total_inr === subtotal_inr === 343 (no delivery fee)');
+    assert.equal(cartData.total_inr, cartData.subtotal_inr);
+    assert.equal('delivery_fee_inr' in cartData, false, 'delivery_fee_inr must not be present');
+    console.log(`[OK] view_cart -> item_count=${cartData.item_count}, total=₹${cartData.total_inr} (no delivery fee)`);
 
     const preview = await client.callTool({ name: 'preview_order', arguments: {} });
     assert.ok(!preview.isError, 'preview_order failed');

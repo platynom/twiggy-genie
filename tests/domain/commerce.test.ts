@@ -165,16 +165,22 @@ describe('domain commerce & guardrails (in-memory PGlite)', () => {
     expect(c4.restaurant_id).toBeNull();
   });
 
-  it('preview warns (does not block) when exceeding profile budget', async () => {
+  it('preview warns (does not block) when exceeding profile budget and charges no delivery fee', async () => {
     const ctx = await makeUser({ id: 'u-budget', diet: 'veg', budget: 200 });
-    await addToCart(ctx, { dish_id: 'dish-blr-sp-01', quantity: 1 }); // ₹280 + ₹40 fee = ₹320
+    const cart = await addToCart(ctx, { dish_id: 'dish-blr-sp-01', quantity: 1 }); // ₹280 (no delivery fee)
+    expect(cart.total_inr).toBe(cart.subtotal_inr);
+    expect('delivery_fee_inr' in cart).toBe(false);
+
     const prev = await previewOrder(ctx);
+    expect(prev.total_inr).toBe(prev.subtotal_inr);
+    expect('delivery_fee_inr' in prev).toBe(false);
     expect(prev.safety_receipt.within_profile_budget).toBe(false);
     expect(prev.safety_receipt.warnings.length).toBeGreaterThan(0);
     expect(prev.safety_receipt.over_2000).toBe(false);
 
     const order = await placeOrder(ctx, { confirmation_id: prev.confirmation_id });
     expect(order.status).toBe('PLACED');
+    expect(order.total_inr).toBe(cart.subtotal_inr);
     expect((await viewCart(ctx)).items).toHaveLength(0);
   });
 
