@@ -1,0 +1,6 @@
+.env
+.env.*
+pglite-data/
+evals/results/raw/
+coverage/
+tsconfig.tsbuildinfo

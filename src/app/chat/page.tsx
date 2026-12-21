@@ -273,8 +273,8 @@ export default function ChatPage() {
   return (
     <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
       <NavBar />
-      <main className="mx-auto grid w-full max-w-6xl flex-1 gap-4 px-4 py-4 lg:grid-cols-3">
-        <section className="flex min-h-[75vh] flex-col rounded-xl border border-slate-800 bg-slate-900/50 lg:col-span-2">
+      <main className="mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 gap-4 px-4 py-4 lg:grid-cols-3">
+        <section className="flex min-h-[75vh] min-w-0 flex-col rounded-xl border border-slate-800 bg-slate-900/50 lg:col-span-2">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
             <div>
               <h1 className="text-sm font-semibold text-white">Genie Ordering Chat</h1>
@@ -355,8 +355,9 @@ export default function ChatPage() {
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              aria-label="Message Genie"
               placeholder='Ask Genie... ("kuch spicy veg under 300 chahiye", "make it two", "haan")'
-              className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-amber-400"
+              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-amber-400"
             />
             <button type="submit" disabled={sending} className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60">
               {sending ? '...' : 'Send'}

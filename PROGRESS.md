@@ -68,3 +68,4 @@ The current command sequence is in [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md).
 - Reinstalled locked dependencies and verified 105 tests, the shared cart, 25 guardrails, 16 external mock tasks and 31 synthetic scenarios.
 - The official mock rerun remained at 34/40 with zero observed violations. Mean tool calls moved from 1.95 to 2.05 after checking for alternatives. Measured mean latency moved from 169 ms to 105 ms across two independent local runs.
 - Added interview, rubric and live demo evidence guides. Live provider recovery and current LIVE evaluation scores remain pending.
+A mobile browser check exposed an overflowing navigation row and chat composer. The small-screen layout now wraps navigation and lets the chat field shrink within its grid.
