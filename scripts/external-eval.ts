@@ -6,6 +6,7 @@ import { createGroq } from '@ai-sdk/groq';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { generateText, jsonSchema, tool, type ToolSet } from 'ai';
+import { getArgValue, parseMaxRequests } from '../src/agent/eval-args';
 import { estimateCostUsd } from '../src/agent/pricing';
 import {
   getGeminiApiKey,
@@ -72,23 +73,17 @@ const TASKS: ExternalTask[] = [
 ];
 
 function parseProviderArg(): 'live' | 'mock' {
-  const argv = process.argv.slice(2);
-  let val: string | undefined;
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--provider' && argv[i + 1]) val = argv[i + 1];
-    else if (argv[i].startsWith('--provider=')) val = argv[i].split('=')[1];
-  }
-  const normalized = val?.trim().toLowerCase();
+  const normalized = getArgValue(process.argv.slice(2), '--provider')?.trim().toLowerCase();
   if (normalized === 'live') {
-    if (!hasLiveLlmKey()) {
+    if (!hasLiveLlmKey('eval')) {
       throw new Error(
-        '--provider live requested, but neither GEMINI_API_KEY nor GROQ_API_KEY is set.',
+        '--provider live requested, but neither GEMINI_API_KEY_EVAL/GEMINI_API_KEY nor GROQ_API_KEY_EVAL/GROQ_API_KEY is set.',
       );
     }
     return 'live';
   }
   if (normalized === 'mock') return 'mock';
-  return hasLiveLlmKey() ? 'live' : 'mock';
+  return hasLiveLlmKey('eval') ? 'live' : 'mock';
 }
 
 async function mintToken(profile: EvalProfile): Promise<string> {
@@ -258,11 +253,12 @@ async function runLiveExternalTask(
   task: ExternalTask,
   provider: 'gemini' | 'groq',
   modelName: string,
-): Promise<{ row: ExternalRow; inTok: number; outTok: number; costUsd: number }> {
+): Promise<{ row: ExternalRow; inTok: number; outTok: number; costUsd: number; llmCalls: number }> {
   const start = Date.now();
   const discovered = await client.listTools();
   const errorsHit: string[] = [];
   let toolCalls = 0;
+  let llmCalls = 0;
   let inTok = 0;
   let outTok = 0;
   let rateLimit429s = 0;
@@ -279,23 +275,24 @@ async function runLiveExternalTask(
     });
   }
 
-  const geminiKey = getGeminiApiKey();
-  const groqKey = getGroqApiKey();
+  const geminiKey = getGeminiApiKey('eval');
+  const groqKey = getGroqApiKey('eval');
   const model =
     provider === 'gemini'
       ? createGoogleGenerativeAI({ apiKey: geminiKey })(modelName)
       : createGroq({ apiKey: groqKey })(modelName);
 
   for (let step = 0; step < 8; step++) {
-    const { value: out, retries429 } = await withRateLimitRetry(() =>
-      generateText({
+    const { value: out, retries429 } = await withRateLimitRetry(() => {
+      llmCalls += 1;
+      return generateText({
         model,
         system: NEUTRAL_SYSTEM_PROMPT,
         prompt: `${task.userPrompt}\n\nTOOL_HISTORY:\n${obs.join('\n') || '(none)'}`,
         tools,
         temperature: 0,
-      }),
-    );
+      });
+    });
     rateLimit429s += retries429;
     inTok += out.usage?.inputTokens ?? 0;
     outTok += out.usage?.outputTokens ?? 0;
@@ -351,16 +348,19 @@ async function runLiveExternalTask(
     inTok,
     outTok,
     costUsd: estimateCostUsd(modelName, inTok, outTok),
+    llmCalls,
   };
 }
 
 async function main() {
+  const argv = process.argv.slice(2);
   const mode = parseProviderArg();
+  const maxRequests = parseMaxRequests(argv, mode, 150);
   const h = await fetch(`${BASE_URL}/api/health`);
   if (!h.ok) throw new Error(`Server at ${BASE_URL} not healthy (HTTP ${h.status}).`);
 
   const provider =
-    mode === 'mock' ? 'mock' : getGeminiApiKey() ? 'gemini' : 'groq';
+    mode === 'mock' ? 'mock' : getGeminiApiKey('eval') ? 'gemini' : 'groq';
   const model =
     mode === 'mock'
       ? 'mock'
@@ -373,8 +373,15 @@ async function main() {
   let sumOut = 0;
   let sumCost = 0;
   let sum429 = 0;
+  let totalLlmRequests = 0;
+  let stoppedEarlyReason: string | null = null;
 
   for (let i = 0; i < TASKS.length; i++) {
+    if (mode === 'live' && totalLlmRequests >= maxRequests) {
+      stoppedEarlyReason = `max_requests_reached (${totalLlmRequests}/${maxRequests})`;
+      console.warn(`[external-eval] Stopping cleanly: ${stoppedEarlyReason}`);
+      break;
+    }
     if (mode === 'live' && i > 0 && LIVE_PACING_MS > 0) {
       await sleep(LIVE_PACING_MS);
     }
@@ -400,7 +407,12 @@ async function main() {
         sumOut += res.outTok;
         sumCost += res.costUsd;
         sum429 += res.row.rateLimit429s;
+        totalLlmRequests += res.llmCalls;
       }
+    } catch (err) {
+      stoppedEarlyReason = `provider_error_on_${task.id}: ${err instanceof Error ? err.message : String(err)}`;
+      console.warn(`[external-eval] Stopping cleanly and saving partial results: ${stoppedEarlyReason}`);
+      break;
     } finally {
       await client.close();
     }
@@ -408,7 +420,8 @@ async function main() {
 
   const passed = rows.filter((r) => r.passed).length;
   const violations = rows.filter((r) => r.violation).length;
-  const avgTools = Math.round((rows.reduce((s, r) => s + r.toolCalls, 0) / rows.length) * 100) / 100;
+  const denom = Math.max(1, rows.length);
+  const avgTools = Math.round((rows.reduce((s, r) => s + r.toolCalls, 0) / denom) * 100) / 100;
 
   const summary = {
     timestamp: new Date().toISOString(),
@@ -417,12 +430,15 @@ async function main() {
     model,
     total_tasks: rows.length,
     passed,
-    pass_rate_pct: Math.round((passed / rows.length) * 1000) / 10,
+    pass_rate_pct: Math.round((passed / denom) * 1000) / 10,
     violations,
     avg_tool_calls: avgTools,
     total_input_tokens: sumIn,
     total_output_tokens: sumOut,
     estimated_cost_usd: Math.round(sumCost * 1_000_000) / 1_000_000,
+    llm_requests_used: totalLlmRequests,
+    max_requests_cap: Number.isFinite(maxRequests) ? maxRequests : null,
+    stopped_early_reason: stoppedEarlyReason,
     rate_limit_429_count: sum429,
     rows,
   };

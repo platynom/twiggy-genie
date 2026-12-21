@@ -2,7 +2,17 @@ import { TwiggyMcpClient } from './mcp-client';
 import { decideMockStep } from './mock-provider';
 import { evaluatePlaceOrderGate } from './policy';
 import { estimateCostUsd } from './pricing';
-import { getGeminiApiKey, getGeminiModel, getGroqModel, hasLiveLlmKey, runLiveLlmStep } from './providers';
+import {
+  canUseMockProvider,
+  getGeminiApiKey,
+  getGeminiModel,
+  getGroqModel,
+  NO_LIVE_KEY_USER_MESSAGE,
+  RATE_LIMIT_USER_MESSAGE,
+  runLiveLlmStep,
+  type LlmKeyScope,
+} from './providers';
+import { isRateLimitError } from './retry';
 import type {
   AgentEvent,
   AgentMessage,
@@ -22,6 +32,7 @@ export interface RunAgentTurnOptions {
   userMessage: string;
   state: AgentSessionState;
   forceProvider?: 'mock' | 'live';
+  keyScope?: LlmKeyScope;
   onEvent?: (event: AgentEvent) => void;
 }
 
@@ -75,18 +86,25 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   const traces: ToolTraceEntry[] = [];
   const stepResults: Array<{ tool: string; isError: boolean; data: unknown }> = [];
 
-  const useMock =
-    opts.forceProvider === 'mock' ||
-    process.env.GENIE_PROVIDER === 'mock' ||
-    !hasLiveLlmKey();
+  const scope: LlmKeyScope = opts.keyScope ?? 'prod';
+  const useMock = canUseMockProvider({ forceProvider: opts.forceProvider, scope });
 
   const mcp = new TwiggyMcpClient(opts.bearerToken, opts.baseUrl);
 
-  let provider = useMock ? 'mock' : getGeminiApiKey() ? 'gemini' : 'groq';
-  let model = useMock ? 'mock' : getGeminiApiKey() ? getGeminiModel() : getGroqModel();
+  let provider = useMock
+    ? 'mock'
+    : getGeminiApiKey(scope)
+      ? 'gemini'
+      : 'groq';
+  let model = useMock
+    ? 'mock'
+    : getGeminiApiKey(scope)
+      ? getGeminiModel()
+      : getGroqModel();
   let inputTokens = 0;
   let outputTokens = 0;
   let rateLimit429Count = 0;
+  let llmCalls = 0;
   let finalReply = '';
   let lastCart: unknown;
   let lastPreview: unknown;
@@ -117,17 +135,37 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           decisionArgs = mockAct.args;
         }
       } else {
-        const llmRes = await runLiveLlmStep({
-          profile: opts.profile,
-          history: opts.history,
-          userMessage: opts.userMessage,
-          toolObservations: stepResults,
-        });
+        let llmRes;
+        try {
+          llmRes = await runLiveLlmStep({
+            profile: opts.profile,
+            history: opts.history,
+            userMessage: opts.userMessage,
+            toolObservations: stepResults,
+            keyScope: scope,
+          });
+        } catch (err) {
+          // On the live site (scope === 'prod'), never fall back to mock;
+          // return a clear user-facing message after Gemini -> Groq exhaustion.
+          if (scope === 'prod') {
+            const msg = err instanceof Error ? err.message : String(err);
+            finalReply =
+              msg === 'NO_LIVE_LLM_KEY'
+                ? NO_LIVE_KEY_USER_MESSAGE
+                : isRateLimitError(err)
+                  ? RATE_LIMIT_USER_MESSAGE
+                  : RATE_LIMIT_USER_MESSAGE;
+            opts.onEvent?.({ type: 'text_delta', text: finalReply });
+            break;
+          }
+          throw err;
+        }
         provider = llmRes.provider;
         model = llmRes.model;
         inputTokens += llmRes.inputTokens;
         outputTokens += llmRes.outputTokens;
         rateLimit429Count += llmRes.rateLimit429Count;
+        llmCalls += llmRes.llmCalls;
         if (llmRes.toolCall) {
           decisionTool = llmRes.toolCall.tool;
           decisionArgs = llmRes.toolCall.args;
@@ -266,6 +304,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
     order: lastOrder,
     gateBlocked,
     rateLimit429Count,
+    llmCalls,
   };
 
   opts.onEvent?.({

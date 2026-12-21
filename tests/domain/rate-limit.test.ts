@@ -38,4 +38,14 @@ describe('per-IP rate limiter', () => {
     // After window expires, first IP resets
     expect(checkRateLimit('mcp', '10.0.0.1', 1, t0 + 60_001).allowed).toBe(true);
   });
+
+  it('enforces per-user chat_user limit independently across users', () => {
+    const t0 = 3_000_000;
+    for (let i = 0; i < 20; i++) {
+      expect(checkRateLimit('chat_user', 'user-a', 20, t0 + i * 100).allowed).toBe(true);
+    }
+    expect(checkRateLimit('chat_user', 'user-a', 20, t0 + 2500).allowed).toBe(false);
+    // Different user is completely unaffected
+    expect(checkRateLimit('chat_user', 'user-b', 20, t0 + 2500).allowed).toBe(true);
+  });
 });

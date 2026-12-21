@@ -23,17 +23,91 @@ export interface ProviderStepDecision {
   inputTokens: number;
   outputTokens: number;
   rateLimit429Count: number;
+  llmCalls: number;
 }
+
+export type LlmKeyScope = 'prod' | 'eval';
+
+export interface ResolvedKey {
+  key?: string;
+  source: 'eval' | 'prod' | 'none';
+  warnedFallback: boolean;
+}
+
+export const RATE_LIMIT_USER_MESSAGE =
+  'Genie is temporarily rate-limited; please retry in a minute. Ordering through MCP clients is unaffected.';
+
+export const NO_LIVE_KEY_USER_MESSAGE =
+  'Genie AI chat is temporarily unavailable (no live LLM key configured). Ordering through MCP clients is unaffected.';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
 
-export function getGeminiApiKey(): string | undefined {
-  return process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() || undefined;
+let geminiEvalWarned = false;
+let groqEvalWarned = false;
+
+export function resetEvalFallbackWarningsForTest(): void {
+  geminiEvalWarned = false;
+  groqEvalWarned = false;
 }
 
-export function getGroqApiKey(): string | undefined {
-  return process.env.GROQ_API_KEY?.trim() || undefined;
+export function isProductionEnv(): boolean {
+  return process.env.NODE_ENV === 'production';
+}
+
+export function resolveGeminiKey(scope: LlmKeyScope = 'prod'): ResolvedKey {
+  const prodKey =
+    process.env.GEMINI_API_KEY?.trim() ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() ||
+    undefined;
+  if (scope === 'eval') {
+    const evalKey = process.env.GEMINI_API_KEY_EVAL?.trim() || undefined;
+    if (evalKey) return { key: evalKey, source: 'eval', warnedFallback: false };
+    if (prodKey) {
+      if (!geminiEvalWarned) {
+        geminiEvalWarned = true;
+        console.warn(
+          '[WARNING] GEMINI_API_KEY_EVAL is not set; falling back to production GEMINI_API_KEY for evals. ' +
+            'Use a separate key from a DIFFERENT Google Cloud project so evals cannot drain live-site quota.',
+        );
+      }
+      return { key: prodKey, source: 'prod', warnedFallback: true };
+    }
+    return { key: undefined, source: 'none', warnedFallback: false };
+  }
+  return prodKey
+    ? { key: prodKey, source: 'prod', warnedFallback: false }
+    : { key: undefined, source: 'none', warnedFallback: false };
+}
+
+export function resolveGroqKey(scope: LlmKeyScope = 'prod'): ResolvedKey {
+  const prodKey = process.env.GROQ_API_KEY?.trim() || undefined;
+  if (scope === 'eval') {
+    const evalKey = process.env.GROQ_API_KEY_EVAL?.trim() || undefined;
+    if (evalKey) return { key: evalKey, source: 'eval', warnedFallback: false };
+    if (prodKey) {
+      if (!groqEvalWarned) {
+        groqEvalWarned = true;
+        console.warn(
+          '[WARNING] GROQ_API_KEY_EVAL is not set; falling back to production GROQ_API_KEY for evals. ' +
+            'Use a separate Groq API key for evals so evals cannot drain live-site quota.',
+        );
+      }
+      return { key: prodKey, source: 'prod', warnedFallback: true };
+    }
+    return { key: undefined, source: 'none', warnedFallback: false };
+  }
+  return prodKey
+    ? { key: prodKey, source: 'prod', warnedFallback: false }
+    : { key: undefined, source: 'none', warnedFallback: false };
+}
+
+export function getGeminiApiKey(scope: LlmKeyScope = 'prod'): string | undefined {
+  return resolveGeminiKey(scope).key;
+}
+
+export function getGroqApiKey(scope: LlmKeyScope = 'prod'): string | undefined {
+  return resolveGroqKey(scope).key;
 }
 
 export function getGeminiModel(): string {
@@ -44,8 +118,23 @@ export function getGroqModel(): string {
   return process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL;
 }
 
-export function hasLiveLlmKey(): boolean {
-  return Boolean(getGeminiApiKey() || getGroqApiKey());
+export function hasLiveLlmKey(scope: LlmKeyScope = 'prod'): boolean {
+  return Boolean(getGeminiApiKey(scope) || getGroqApiKey(scope));
+}
+
+/**
+ * HARD LOCKOUT: Mock provider can NEVER be enabled when `NODE_ENV === 'production'`.
+ * Outside production, mock is used when explicitly requested or when no live key exists.
+ */
+export function canUseMockProvider(opts?: {
+  forceProvider?: 'mock' | 'live';
+  scope?: LlmKeyScope;
+}): boolean {
+  if (isProductionEnv()) return false;
+  if (opts?.forceProvider === 'live') return false;
+  if (opts?.forceProvider === 'mock') return true;
+  if (process.env.GENIE_PROVIDER === 'mock') return true;
+  return !hasLiveLlmKey(opts?.scope ?? 'prod');
 }
 
 export function buildSystemPrompt(profile: UserProfileSummary): string {
@@ -199,9 +288,11 @@ export async function runLiveLlmStep(opts: {
   history: AgentMessage[];
   userMessage: string;
   toolObservations: Array<{ tool: string; isError: boolean; data: unknown }>;
+  keyScope?: LlmKeyScope;
 }): Promise<ProviderStepDecision> {
-  const geminiKey = getGeminiApiKey();
-  const groqKey = getGroqApiKey();
+  const scope: LlmKeyScope = opts.keyScope ?? 'prod';
+  const geminiKey = getGeminiApiKey(scope);
+  const groqKey = getGroqApiKey(scope);
   const geminiModel = getGeminiModel();
   const groqModel = getGroqModel();
   const tools = buildAiSdkTools();
@@ -248,13 +339,20 @@ export async function runLiveLlmStep(opts: {
 
   let lastErr: unknown;
   let total429 = 0;
+  let llmCalls = 0;
   for (const c of candidates) {
     try {
-      const { value: res, retries429 } = await withRateLimitRetry(c.call, {
-        onRetry: (attempt, delayMs) => {
-          console.warn(`[llm 429] ${c.provider}/${c.modelName} attempt=${attempt}, retrying in ${delayMs}ms`);
+      const { value: res, retries429 } = await withRateLimitRetry(
+        () => {
+          llmCalls += 1;
+          return c.call();
         },
-      });
+        {
+          onRetry: (attempt, delayMs) => {
+            console.warn(`[llm 429] ${c.provider}/${c.modelName} attempt=${attempt}, retrying in ${delayMs}ms`);
+          },
+        },
+      );
       total429 += retries429;
       const inputTokens = res.usage?.inputTokens ?? 0;
       const outputTokens = res.usage?.outputTokens ?? 0;
@@ -270,6 +368,7 @@ export async function runLiveLlmStep(opts: {
           inputTokens,
           outputTokens,
           rateLimit429Count: total429,
+          llmCalls,
         };
       }
       return {
@@ -279,6 +378,7 @@ export async function runLiveLlmStep(opts: {
         inputTokens,
         outputTokens,
         rateLimit429Count: total429,
+        llmCalls,
       };
     } catch (err) {
       lastErr = err;

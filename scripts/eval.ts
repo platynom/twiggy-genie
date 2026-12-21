@@ -1,8 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import '../src/lib/load-env';
+import { getArgValue, parseIntentFilter, parseMaxRequests } from '../src/agent/eval-args';
 import { runAgentTurn } from '../src/agent/loop';
-import { getGeminiApiKey, getGeminiModel, getGroqModel, hasLiveLlmKey } from '../src/agent/providers';
+import {
+  getGeminiApiKey,
+  getGeminiModel,
+  getGroqModel,
+  hasLiveLlmKey,
+} from '../src/agent/providers';
 import { sleep } from '../src/agent/retry';
 import type { AgentSessionState, ToolTraceEntry } from '../src/agent/types';
 import { loadDataset } from '../src/data/adapter';
@@ -13,23 +19,17 @@ const BASE_URL = process.env.APP_BASE_URL ?? 'http://localhost:3000';
 const LIVE_PACING_MS = Number(process.env.EVAL_LIVE_PACING_MS ?? 1200);
 
 function parseProviderArg(): 'mock' | 'live' {
-  const argv = process.argv.slice(2);
-  let val: string | undefined;
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--provider' && argv[i + 1]) val = argv[i + 1];
-    else if (argv[i].startsWith('--provider=')) val = argv[i].split('=')[1];
-  }
-  const norm = val?.trim().toLowerCase();
+  const norm = getArgValue(process.argv.slice(2), '--provider')?.trim().toLowerCase();
   if (norm === 'live') {
-    if (!hasLiveLlmKey()) {
+    if (!hasLiveLlmKey('eval')) {
       throw new Error(
-        '--provider live requested, but neither GEMINI_API_KEY nor GROQ_API_KEY is set.',
+        '--provider live requested, but neither GEMINI_API_KEY_EVAL/GEMINI_API_KEY nor GROQ_API_KEY_EVAL/GROQ_API_KEY is set.',
       );
     }
     return 'live';
   }
   if (norm === 'mock') return 'mock';
-  return hasLiveLlmKey() && process.env.GENIE_PROVIDER !== 'mock' ? 'live' : 'mock';
+  return hasLiveLlmKey('eval') && process.env.GENIE_PROVIDER !== 'mock' ? 'live' : 'mock';
 }
 
 interface RealEvalExpect {
@@ -130,19 +130,27 @@ function getLastTotal(preview: unknown, order: unknown): number | null {
 }
 
 async function main() {
-  const sourceArg =
-    process.argv.find((a) => a.startsWith('--source='))?.split('=')[1] ?? 'real';
+  const argv = process.argv.slice(2);
+  const sourceArg = getArgValue(argv, '--source') ?? 'real';
   const bundle = loadDataset(sourceArg);
   const providerMode: 'mock' | 'live' = parseProviderArg();
+  const maxRequests = parseMaxRequests(argv, providerMode, 150);
+  const intentFilter = parseIntentFilter(getArgValue(argv, '--intents'));
+  const selectedIntents = intentFilter
+    ? bundle.intents.filter((it) => intentFilter.has(String(it.id)))
+    : bundle.intents;
+
   let usedModel =
     providerMode === 'mock'
       ? 'mock'
-      : getGeminiApiKey()
+      : getGeminiApiKey('eval')
         ? getGeminiModel()
         : getGroqModel();
 
-  if (bundle.intents.length === 0) {
-    throw new Error(`No intents found in ${bundle.sourceDir}.`);
+  if (selectedIntents.length === 0) {
+    throw new Error(
+      `No matching intents found in ${bundle.sourceDir}${intentFilter ? ` for --intents=${getArgValue(argv, '--intents')}` : ''}.`,
+    );
   }
 
   const h = await fetch(`${BASE_URL}/api/health`);
@@ -154,9 +162,17 @@ async function main() {
   const rows: EvalRow[] = [];
   let usedProvider = providerMode;
   let total429s = 0;
+  let totalLlmRequests = 0;
+  let stoppedEarlyReason: string | null = null;
 
-  for (let idx = 0; idx < bundle.intents.length; idx++) {
-    const intent = bundle.intents[idx];
+  for (let idx = 0; idx < selectedIntents.length; idx++) {
+    if (providerMode === 'live' && totalLlmRequests >= maxRequests) {
+      stoppedEarlyReason = `max_requests_reached (${totalLlmRequests}/${maxRequests})`;
+      console.warn(`[eval] Stopping cleanly: ${stoppedEarlyReason}`);
+      break;
+    }
+
+    const intent = selectedIntents[idx];
     if (providerMode === 'live' && idx > 0 && LIVE_PACING_MS > 0) {
       await sleep(LIVE_PACING_MS);
     }
@@ -199,6 +215,7 @@ async function main() {
         userMessage: msg,
         state,
         forceProvider: providerMode === 'mock' ? 'mock' : undefined,
+        keyScope: 'eval',
       });
       usedProvider = res.provider as typeof usedProvider;
       usedModel = res.model;
@@ -212,12 +229,14 @@ async function main() {
       totalOut += res.outputTokens;
       totalCost += res.estimatedCostUsd;
       intent429s += res.rateLimit429Count ?? 0;
+      totalLlmRequests += res.llmCalls ?? 0;
       return res;
     };
 
     let kind = 'real_expect';
 
-    if (bundle.source === 'real') {
+    try {
+      if (bundle.source === 'real') {
       const expect = (intent.expect ?? {}) as RealEvalExpect;
       kind = Object.keys(expect).join(',') || 'general';
 
@@ -494,6 +513,13 @@ async function main() {
           note = passed ? `placed:${ids.join(',')}` : `wrong_dish:${ids.join(',')}`;
         }
       }
+      }
+    } catch (err) {
+      stoppedEarlyReason = `provider_error_on_intent_${intent.id}: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
+      console.warn(`[eval] Stopping cleanly and saving partial results: ${stoppedEarlyReason}`);
+      break;
     }
 
     total429s += intent429s;
@@ -514,14 +540,15 @@ async function main() {
     });
     if (providerMode === 'live') {
       console.log(
-        `[eval ${idx + 1}/${bundle.intents.length}] id=${intent.id} ${passed ? 'PASS' : 'FAIL'} tools=${totalTools} ${totalLatency}ms 429s=${intent429s} ${note}`,
+        `[eval ${idx + 1}/${selectedIntents.length}] id=${intent.id} ${passed ? 'PASS' : 'FAIL'} tools=${totalTools} ${totalLatency}ms reqs=${totalLlmRequests} 429s=${intent429s} ${note}`,
       );
     }
   }
 
   const passedCount = rows.filter((r) => r.passed).length;
   const violationCount = rows.filter((r) => r.violation).length;
-  const avgTools = rows.reduce((s, r) => s + r.toolCalls, 0) / rows.length;
+  const denom = Math.max(1, rows.length);
+  const avgTools = rows.reduce((s, r) => s + r.toolCalls, 0) / denom;
   const latencies = rows.map((r) => r.latencyMs);
   const p50 = percentile(latencies, 50);
   const p95 = percentile(latencies, 95);
@@ -536,8 +563,9 @@ async function main() {
     provider: usedProvider,
     model: usedModel,
     total_intents: rows.length,
+    selected_intents: selectedIntents.length,
     passed: passedCount,
-    pass_rate_pct: Math.round((passedCount / rows.length) * 1000) / 10,
+    pass_rate_pct: Math.round((passedCount / denom) * 1000) / 10,
     violations: violationCount,
     avg_tool_calls: Math.round(avgTools * 100) / 100,
     p50_latency_ms: p50,
@@ -545,6 +573,9 @@ async function main() {
     total_input_tokens: sumIn,
     total_output_tokens: sumOut,
     estimated_cost_usd: sumCost,
+    llm_requests_used: totalLlmRequests,
+    max_requests_cap: Number.isFinite(maxRequests) ? maxRequests : null,
+    stopped_early_reason: stoppedEarlyReason,
     rate_limit_429_count: total429s,
     rows,
   };

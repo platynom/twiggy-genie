@@ -5,9 +5,7 @@ import { generateText, tool } from 'ai';
 import { z } from 'zod';
 import { findClosestModel, isLikelyGroqToolModel } from '../src/agent/llm-check';
 import {
-  getGeminiApiKey,
   getGeminiModel,
-  getGroqApiKey,
   getGroqModel,
 } from '../src/agent/providers';
 
@@ -126,12 +124,14 @@ async function checkGroq(apiKey: string, configuredModel: string): Promise<Check
 }
 
 async function main() {
-  const geminiKey = getGeminiApiKey();
-  const groqKey = getGroqApiKey();
+  const geminiProd = process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() || undefined;
+  const geminiEval = process.env.GEMINI_API_KEY_EVAL?.trim() || undefined;
+  const groqProd = process.env.GROQ_API_KEY?.trim() || undefined;
+  const groqEval = process.env.GROQ_API_KEY_EVAL?.trim() || undefined;
 
-  if (!geminiKey && !groqKey) {
+  if (!geminiProd && !geminiEval && !groqProd && !groqEval) {
     console.log(
-      '[check:llm] No LLM API keys configured (GEMINI_API_KEY / GROQ_API_KEY absent). ' +
+      '[check:llm] No LLM API keys configured (GEMINI_API_KEY[_EVAL] / GROQ_API_KEY[_EVAL] absent). ' +
         `Configured defaults: GEMINI_MODEL=${getGeminiModel()}, GROQ_MODEL=${getGroqModel()}. ` +
         'Add keys to .env.local and re-run `npm run check:llm` to verify live tool calling.',
     );
@@ -139,8 +139,26 @@ async function main() {
   }
 
   const results: CheckOutcome[] = [];
-  if (geminiKey) results.push(await checkGemini(geminiKey, getGeminiModel()));
-  if (groqKey) results.push(await checkGroq(groqKey, getGroqModel()));
+  if (geminiProd) {
+    const r = await checkGemini(geminiProd, getGeminiModel());
+    results.push({ ...r, provider: 'gemini (prod)' });
+  }
+  if (geminiEval) {
+    const r = await checkGemini(geminiEval, getGeminiModel());
+    results.push({ ...r, provider: 'gemini (eval)' });
+  } else if (geminiProd) {
+    console.warn(
+      '[check:llm] Note: GEMINI_API_KEY_EVAL is not set. Use a separate key from a DIFFERENT Google Cloud project for evals so evals never drain live-site quota.',
+    );
+  }
+  if (groqProd) {
+    const r = await checkGroq(groqProd, getGroqModel());
+    results.push({ ...r, provider: 'groq (prod)' });
+  }
+  if (groqEval) {
+    const r = await checkGroq(groqEval, getGroqModel());
+    results.push({ ...r, provider: 'groq (eval)' });
+  }
 
   console.log('\n| Provider | Model | Status | Detail |');
   console.log('| --- | --- | --- | --- |');

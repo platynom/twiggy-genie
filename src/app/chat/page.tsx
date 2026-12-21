@@ -318,7 +318,14 @@ export default function ChatPage() {
         return;
       }
       if (!res.ok || !res.body) {
-        throw new Error(`Chat API returned HTTP ${res.status}`);
+        let errMsg = `Chat API returned HTTP ${res.status}`;
+        try {
+          const j = (await res.json()) as { message?: string };
+          if (j?.message) errMsg = j.message;
+        } catch {
+          // keep default HTTP status message
+        }
+        throw new Error(errMsg);
       }
 
       const reader = res.body.getReader();

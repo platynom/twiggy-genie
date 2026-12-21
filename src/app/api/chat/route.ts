@@ -6,6 +6,7 @@ import type { AgentEvent, AgentSessionState } from '@/agent/types';
 import { DomainError, jsonError } from '@/domain/errors';
 import { getTimeOfDaySuggestions } from '@/domain/suggestions';
 import { createApiToken, extractBearerToken, requireAuth } from '@/lib/auth';
+import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,6 +39,13 @@ export async function POST(req: NextRequest) {
     }
   } catch (err) {
     return jsonError(err);
+  }
+
+  // Per-user rate limit so a single visitor cannot drain the daily LLM quota.
+  const chatLimitPerMin = Number(process.env.RATE_LIMIT_CHAT_PER_MIN ?? 20);
+  const rl = checkRateLimit('chat_user', auth.user.id, chatLimitPerMin);
+  if (!rl.allowed) {
+    return rateLimitResponse(rl);
   }
 
   let input;
