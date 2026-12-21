@@ -1,0 +1,10 @@
+node_modules
+.next
+.env
+.env.local
+*.db
+pglite-data/
+evals/results/raw/
+out/
+coverage/
+.DS_Store

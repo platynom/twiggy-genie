@@ -1,0 +1,49 @@
+# Architecture & Dependency Decisions (`docs/DECISIONS.md`)
+
+## 1. Project Location
+
+- **Check**: `C:\Users\Admin\Documents` contains a hidden `.tmp.driveupload` directory and active Google DriveFS (`%LOCALAPPDATA%\Google\DriveFS`).
+- **Decision**: Real repository lives at **`C:\Users\Admin\dev\twiggy-genie`** to avoid heavy Google Drive sync traffic and Windows file-lock errors on `node_modules/`, `.next/`, and `pglite-data/`.
+- **Shortcut**: Created **`C:\Users\Admin\Documents\twiggy-genie.lnk`** pointing to `C:\Users\Admin\dev\twiggy-genie` so it is directly reachable from Documents.
+
+## 2. Exact Pinned Dependencies (verified via `npm view`)
+
+All versions in `package.json` are pinned without `^` or `~`:
+
+| Package | Version | Why pinned to this exact version |
+| --- | --- | --- |
+| `next` | `16.5.3` | Latest stable Next.js App Router |
+| `react` / `react-dom` | `19.3.1` | Latest React matching Next 16 |
+| `typescript` | `5.9.3` | **Critical**: `eslint-config-next@16.5.3` requires `typescript >=4.8.4 <6.1.0`; npm `latest` was `7.1.2`, which breaks ESLint peer compatibility |
+| `eslint` | `9.39.5` | Compatible with `eslint-config-next@16.5.3` flat config |
+| `eslint-config-next` | `16.5.3` | Matches `next@16.5.3` |
+| `drizzle-orm` | `0.45.4` | Supports both `drizzle-orm/pglite` and `drizzle-orm/neon-http` |
+| `drizzle-kit` | `0.31.11` | Matches `drizzle-orm@0.45.4` |
+| `@electric-sql/pglite` | `0.6.3` | Embedded Postgres for zero-install local dev & in-memory unit tests |
+| `@neondatabase/serverless` | `1.2.2` | Stateless HTTP Postgres driver for production Neon |
+| `@modelcontextprotocol/sdk` | `1.32.3` | Official MCP SDK with stateless `WebStandardStreamableHTTPServerTransport` + `McpServer` |
+| `zod` | `3.25.76` | Compatible with `@modelcontextprotocol/sdk@1.32.3` (`^3.25 \|\| ^4.0`), `zod-to-json-schema`, and future AI SDK v7 |
+| `bcryptjs` | `3.0.3` | Pure JS password hashing (no native build toolchain required on Windows) |
+| `vitest` | `5.1.2` | Fast TS unit test runner |
+| `tsx` | `4.23.16` | Direct TypeScript execution for seed, MCP test, and red-team scripts |
+| `tailwindcss` / `@tailwindcss/postcss` | `4.3.5` | Styling foundation for Next.js UI |
+
+## 3. Why Direct `@modelcontextprotocol/sdk` Instead of `mcp-handler`
+
+- `mcp-handler@2.6.0` (latest on npm) declares peer dependency `@modelcontextprotocol/server@^2.0.0`.
+- `mcp-handler@1.0.7` pins `@modelcontextprotocol/sdk@1.25.2` (exact older version).
+- `@modelcontextprotocol/sdk@1.32.3` ships `WebStandardStreamableHTTPServerTransport` natively, which speaks standard Web `Request`/`Response` directly inside Next.js App Router `src/app/mcp/route.ts` with zero adapter overhead and full stateless serverless compatibility (`sessionIdGenerator: undefined`, `enableJsonResponse: true`).
+
+## 4. Database Dual-Driver Strategy (PGlite ↔ Neon)
+
+- `src/db/client.ts` inspects `DATABASE_URL`:
+  - Empty → embedded PGlite (`PGLITE_DATA_DIR`, default `./pglite-data`). Stored on `globalThis.__twiggyDbPromise` so Next.js dev HMR doesn't hit PGlite's single-process directory lock.
+  - Set → Neon serverless HTTP (`drizzle-orm/neon-http`).
+- Unit tests pass `pgliteDataDir: 'memory://'` so tests are isolated, fast, and never lock `./pglite-data`.
+- `next.config.ts` sets `serverExternalPackages: ['@electric-sql/pglite']` so WASM assets load properly at runtime.
+
+## 5. Data Adapter Strategy
+
+- Real contest files are NOT in the repo yet. `data/` contains only `.gitkeep`.
+- All seed reads pass through `src/data/adapter.ts`. Default `SEED_SOURCE=real` fails with an actionable error if `data/` is empty.
+- `SEED_SOURCE=synthetic` reads `fixtures/synthetic/` exclusively for local dev, unit tests, and red-team verification.
