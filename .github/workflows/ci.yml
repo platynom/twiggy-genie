@@ -42,6 +42,7 @@ jobs:
       - name: Live MCP smoke, red-team & external mock eval
         env:
           ALLOW_TEST_TTL_OVERRIDE: 'true'
+          RATE_LIMIT_EVAL_TOKEN_PER_MIN: '300'
           APP_BASE_URL: 'http://localhost:3000'
         run: |
           npm run dev > /tmp/next-dev.log 2>&1 &

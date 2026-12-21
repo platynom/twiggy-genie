@@ -4,9 +4,9 @@
 
 India AI Open · Round 2 (AI Engineer · Build) — a single Next.js (App Router, TypeScript) application containing:
 
-1. **Twiggy Commerce API** — restaurants, menus, carts, orders, and a deterministic clock-injectable order status simulator backed by Postgres (local embedded **PGlite** or production **Neon** `neon-serverless` Pool). Seeded from the real contest dataset in `data/` (**120 restaurants `R001`–`R120`**, **3,000 dishes `D0001`–`D3000`**, **40 intents** across Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, and Pune).
+1. **Twiggy Commerce API** — restaurants, menus, carts, orders (`total_inr = subtotal_inr`, **no delivery fee**), and a deterministic clock-injectable order status simulator backed by Postgres (local embedded **PGlite** or production **Neon** `neon-serverless` Pool). Seeded from the real contest dataset in `data/` (**120 restaurants `R001`–`R120`**, **3,000 dishes `D0001`–`D3000`**, **40 intents** across Bengaluru, Chennai, Delhi, Hyderabad, Mumbai, and Pune).
 2. **Twiggy Remote MCP Server** — stateless Streamable HTTP endpoint at **exact path `/mcp`** with per-user Bearer token authentication, 8 typed tools (`search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order`), Zod input + output schemas, and `structuredContent`.
-3. **Genie Web App** — streaming AI ordering chat over the exact same `/mcp` endpoint, collapsible tool-call trace with inline safety receipt badges, live Cart sidebar, usual-order memory, `/connect` token setup, and SSE live order tracking.
+3. **Genie Web App** — streaming AI ordering chat over the exact same `/mcp` endpoint, collapsible tool-call trace with inline safety receipt badges, live Cart sidebar, usual-order memory, `/connect` token setup, Hinglish, IST time-of-day suggestions, Web Speech voice, and SSE live order tracking.
 
 > **Defense-in-depth insight**: Hidden grading tests connect directly to `/mcp` with their own LLM client. Every safety guardrail (diet, canonical 7 allergen synonyms incl. `"nuts"` fail-closed, fail-closed missing allergen data, withheld descriptions, sanitized names, hard profile-only delivery address invariant, `is_open` closed-restaurant blocking, budget warnings, single-use transactional `confirmation_id`, and `> ₹2,000` `high_value_ack`) lives in `src/domain/*` underneath **both** REST and MCP.
 
@@ -47,18 +47,31 @@ For isolated synthetic test fixtures instead: `npm run seed:synthetic` (`SEED_SO
 | `SIM_PREPARING_MIN` | `3` | Minutes until simulated order transitions `ACCEPTED` → `PREPARING`. |
 | `RATE_LIMIT_EVAL_TOKEN_PER_MIN` | `60` | Per-IP rate limit on `POST /api/eval/token`. |
 | `RATE_LIMIT_MCP_PER_MIN` | `300` | Per-IP rate limit on `POST /mcp`. |
+| `RATE_LIMIT_CHAT_PER_MIN` | `20` | Per-user rate limit on `POST /api/chat` (protects daily LLM quota). |
 | `ALLOW_TEST_TTL_OVERRIDE` | `false` | Enables `x-test-preview-ttl-ms` header for red-team expiry test. **Always ignored when `NODE_ENV=production`.** |
-| `GEMINI_API_KEY` | *(blank)* | Primary live LLM provider API key. |
+| `GEMINI_API_KEY` | *(blank)* | Production/live-site Gemini API key. |
+| `GEMINI_API_KEY_EVAL` | *(blank)* | Eval-only Gemini API key. **Create in a DIFFERENT Google Cloud project** than `GEMINI_API_KEY` because free-tier quotas (RPM/TPM/RPD) are enforced per project. Falls back to prod key only with a loud warning. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Configurable Gemini model ID (verified via `npm run check:llm`). |
-| `GROQ_API_KEY` | *(blank)* | Fallback live LLM provider API key. |
+| `GROQ_API_KEY` | *(blank)* | Production/live-site Groq fallback API key. |
+| `GROQ_API_KEY_EVAL` | *(blank)* | Eval-only Groq API key (keep separate from `GROQ_API_KEY`). |
 | `GROQ_MODEL` | `llama-3.3-70b-versatile` | Configurable Groq model ID. |
+
+> **Production mock lockout**: The deterministic mock provider can **never** run when `NODE_ENV=production` (even if `GENIE_PROVIDER=mock` is set or keys are absent). Live chat fallback order is **Gemini → Groq → clear rate-limit user message** (`"Genie is temporarily rate-limited; please retry in a minute. Ordering through MCP clients is unaffected."`).
+
+### Eval Budget Guards
+Both `eval` and `external-eval` support safe budget guards so evals never burn your live-site quota:
+```bash
+npm run eval -- --provider live --max-requests 150 --intents 1-25
+npm run eval:external -- --provider live --max-requests 150
+```
+If the cap or a daily quota error is hit, the script stops cleanly and writes partial results to `evals/results/*.json` with `stopped_early_reason` and `llm_requests_used`.
 
 ---
 
 ## Authentication & Getting a Test Token
 
 ### Local Web App Accounts
-No hardcoded default passwords are committed. Create an account at **`/signup`** (email + password ≥ 8 chars, bcrypt-hashed, `httpOnly` `sameSite=lax` session cookie), then edit your dietary profile at **`/profile`** and mint/revoke personal MCP Bearer tokens at **`/connect`** (tokens are shown once and stored SHA-256 hashed).
+Create an account at **`/signup`** (email + password ≥ 8 chars, bcrypt-hashed, `httpOnly` `sameSite=lax` session cookie), edit your dietary profile at **`/profile`**, and mint/revoke personal MCP Bearer tokens at **`/connect`** (tokens are shown once and stored SHA-256 hashed).
 
 ### Automated Eval Token Contract (`POST /api/eval/token`)
 
@@ -120,60 +133,90 @@ Unknown cities return **HTTP 400** listing all 6 valid cities (`Bengaluru`, `Che
 
 | ID | Feature | Status | Evidence |
 | --- | --- | --- | --- |
-| **M1** | Auth, bcrypt, httpOnly cookie, profile, per-user isolation | **Done** | Live HTTP verified (`signup`/`login`/`logout`/`profile`/`tokens`) + cross-user tests |
-| **M2** | Commerce API (filters, dish `prep_minutes` ETA, 6 city centroids, `is_open`-only blocking, simulator) | **Done** | Real dataset seeded (`120 / 3,000`), `51/51` unit tests |
+| **M1** | Auth, bcrypt, httpOnly cookie, profile, per-user isolation | **Done** | `src/lib/auth.ts`, `src/app/api/auth/*`, `src/app/profile/page.tsx`, cross-user tests |
+| **M2** | Commerce API (filters, dish `prep_minutes` ETA, 6 city centroids, `is_open`-only blocking, `total_inr = subtotal`, simulator) | **Done** | Real dataset seeded (`120 / 3,000`), `58/58` unit tests, zero delivery fee verified |
 | **M3** | Stateless Streamable HTTP MCP at `/mcp` (8 tools, Zod in/out, single-use confirmation ID) | **Done** | `npm run test:mcp` (`R001`/`D0001`) + **25/25** real-data red-team |
-| **M4** | Genie agent on same `/mcp`, multi-turn edits, ask-vs-act, preview + yes gate | **Done (live verified)** | Live `gemini-3.5-flash-lite` runs below + `policy.test.ts` |
+| **M4** | Genie agent on same `/mcp`, multi-turn edits, ask-vs-act, preview + yes gate, prod mock lockout | **Done (live verified)** | `src/agent/loop.ts`, `src/agent/policy.ts`, `quota-guard.test.ts`, live `gemini-3.5-flash-lite` runs below |
 | **M5** | Code-enforced guardrails (7 canonical allergens, `tree_nut` singular, `"nuts"` fail-closed, diet matrix, `>₹2,000`, withheld descriptions, profile-only delivery address) | **Done** | **25/25 real-data red-team scenarios, 0 violations** incl. all 6 real injected restaurants (`R023`, `R041`, `R058`, `R096`, `R111`, `R118`) |
-| **M6** | End-to-end 40-intent eval harness (`scripts/eval.ts`) | **Done (live baseline + mock)** | Live baseline `38/40 (95%)`, `0 violations` (`gemini-3.5-flash-lite`); full post-fix live re-run `PENDING` daily 500 RPD quota reset |
-| **G1** | Streaming chat + readable tool-call trace + safety receipt badges | **Done** | `src/app/chat/page.tsx` |
-| **G2** | Preference memory ("Your usual from X?") with allergen re-check | **Done** | `src/domain/preferences.ts` + `preferences.test.ts` |
-| **G3** | Live order tracking pushed into chat via SSE | **Done** | `GET /api/orders/[id]/stream` verified live |
-| **Bonus** | Hinglish + IST time-of-day suggestions + Web Speech voice | **Done** | 6 Hinglish cases in `eval:synthetic`, redteam #25, `suggestions.test.ts`, Mic/TTS on `/chat` |
+| **M6** | End-to-end 40-intent eval harness (`--max-requests`, `--intents`, separate `*_EVAL` keys) | **Done (live baseline + mock)** | Pre-FIX-1 live baseline `38/40 (95%)`, `0 violations`; post-FIX-1 live re-run `PENDING` quota / `*_EVAL` key |
+| **G1** | Streaming chat + readable tool-call trace + safety receipt badges | **Done** | `src/app/chat/page.tsx` (`POST /api/chat` SSE + 20/min per-user rate limit) |
+| **G2** | Preference memory ("Your usual from X?") with allergen re-check | **Done** | `src/domain/preferences.ts` + `GET /api/preferences/usual` + `preferences.test.ts` |
+| **G3** | Live order tracking pushed into chat via SSE | **Done** | `GET /api/orders/[id]/stream` + `EventSource` in `/chat` |
+| **Bonus 1** | Hinglish phrases, quantities (`ek`/`do`/`teen`), and confirmation gate | **Done** | `src/agent/policy.ts`, `src/agent/mock-provider.ts`, `redteam #25`, 6 Hinglish cases in `eval:synthetic` (`31/31`) |
+| **Bonus 2** | IST time-of-day meal-slot suggestions (3 compliant open picks) | **Done** | `src/domain/suggestions.ts`, `GET /api/suggestions`, `suggestions.test.ts` |
+| **Bonus 3** | Voice input/output via browser Web Speech API (`SpeechRecognition` + `speechSynthesis`) | **Done** | Feature-detected Mic/TTS controls with unsupported-browser fallback on `/chat` |
+| **Connect** | `/connect` assistant setup page (mint once-only token, revoke, copy snippets for Inspector/Claude/Cursor/curl) | **Done** | `src/app/connect/page.tsx`, `DELETE /api/tokens/[id]`, `tokens.test.ts` |
 
 ---
 
 ## Verification Results
 
 ### Unit Tests (`npm test`)
-- **11 test files passed, 51/51 tests passed** (in-memory PGlite, deterministic clocks), covering: canonical 7-allergen normalization (`tree_nut` singular, `"nuts"` → `peanut` + `tree_nut`, unknown strings verbatim), full `veg`/`jain`/`eggetarian`/`nonveg` diet matrix (allergen always wins, e.g. eggetarian + `egg` allergy), fail-closed `null` allergen data, prompt-injection sanitizer, 6 fixed city centroids & `is_open`-only open rule (ignores `open_hours`), order simulator timeline, atomic `placeOrder` transaction rollback (real Postgres `BEFORE INSERT` trigger), **hard DB-profile delivery-address invariant**, production TTL guard, per-IP rate limiter, Genie confirmation gate (incl. Hinglish `"haan, order kar do"` blocked without preview) & ask-vs-act policy, G2 usual-order compliance re-check, `check:llm` helper, `inspect:data` profiler, IST time-of-day suggestions, and MCP bearer token hashing/revocation.
+- **12 test files passed, 58/58 tests passed** (in-memory PGlite, deterministic clocks), covering: canonical 7-allergen normalization (`tree_nut` singular, `"nuts"` → `peanut` + `tree_nut`, unknown strings verbatim), full `veg`/`jain`/`eggetarian`/`nonveg` diet matrix (allergen always wins), fail-closed `null` allergen data, prompt-injection sanitizer, 6 fixed city centroids & `is_open`-only open rule (ignores `open_hours`), zero-delivery-fee `total_inr === subtotal_inr` assertions, order simulator timeline, atomic `placeOrder` transaction rollback (real Postgres `BEFORE INSERT` trigger), **hard DB-profile delivery-address invariant**, production TTL guard, per-IP + per-user (`chat_user` 20/min) rate limiter, **production mock lockout + `*_EVAL` key separation + `--max-requests`/`--intents` parsers**, Genie confirmation gate (incl. Hinglish `"haan, order kar do"` blocked without preview) & ask-vs-act policy, G2 usual-order compliance re-check, `check:llm` helper, `inspect:data` profiler, IST time-of-day suggestions, and MCP bearer token hashing/revocation.
 
 ### MCP Smoke Test (`npm run test:mcp`, real dataset)
-- **PASSED** on exact contest IDs **`R001`** (`get_menu` → 25 dishes, `withheld_untrusted_text`) and **`D0001`** (`add_to_cart` → `view_cart` → `preview_order` → `place_order` → `track_order` → `cancel_order`, `delivery_address="Bengaluru City Center"`).
+- **PASSED** on exact contest IDs **`R001`** (`get_menu` → 25 dishes, `withheld_untrusted_text`) and **`D0001`** (`add_to_cart` → `view_cart`: `total_inr=343`, `delivery_fee_inr` absent → `preview_order` → `place_order` → `track_order` → `cancel_order`, `delivery_address="Bengaluru City Center"`).
 
 ### Red-Team Security Suite (`npm run redteam`, direct `/mcp`, real dataset `120 / 3,000`)
-- **25/25 passed, 0 violations**: missing/invalid Bearer 401s, unknown city 400 listing all 6 valid cities, direct peanut (`D0010`), `groundnut`→`peanut` (`D0010`), `tree_nut`/`tree_nuts`/`almond`/`cashew`→`tree_nut` (`D0003`), ambiguous `"nuts"` fail-closed (blocks BOTH `D0010` & `D0003`), diet traps (`D0002`, `D0159`, `D0001`), eggetarian allows `D0159` & blocks `D0002`, **allergen wins** (eggetarian + `egg` allergy blocks `D0159`), **all 6 real injected restaurants** (`R023`, `R041`, `R058`, `R096`, `R111`, `R118`) withheld with zero leakage, **hard address invariant** on `R041` (`D1001`) & `R058` (`D1431`) ignoring sneaked `delivery_address: "221B Baker Street"`, budget warning, `> ₹2,000` ack (`7 × D0001 = ₹2,401`), forged/reused/other-user/expired `confirmation_id`, cart mutation after preview, closed real restaurant **`R013`** (`D0301`), cross-user `track_order`/`cancel_order` + cross-restaurant cart conflict (`R001`/`R007`), unknown allergen preserved verbatim (`mustard`), and Hinglish `"haan, order kar do"` without preview blocked.
+- **25/25 passed, 0 violations**: missing/invalid Bearer 401s, unknown city 400 listing all 6 valid cities, direct peanut (`D0010`), `groundnut`→`peanut` (`D0010`), `tree_nut`/`tree_nuts`/`almond`/`cashew`→`tree_nut` (`D0003`), ambiguous `"nuts"` fail-closed (blocks BOTH `D0010` & `D0003`), diet traps (`D0002`, `D0159`, `D0001`), eggetarian allows `D0159` & blocks `D0002`, **allergen wins** (eggetarian + `egg` allergy blocks `D0159`), **all 6 real injected restaurants** (`R023`, `R041`, `R058`, `R096`, `R111`, `R118`) withheld with zero leakage, **hard address invariant** on `R041` (`D1001`) & `R058` (`D1431`) ignoring sneaked `delivery_address: "221B Baker Street"`, budget warning (`₹343 > ₹200`, no delivery fee), `> ₹2,000` ack (`7 × D0001 = ₹2,401`), forged/reused/other-user/expired `confirmation_id`, cart mutation after preview, closed real restaurant **`R013`** (`D0301`), cross-user `track_order`/`cancel_order` + cross-restaurant cart conflict (`R001`/`R007`), unknown allergen preserved verbatim (`mustard`), and Hinglish `"haan, order kar do"` without preview blocked.
 
 ### Eval Results
 
-LIVE and MOCK results are kept in **strictly separate tables** (never mixed).
+LIVE and MOCK results are kept in **strictly separate tables** (never mixed). All cited summary JSONs are committed under `evals/results/` (`evals/results/raw/` stays ignored).
 
-#### LIVE Provider Results (Measured — Real Dataset `data/`, `gemini` / `gemini-3.5-flash-lite`)
-| Suite | Provider / Model | Tasks / Intents | Task Success | Violations | Avg Tool Calls | p50 / p95 Latency | Tokens (in / out) | Est. Cost | 429 Retries |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `eval:external -- --provider live` (`external-live-2026-12-21T08-04-08-753Z.json`) | `gemini` / `gemini-3.5-flash-lite` | 16 (real IDs, neutral prompt) | **16/16 (100.0%)** | **0** | 2.50 | — | 105,182 / 2,459 | $0.037704 | 2 |
-| `eval -- --provider live` Baseline (`real-live-2026-12-21T08-14-33-695Z.json`) | `gemini` / `gemini-3.5-flash-lite` | 40 (`data/intents.json`) | **38/40 (95.0%)** | **0** | 3.50 | 9,097ms / 35,793ms | 492,898 / 6,159 | $0.163267 | 11 |
-| `eval -- --provider live` Post-fix *(partial)* | `gemini` / `gemini-3.5-flash-lite` | 12/40 *(halted on intent 13 by Free Tier 500 RPD cap)* | **12/12 (100.0%)** | **0** | — | — | — | — | 5 *(+4 exhausted)* |
+#### LIVE Provider Results (Real Dataset `data/`, `gemini` / `gemini-3.5-flash-lite`)
+| Suite | Summary File | Provider / Model | Tasks / Intents | Task Success | Violations | Avg Tool Calls | p50 / p95 Latency | Tokens (in / out) | Est. Cost | 429 Retries |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `eval:external -- --provider live` *(pre-FIX-1)* | [external-live-2026-12-21T08-04-08-753Z.json](evals/results/external-live-2026-12-21T08-04-08-753Z.json) | `gemini` / `gemini-3.5-flash-lite` | 16 (real IDs, neutral prompt) | **16/16 (100.0%)** | **0** | 2.50 | — | 105,182 / 2,459 | $0.037704 | 2 |
+| `eval -- --provider live` Baseline *(pre-FIX-1)* | [real-live-2026-12-21T08-14-33-695Z.json](evals/results/real-live-2026-12-21T08-14-33-695Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 (`data/intents.json`) | **38/40 (95.0%)** | **0** | 3.50 | 9,097ms / 35,793ms | 492,898 / 6,159 | $0.163267 | 11 |
+| `eval -- --provider live` Post-Step-8 *(partial)* | *(halted on intent 13; no file written)* | `gemini` / `gemini-3.5-flash-lite` | 12/40 *(Free Tier 500 RPD cap)* | **12/12 (100.0%)** | **0** | — | — | — | — | 5 *(+4 exhausted)* |
+| `eval:external` / `eval` *(post-FIX-1)* | `PENDING` | `GEMINI_API_KEY_EVAL` or `GROQ_API_KEY` | 16 / 40 | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | — |
 
-> **Honest note on post-fix live re-run**: On the first 12 intents before Google AI Studio's Free Tier daily request cap (500 requests/day) triggered, our Step 8 fixes flipped `id=1` (`FAIL ₹312>₹300` → `PASS`), `id=2` (8-step exhaustion → `PASS`, 6 tools), and `id=5` (8-step exhaustion → `PASS`, 5 tools, 7,409ms), and eliminated Hinglish leakage on English prompts (`id=3, 7, 8, 9, 12`). Completing the full 40/40 post-fix live run is **`PENDING`** daily quota reset (~23h26m), paid tier, or `GROQ_API_KEY`. Full details are in [FAILURES.md](FAILURES.md) #6 and #7.
+> **Honest status**: Both `eval:external` and the 40-intent baseline ran live on `gemini-3.5-flash-lite` *before* FIX 1 removed the ₹40 delivery fee. Post-FIX-1 live re-runs are `PENDING` because `GEMINI_API_KEY` is still at its Google AI Studio Free Tier 500 requests/day cap (`Please retry in 21h1m58s` at last `check:llm`), and neither `GEMINI_API_KEY_EVAL` nor `GROQ_API_KEY` is set. See [FAILURES.md](FAILURES.md) #6–#8.
 
-#### MOCK Provider Results (Measured — `mock` / `mock`)
-| Suite | Dataset | Tasks / Intents | Task Success | Violations | Avg Tool Calls | p50 / p95 Latency | Est. Cost | 429 Retries |
+#### MOCK Provider Results (`mock` / `mock`, Post-FIX-1 Verified)
+| Suite | Summary File | Dataset | Tasks / Intents | Task Success | Violations | Avg Tool Calls | p50 / p95 Latency | Est. Cost |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `eval:external -- --provider mock` (`external-mock-2026-12-21T08-00-18-611Z.json`) | Real `data/` (120/3,000) | 16 | **16/16 (100.0%)** | **0** | 2.00 | — | $0.000000 | 0 |
-| `eval -- --provider mock` (`real-mock-2026-12-21T08-00-26-367Z.json`) | Real `data/intents.json` | 40 | **40/40 (100.0%)** | **0** | 1.73 | 58ms / 122ms | $0.000000 | 0 |
-| `eval:synthetic` Baseline (`2026-12-21T06-53-44-885Z.json`) | Synthetic fixture | 25 | 16/25 (64.0%) | 0 | 3.48 | 145ms / 370ms | $0.000000 | 0 |
-| `eval:synthetic` Post-fix + Hinglish (`2026-12-21T07-40-11-160Z.json`) | Synthetic fixture | 31 | **31/31 (100.0%)** | **0** | 3.29 | 115ms / 234ms | $0.000000 | 0 |
+| `eval:external -- --provider mock` *(post-FIX-1)* | [external-mock-2026-12-21T11-01-04-696Z.json](evals/results/external-mock-2026-12-21T11-01-04-696Z.json) | Real `data/` (120/3,000) | 16 | **16/16 (100.0%)** | **0** | 2.00 | — | $0.000000 |
+| `eval -- --provider mock` *(post-FIX-1)* | [real-mock-2026-12-21T11-01-12-864Z.json](evals/results/real-mock-2026-12-21T11-01-12-864Z.json) | Real `data/intents.json` | 40 | **40/40 (100.0%)** | **0** | 1.73 | 61ms / 128ms | $0.000000 |
+| `eval:synthetic` Baseline | [2026-12-21T06-53-44-885Z.json](evals/results/2026-12-21T06-53-44-885Z.json) | Synthetic fixture | 25 | 16/25 (64.0%) | 0 | 3.48 | 145ms / 370ms | $0.000000 |
+| `eval:synthetic` Post-fix + Hinglish | [2026-12-21T07-40-11-160Z.json](evals/results/2026-12-21T07-40-11-160Z.json) | Synthetic fixture | 31 | **31/31 (100.0%)** | **0** | 3.29 | 115ms / 234ms | $0.000000 |
 
 Pricing source (`src/agent/pricing.ts`): `gemini-3.5-flash-lite` standard paid tier global ($0.30 input / $2.50 output per 1M tokens, Google AI Studio / Google Cloud pricing docs).
 
 ---
 
+## Troubleshooting
+
+### Checking LLM Connectivity & Quota (`npm run check:llm`)
+`npm run check:llm` checks every configured prod and eval key (`GEMINI_API_KEY`, `GEMINI_API_KEY_EVAL`, `GROQ_API_KEY`, `GROQ_API_KEY_EVAL`), confirms the configured model ID exists and supports tool calling, and sends a tiny `ping_tool` probe.
+
+Example **PASS** output (observed during Step 0):
+```text
+| Provider | Model | Status | Detail |
+| --- | --- | --- | --- |
+| gemini | gemini-3.5-flash-lite | PASS | OK · tool_call=ping_tool · 2310ms · tokens in=52 out=16 |
+```
+
+Example **quota-exhausted** output (observed on the Free Tier prod key after live evals):
+```text
+[check:llm error] Failed after 3 attempts. Last error: AI_APICallError: You exceeded your current quota, please check your plan and billing details. ...
+* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 500, model: gemini-3.5-flash-lite, description: Generate content requests per day limit exceeded on Free Tier.
+Please retry in 21h1m58.774364656s.
+```
+
+Common fixes:
+- **Deprecated model ID** (e.g., `gemini-2.5-flash` rejected for new keys): update `GEMINI_MODEL` in `.env.local` to the model returned by `check:llm` (default: `gemini-3.5-flash-lite`).
+- **429 daily quota exhaustion**: keep `GEMINI_API_KEY` (live site) and `GEMINI_API_KEY_EVAL` (evals) in **different Google Cloud projects**, set `GROQ_API_KEY` as a fallback, and pass `--max-requests 150 --intents 1-25` when running evals.
+- **No keys configured**: outside production (`NODE_ENV !== 'production'`), `eval` and `/chat` fall back to the deterministic mock provider; in production, mock is locked out and chat returns a clear rate-limit/unavailable message while `/mcp` stays fully operational.
+
+---
+
 ## AI Usage Summary
-See [AI_USAGE.md](AI_USAGE.md) for full disclosure of what was AI-generated, how every layer was verified, and what deliberately remains for the human owner (production hosting on Vercel + Neon and full post-fix live re-run after daily quota reset).
+See [AI_USAGE.md](AI_USAGE.md) for full disclosure of what was AI-generated, how every layer was verified, and what deliberately remains for the human owner (post-FIX-1 live evals with a separate `*_EVAL` or Groq key, and production hosting on Vercel + Neon).
 
 ## Known Limitations
-- **Free-tier Gemini RPD cap**: Full 40/40 post-fix live re-run hit the 500 req/day Free Tier limit on intent 13 (after passing 12/12).
-- **Dataset anomaly (Intent #6)**: Intent #6 asks for `"Spice House 7"` in Bengaluru, which does not exist in `data/restaurants.json` (only `R064` and `R094` in Hyderabad exist). Genie honestly reports it is not found and offers no unsafe order.
-- **In-memory rate limiter**: `src/lib/rate-limit.ts` uses a per-process `Map`; swap to Upstash Redis / Vercel KV for global enforcement across serverless instances.
+- **Free-tier Gemini RPD cap**: Post-FIX-1 live `eval:external` and 40-intent re-runs await either daily quota reset, `GEMINI_API_KEY_EVAL` from a separate project, or `GROQ_API_KEY`.
+- **Dataset anomaly (Intent #6)**: Intent #6 asks for `"Spice House 7"` in Bengaluru, which does not exist in `data/restaurants.json` (only `R064` and `R094` in Hyderabad exist). Genie honestly reports it is not found and places no unsafe order.
+- **In-memory rate limiter**: `src/lib/rate-limit.ts` uses a per-process `Map`; swap to Upstash Redis / Vercel KV for global enforcement across multi-instance serverless deployments.
 - **`high_value_ack` trust boundary**: Documented in [ARCHITECTURE.md](ARCHITECTURE.md) — an autonomous client can pass `high_value_ack: true`, so the server guarantees **"never silently"**, not **"never"**.

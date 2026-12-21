@@ -48,7 +48,7 @@ flowchart TD
 1. User sends a message in `/chat` → `POST /api/chat` (authenticated via `twiggy_session` cookie or Bearer token).
 2. For cookie users, `/api/chat` mints a scoped internal `twg_...` Bearer token so Genie always executes through the real `/mcp` boundary.
 3. `runAgentTurn` (`src/agent/loop.ts`) iterates up to 8 steps:
-   - Calls Gemini (`gemini-3.5-flash-lite`, env-configurable via `GEMINI_MODEL`) → Groq (`llama-3.3-70b-versatile`, `GROQ_MODEL`) fallback with 429 exponential backoff (`5s/15s/30s/45s`) and compacted menu/search observations, or deterministic mock provider when no keys exist.
+   - Calls Gemini (`gemini-3.5-flash-lite`, env-configurable via `GEMINI_MODEL`) → Groq (`llama-3.3-70b-versatile`, `GROQ_MODEL`) fallback with 429 exponential backoff (`5s/15s/30s/45s`) and compacted menu/search observations. Production uses `GEMINI_API_KEY`/`GROQ_API_KEY` and **never** enables mock (`NODE_ENV=production` hard lockout); if all live providers fail, chat returns a clear rate-limit message while `/mcp` stays unaffected. Evals prefer separate `GEMINI_API_KEY_EVAL`/`GROQ_API_KEY_EVAL` keys and support `--max-requests` / `--intents`.
    - Before dispatching `place_order`, `evaluatePlaceOrderGate` verifies in code that (a) a preview was shown in a **prior** turn, (b) the latest user message is an explicit affirmative, and (c) above ₹2,000 a second explicit confirmation of the exact amount occurred.
    - Calls `/mcp` via `StreamableHTTPClientTransport` (`Authorization: Bearer <token>`).
 4. `/mcp` applies per-IP rate limiting (300/min), authenticates the Bearer token to one `userId` + `profile`, creates a stateless per-request `McpServer`, and invokes `src/domain/*`.
@@ -73,8 +73,10 @@ flowchart TD
 2. **Agent Layer**:
    - Code-level confirmation gate in `src/agent/policy.ts` blocks premature `place_order` even if an LLM tries to skip preview or user confirmation.
    - `place_order` is never auto-retried on transient transport errors.
-3. **Abuse Layer**:
-   - Per-IP fixed-window rate limiting on `POST /api/eval/token` (60/min) and `POST /mcp` (300/min), returning HTTP `429` with `{ error_code, message, next_step }`.
+3. **Abuse & Quota Layer**:
+   - Per-IP fixed-window rate limiting on `POST /api/eval/token` (60/min) and `POST /mcp` (300/min), plus per-user rate limiting on `POST /api/chat` (20/min), returning HTTP `429` with `{ error_code, message, next_step }`.
+   - Separate prod vs eval keys (`GEMINI_API_KEY` vs `GEMINI_API_KEY_EVAL`, `GROQ_API_KEY` vs `GROQ_API_KEY_EVAL`) and `--max-requests N` / `--intents A-B` budget guards in eval scripts.
+   - `total_inr` strictly equals `subtotal_inr` (no unbriefed delivery fee, tax, surge pricing, minimum order value, or hard-coded discount).
 
 ---
 
