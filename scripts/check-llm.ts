@@ -1,3 +1,4 @@
+import { loadEnvConfig } from '@next/env';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
 import { generateText, tool } from 'ai';
@@ -9,6 +10,8 @@ import {
   getGroqApiKey,
   getGroqModel,
 } from '../src/agent/providers';
+
+loadEnvConfig(process.cwd());
 
 interface CheckOutcome {
   provider: string;
