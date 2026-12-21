@@ -16,7 +16,7 @@
 - [x] **Phase 6 — Genie agent + UI** (verified: `typecheck`, `lint`, `36/36` unit tests, `npm run build` 21 routes, live 3-turn `/api/chat` SSE smoke over `/mcp`; live LLM keys `PENDING`)
 - [x] **Phase 7 — Evals (synthetic mock baseline verified; live LLM / real 40 intents `PENDING`)** (Run 1: 16/25 [64%], 0 violations → fixed search token matching + dish overlap scoring → Run 2: **25/25 [100%], 0 violations**, avg 3.4 tool calls, p50 147ms / p95 221ms)
 - [x] **Phase 8 — Good-to-have G1–G3** (verified: G1 inline safety badges & expandable tool args, G2 `GET /api/preferences/usual` with allergen re-check + unit test, G3 `GET /api/orders/[id]/stream` SSE pushed live into chat; `37/37` tests pass)
-- [x] **Phase 9 — Final README + ARCHITECTURE docs + interview walkthrough notes** (verified via full sweep)
+- [x] **Item 1 — LLM readiness (`GEMINI_MODEL`/`GROQ_MODEL`, `npm run check:llm`, `npm run eval:external`, explicit `--provider`)** (verified: `40/40` tests, `eval:external --provider mock` **16/16, 0 violations**, `eval:synthetic --provider mock` **25/25, 0 violations**; live LLM `PENDING`)
 - [ ] **Phase 10 — Bonus features** (PENDING — Hinglish prompt, time-of-day suggestions, Web Speech voice)
 
 ## How to Resume

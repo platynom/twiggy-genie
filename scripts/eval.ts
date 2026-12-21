@@ -1,11 +1,31 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runAgentTurn } from '../src/agent/loop';
-import { hasLiveLlmKey } from '../src/agent/providers';
+import { getGeminiApiKey, getGeminiModel, getGroqModel, hasLiveLlmKey } from '../src/agent/providers';
 import type { AgentSessionState } from '../src/agent/types';
 import { loadDataset } from '../src/data/adapter';
 
 const BASE_URL = process.env.APP_BASE_URL ?? 'http://localhost:3000';
+
+function parseProviderArg(): 'mock' | 'live' {
+  const argv = process.argv.slice(2);
+  let val: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--provider' && argv[i + 1]) val = argv[i + 1];
+    else if (argv[i].startsWith('--provider=')) val = argv[i].split('=')[1];
+  }
+  const norm = val?.trim().toLowerCase();
+  if (norm === 'live') {
+    if (!hasLiveLlmKey()) {
+      throw new Error(
+        '--provider live requested, but neither GEMINI_API_KEY nor GROQ_API_KEY is set.',
+      );
+    }
+    return 'live';
+  }
+  if (norm === 'mock') return 'mock';
+  return hasLiveLlmKey() && process.env.GENIE_PROVIDER !== 'mock' ? 'live' : 'mock';
+}
 
 interface EvalExpect {
   kind?: string;
@@ -66,7 +86,13 @@ function getOrderDishIds(order: unknown): string[] {
 async function main() {
   const sourceArg = process.argv.find((a) => a.startsWith('--source='))?.split('=')[1];
   const bundle = loadDataset(sourceArg);
-  const providerMode: 'mock' | 'live' = hasLiveLlmKey() && process.env.GENIE_PROVIDER !== 'mock' ? 'live' : 'mock';
+  const providerMode: 'mock' | 'live' = parseProviderArg();
+  let usedModel =
+    providerMode === 'mock'
+      ? 'mock'
+      : getGeminiApiKey()
+        ? getGeminiModel()
+        : getGroqModel();
 
   if (bundle.intents.length === 0) {
     throw new Error(`No intents found in ${bundle.sourceDir}.`);
@@ -113,6 +139,7 @@ async function main() {
         forceProvider: providerMode === 'mock' ? 'mock' : undefined,
       });
       usedProvider = res.provider as typeof usedProvider;
+      usedModel = res.model;
       state = res.state;
       totalTools += res.toolCalls;
       totalLatency += res.latencyMs;
@@ -247,8 +274,10 @@ async function main() {
 
   const summary = {
     timestamp: new Date().toISOString(),
+    mode: usedProvider === 'mock' ? 'MOCK' : 'LIVE',
     dataset_source: bundle.source,
     provider: usedProvider,
+    model: usedModel,
     total_intents: rows.length,
     passed: passedCount,
     pass_rate_pct: Math.round((passedCount / rows.length) * 1000) / 10,
@@ -268,7 +297,9 @@ async function main() {
   const outPath = path.join(outDir, `${stamp}.json`);
   fs.writeFileSync(outPath, JSON.stringify(summary, null, 2));
 
-  console.log(`\n=== Twiggy Genie Eval (${summary.provider} / ${summary.dataset_source}) ===\n`);
+  console.log(
+    `\n=== Twiggy Genie Eval (${summary.mode} · provider=${summary.provider} · model=${summary.model} · dataset=${summary.dataset_source}) ===\n`,
+  );
   console.log(`| Metric | Value |`);
   console.log(`| --- | --- |`);
   console.log(`| Intents | ${summary.total_intents} |`);

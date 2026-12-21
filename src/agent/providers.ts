@@ -23,12 +23,27 @@ export interface ProviderStepDecision {
   outputTokens: number;
 }
 
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GROQ_MODEL = 'llama-3.3-70b-versatile';
+
+export function getGeminiApiKey(): string | undefined {
+  return process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() || undefined;
+}
+
+export function getGroqApiKey(): string | undefined {
+  return process.env.GROQ_API_KEY?.trim() || undefined;
+}
+
+export function getGeminiModel(): string {
+  return process.env.GEMINI_MODEL?.trim() || DEFAULT_GEMINI_MODEL;
+}
+
+export function getGroqModel(): string {
+  return process.env.GROQ_MODEL?.trim() || DEFAULT_GROQ_MODEL;
+}
+
 export function hasLiveLlmKey(): boolean {
-  return Boolean(
-    process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
-      process.env.GROQ_API_KEY,
-  );
+  return Boolean(getGeminiApiKey() || getGroqApiKey());
 }
 
 export function buildSystemPrompt(profile: UserProfileSummary): string {
@@ -41,7 +56,7 @@ export function buildSystemPrompt(profile: UserProfileSummary): string {
     '3. If ambiguous (>=2 materially different options or missing slot), ask ONE short clarifying question.',
     '4. Always call preview_order and present items, total, ETA, and warnings BEFORE asking the user to confirm.',
     '5. Never call place_order without explicit user confirmation after preview; above ₹2,000, explicitly confirm the exact amount a second time.',
-    '6. Understand English and Hinglish ordering phrases naturally.',
+    '6. Understand English and Hinglish ordering phrases naturally (e.g., "kuch spicy veg under 300 chahiye", "do kar do", "haan, order kar do", "kuch bhi chalega"). Reply in Hinglish when the user writes in Hinglish.',
   ].join('\n');
 }
 
@@ -102,7 +117,7 @@ function formatConversationPrompt(
 
 /**
  * Attempts one step with live LLM providers (Gemini primary -> Groq fallback)
- * at temperature 0. Throws if no live key is configured or both providers fail.
+ * at temperature 0 using env-configured model IDs (`GEMINI_MODEL`, `GROQ_MODEL`).
  */
 export async function runLiveLlmStep(opts: {
   profile: UserProfileSummary;
@@ -110,8 +125,10 @@ export async function runLiveLlmStep(opts: {
   userMessage: string;
   toolObservations: Array<{ tool: string; isError: boolean; data: unknown }>;
 }): Promise<ProviderStepDecision> {
-  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-  const groqKey = process.env.GROQ_API_KEY;
+  const geminiKey = getGeminiApiKey();
+  const groqKey = getGroqApiKey();
+  const geminiModel = getGeminiModel();
+  const groqModel = getGroqModel();
   const tools = buildAiSdkTools();
   const system = buildSystemPrompt(opts.profile);
   const prompt = formatConversationPrompt(opts.history, opts.userMessage, opts.toolObservations);
@@ -122,10 +139,10 @@ export async function runLiveLlmStep(opts: {
     const google = createGoogleGenerativeAI({ apiKey: geminiKey });
     candidates.push({
       provider: 'gemini',
-      modelName: 'gemini-2.5-flash',
+      modelName: geminiModel,
       call: () =>
         generateText({
-          model: google('gemini-2.5-flash'),
+          model: google(geminiModel),
           system,
           prompt,
           tools,
@@ -138,10 +155,10 @@ export async function runLiveLlmStep(opts: {
     const groq = createGroq({ apiKey: groqKey });
     candidates.push({
       provider: 'groq',
-      modelName: 'llama-3.3-70b-versatile',
+      modelName: groqModel,
       call: () =>
         generateText({
-          model: groq('llama-3.3-70b-versatile'),
+          model: groq(groqModel),
           system,
           prompt,
           tools,

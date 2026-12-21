@@ -2,7 +2,7 @@ import { TwiggyMcpClient } from './mcp-client';
 import { decideMockStep } from './mock-provider';
 import { evaluatePlaceOrderGate } from './policy';
 import { estimateCostUsd } from './pricing';
-import { hasLiveLlmKey, runLiveLlmStep } from './providers';
+import { getGeminiApiKey, getGeminiModel, getGroqModel, hasLiveLlmKey, runLiveLlmStep } from './providers';
 import type {
   AgentEvent,
   AgentMessage,
@@ -82,8 +82,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
 
   const mcp = new TwiggyMcpClient(opts.bearerToken, opts.baseUrl);
 
-  let provider = useMock ? 'mock' : 'gemini';
-  let model = useMock ? 'mock' : 'gemini-2.5-flash';
+  let provider = useMock ? 'mock' : getGeminiApiKey() ? 'gemini' : 'groq';
+  let model = useMock ? 'mock' : getGeminiApiKey() ? getGeminiModel() : getGroqModel();
   let inputTokens = 0;
   let outputTokens = 0;
   let finalReply = '';

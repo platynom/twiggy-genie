@@ -16,7 +16,10 @@
     "redteam": "tsx scripts/redteam.ts",
     "test:mcp": "tsx scripts/test-mcp.ts",
     "eval": "tsx scripts/eval.ts",
-    "eval:synthetic": "tsx scripts/eval.ts --source=synthetic"
+    "eval:synthetic": "tsx scripts/eval.ts --source=synthetic",
+    "eval:external": "tsx scripts/external-eval.ts",
+    "check:llm": "tsx scripts/check-llm.ts",
+    "inspect:data": "tsx scripts/inspect-data.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "4.0.147",

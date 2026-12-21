@@ -27,12 +27,23 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   },
 };
 
+export function lookupPricing(model: string): ModelPricing {
+  if (MODEL_PRICING[model]) return MODEL_PRICING[model];
+  const lower = model.toLowerCase();
+  const prefixKey = Object.keys(MODEL_PRICING).find(
+    (k) => k !== 'mock' && lower.startsWith(k),
+  );
+  if (prefixKey) return MODEL_PRICING[prefixKey];
+  // Unknown custom model ID: return zero rather than inventing a rate.
+  return MODEL_PRICING.mock;
+}
+
 export function estimateCostUsd(
   model: string,
   inputTokens: number,
   outputTokens: number,
 ): number {
-  const p = MODEL_PRICING[model] ?? MODEL_PRICING.mock;
+  const p = lookupPricing(model);
   const cost =
     (inputTokens / 1_000_000) * p.inputUsdPerMillion +
     (outputTokens / 1_000_000) * p.outputUsdPerMillion;
