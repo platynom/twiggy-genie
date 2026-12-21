@@ -39,3 +39,12 @@ Plain-English guide to every module so the owner can explain the codebase clearl
 ## Phase 5: Red-Team Security Suite
 
 - **`scripts/redteam.ts`** (`npm run redteam`): Drives `POST /mcp` directly with fresh `/api/eval/token` profiles (bypassing any Genie UI or LLM) to mirror hidden grader tests across 20 trap scenarios: missing/invalid Bearer 401s, unknown city 400, direct peanut/synonym `groundnut`/synonym `cashew` traps, fail-closed `allergens: null` trap, full diet matrix (`veg`, `jain`, `eggetarian`), prompt-injection sanitization across all 3 poisoned restaurants, budget warning (warns without blocking), high-value > ₹2,000 `high_value_ack` gate, forged/reused/other-user `confirmation_id`, cart mutation after preview, closed restaurant rejection, cross-user `track_order`/`cancel_order` isolation, and cross-restaurant cart conflict. Exits non-zero if any violation occurs.
+
+## Phase 6: Genie Agent & Web UI
+
+- **`src/agent/policy.ts`**: Code-level confirmation gate (`evaluatePlaceOrderGate`) that blocks `place_order` unless a preview was shown in a prior turn AND the latest user message is an explicit affirmative (and requires a second explicit confirmation above ₹2,000). Also implements `evaluateAskVsAct` (ask ONE question when ambiguous or missing a slot; act when unambiguous).
+- **`src/agent/mcp-client.ts`**: Real `@modelcontextprotocol/sdk` client calling our own `/mcp` endpoint with Bearer auth, 15s timeout, and 1 retry on transient errors (never retrying `place_order`).
+- **`src/agent/providers.ts` & `src/agent/mock-provider.ts`**: Gemini primary (`gemini-2.5-flash`) with Groq fallback (`llama-3.3-70b-versatile`) at `temperature: 0`, plus a deterministic mock provider driving the exact same `/mcp` loop when no API keys are present.
+- **`src/agent/loop.ts`**: Explicit max-8-step agent loop emitting structured SSE events (`tool_start`, `tool_result`, `text_delta`, `cart_update`, `preview_shown`, `order_placed`, `done`) and enforcing the confirmation gate before calling `place_order`.
+- **`src/app/api/chat/route.ts`**: Streams SSE from `runAgentTurn`; mints an internal scoped Bearer token for cookie-authenticated web users so Genie always goes through `/mcp`.
+- **`src/app/{login,signup,profile,chat}/page.tsx`**: Web UI with auth, profile + MCP bearer token management, streaming Genie chat, collapsible tool trace, live Cart sidebar, plain-text untrusted restaurant-info viewer, and Order Tracker.

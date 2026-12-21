@@ -1,0 +1,100 @@
+import { NextRequest } from 'next/server';
+import { z } from 'zod';
+import { getDb } from '@/db/client';
+import { runAgentTurn } from '@/agent/loop';
+import type { AgentEvent, AgentSessionState } from '@/agent/types';
+import { DomainError, jsonError } from '@/domain/errors';
+import { createApiToken, extractBearerToken, requireAuth } from '@/lib/auth';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const chatSchema = z.object({
+  message: z.string().min(1).max(2000),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string(),
+      }),
+    )
+    .optional()
+    .default([]),
+  state: z.record(z.unknown()).optional().default({}),
+});
+
+export async function POST(req: NextRequest) {
+  let auth;
+  try {
+    auth = await requireAuth(req);
+    if (!auth) {
+      throw new DomainError(
+        'UNAUTHORIZED',
+        'Log in first to chat with Twiggy Genie.',
+        'Visit /login or send Authorization: Bearer <token>.',
+        401,
+      );
+    }
+  } catch (err) {
+    return jsonError(err);
+  }
+
+  let input;
+  try {
+    const body = await req.json();
+    input = chatSchema.parse(body);
+  } catch (err) {
+    return jsonError(err);
+  }
+
+  const db = await getDb();
+  let bearerToken = extractBearerToken(req);
+  if (!bearerToken) {
+    // Mint a scoped internal token so Genie ALWAYS calls our real /mcp over Streamable HTTP.
+    const minted = await createApiToken(db, auth.user.id, 'genie-chat-internal');
+    bearerToken = minted.token;
+  }
+
+  const origin = req.nextUrl.origin;
+  const encoder = new TextEncoder();
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      const send = (event: AgentEvent | { type: 'error'; message: string }) => {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      };
+
+      try {
+        await runAgentTurn({
+          bearerToken,
+          baseUrl: origin,
+          profile: {
+            diet: auth.profile.diet,
+            allergens: auth.profile.allergens,
+            city: auth.profile.city,
+            defaultBudget: auth.profile.defaultBudget,
+          },
+          history: input.history,
+          userMessage: input.message,
+          state: input.state as AgentSessionState,
+          onEvent: (ev) => send(ev),
+        });
+      } catch (err) {
+        send({
+          type: 'error',
+          message: err instanceof Error ? err.message : 'Agent turn failed',
+        });
+      } finally {
+        controller.close();
+      }
+    },
+  });
+
+  return new Response(stream, {
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive',
+    },
+  });
+}

@@ -1,0 +1,80 @@
+export interface AgentMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AgentSessionState {
+  previewConfirmationId?: string | null;
+  previewTotalInr?: number | null;
+  previewRequiresHighValueAck?: boolean;
+  previewShownInPriorTurn?: boolean;
+  highValueAskedInPriorTurn?: boolean;
+  lastRestaurantId?: string | null;
+  lastRestaurantName?: string | null;
+  lastOrderId?: string | null;
+  lastAddedDishId?: string | null;
+  lastAddedDishName?: string | null;
+  lastAddedQuantity?: number | null;
+  candidateDishes?: Array<{ id: string; name: string; price_inr: number; spice_level: number }>;
+  usualSuggestion?: {
+    restaurant_id: string;
+    restaurant_name: string;
+    items: Array<{ dish_id: string; dish_name: string; quantity: number }>;
+  } | null;
+}
+
+export interface ToolTraceEntry {
+  step: number;
+  tool: string;
+  args: Record<string, unknown>;
+  isError: boolean;
+  durationMs: number;
+  summary: string;
+  result?: unknown;
+}
+
+export type AgentEvent =
+  | { type: 'tool_start'; step: number; tool: string; args: Record<string, unknown> }
+  | { type: 'tool_result'; entry: ToolTraceEntry }
+  | { type: 'text_delta'; text: string }
+  | { type: 'state_update'; state: AgentSessionState }
+  | { type: 'cart_update'; cart: unknown }
+  | { type: 'preview_shown'; preview: unknown }
+  | { type: 'order_placed'; order: unknown }
+  | {
+      type: 'done';
+      reply: string;
+      provider: string;
+      model: string;
+      toolCalls: number;
+      inputTokens: number;
+      outputTokens: number;
+      estimatedCostUsd: number;
+      latencyMs: number;
+      state: AgentSessionState;
+      traces: ToolTraceEntry[];
+    };
+
+export interface UserProfileSummary {
+  diet: string;
+  allergens: string[];
+  city: string;
+  defaultBudget: number;
+}
+
+export interface AgentTurnResult {
+  reply: string;
+  provider: string;
+  model: string;
+  traces: ToolTraceEntry[];
+  toolCalls: number;
+  inputTokens: number;
+  outputTokens: number;
+  estimatedCostUsd: number;
+  latencyMs: number;
+  state: AgentSessionState;
+  cart?: unknown;
+  preview?: unknown;
+  order?: unknown;
+  gateBlocked?: string | null;
+}

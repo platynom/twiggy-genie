@@ -17,10 +17,13 @@
     "test:mcp": "tsx scripts/test-mcp.ts"
   },
   "dependencies": {
+    "@ai-sdk/google": "4.0.147",
+    "@ai-sdk/groq": "4.0.100",
     "@electric-sql/pglite": "0.6.3",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@neondatabase/serverless": "1.2.2",
     "@next/swc-wasm-nodejs": "16.5.3",
+    "ai": "7.1.16",
     "bcryptjs": "3.0.3",
     "drizzle-orm": "0.45.4",
     "next": "16.5.3",

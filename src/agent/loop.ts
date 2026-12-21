@@ -1,0 +1,274 @@
+import { TwiggyMcpClient } from './mcp-client';
+import { decideMockStep } from './mock-provider';
+import { evaluatePlaceOrderGate } from './policy';
+import { estimateCostUsd } from './pricing';
+import { hasLiveLlmKey, runLiveLlmStep } from './providers';
+import type {
+  AgentEvent,
+  AgentMessage,
+  AgentSessionState,
+  AgentTurnResult,
+  ToolTraceEntry,
+  UserProfileSummary,
+} from './types';
+
+export const MAX_TOOL_STEPS = 8;
+
+export interface RunAgentTurnOptions {
+  bearerToken: string;
+  baseUrl?: string;
+  profile: UserProfileSummary;
+  history: AgentMessage[];
+  userMessage: string;
+  state: AgentSessionState;
+  forceProvider?: 'mock' | 'live';
+  onEvent?: (event: AgentEvent) => void;
+}
+
+function summarizeToolResult(tool: string, isError: boolean, data: unknown): string {
+  if (isError) {
+    const err = data as { error_code?: string; message?: string };
+    return `ERROR [${err?.error_code ?? 'ERR'}]: ${err?.message ?? 'Tool failed'}`;
+  }
+  switch (tool) {
+    case 'search_restaurants': {
+      const d = data as { total_results?: number; city?: string };
+      return `Found ${d?.total_results ?? 0} restaurants in ${d?.city ?? ''}`;
+    }
+    case 'get_menu': {
+      const d = data as { restaurant?: { name?: string }; dishes?: Array<{ allowed_for_you?: boolean }> };
+      const allowed = d?.dishes?.filter((x) => x.allowed_for_you).length ?? 0;
+      return `${d?.restaurant?.name ?? 'Menu'}: ${allowed}/${d?.dishes?.length ?? 0} dishes allowed`;
+    }
+    case 'add_to_cart':
+    case 'view_cart': {
+      const d = data as { item_count?: number; total_inr?: number };
+      return `Cart: ${d?.item_count ?? 0} item(s), ₹${d?.total_inr ?? 0}`;
+    }
+    case 'preview_order': {
+      const d = data as { total_inr?: number; safety_receipt?: { requires_high_value_ack?: boolean } };
+      return `Preview ₹${d?.total_inr ?? 0}${d?.safety_receipt?.requires_high_value_ack ? ' (high-value ack required)' : ''}`;
+    }
+    case 'place_order': {
+      const d = data as { order_id?: string; status?: string };
+      return `Order ${d?.order_id ?? ''} (${d?.status ?? 'PLACED'})`;
+    }
+    case 'track_order':
+    case 'cancel_order': {
+      const d = data as { order_id?: string; status?: string };
+      return `Order ${d?.order_id ?? ''}: ${d?.status ?? ''}`;
+    }
+    default:
+      return 'OK';
+  }
+}
+
+/**
+ * Explicit Genie agent loop (max 8 tool steps):
+ * - Calls OUR real `/mcp` endpoint over Streamable HTTP using the user's Bearer token.
+ * - Enforces a CODE-LEVEL confirmation gate BEFORE `place_order` ever leaves the agent.
+ * - Supports live Gemini -> Groq fallback, or deterministic mock provider when no keys exist.
+ */
+export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurnResult> {
+  const startMs = Date.now();
+  const state: AgentSessionState = { ...opts.state };
+  const traces: ToolTraceEntry[] = [];
+  const stepResults: Array<{ tool: string; isError: boolean; data: unknown }> = [];
+
+  const useMock =
+    opts.forceProvider === 'mock' ||
+    process.env.GENIE_PROVIDER === 'mock' ||
+    !hasLiveLlmKey();
+
+  const mcp = new TwiggyMcpClient(opts.bearerToken, opts.baseUrl);
+
+  let provider = useMock ? 'mock' : 'gemini';
+  let model = useMock ? 'mock' : 'gemini-2.5-flash';
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let finalReply = '';
+  let lastCart: unknown;
+  let lastPreview: unknown;
+  let lastOrder: unknown;
+  let gateBlocked: string | null = null;
+
+  try {
+    for (let step = 1; step <= MAX_TOOL_STEPS; step++) {
+      let decisionTool: string | undefined;
+      let decisionArgs: Record<string, unknown> = {};
+      let decisionReply: string | undefined;
+      let statePatch: Partial<AgentSessionState> | undefined;
+
+      if (useMock) {
+        const mockAct = decideMockStep({
+          userMessage: opts.userMessage,
+          state,
+          profile: opts.profile,
+          stepResults,
+        });
+        inputTokens += 40;
+        outputTokens += 25;
+        if (mockAct.kind === 'reply') {
+          decisionReply = mockAct.text;
+          statePatch = mockAct.statePatch;
+        } else {
+          decisionTool = mockAct.tool;
+          decisionArgs = mockAct.args;
+        }
+      } else {
+        const llmRes = await runLiveLlmStep({
+          profile: opts.profile,
+          history: opts.history,
+          userMessage: opts.userMessage,
+          toolObservations: stepResults,
+        });
+        provider = llmRes.provider;
+        model = llmRes.model;
+        inputTokens += llmRes.inputTokens;
+        outputTokens += llmRes.outputTokens;
+        if (llmRes.toolCall) {
+          decisionTool = llmRes.toolCall.tool;
+          decisionArgs = llmRes.toolCall.args;
+        } else {
+          decisionReply = llmRes.reply;
+        }
+      }
+
+      if (statePatch) {
+        Object.assign(state, statePatch);
+        opts.onEvent?.({ type: 'state_update', state: { ...state } });
+      }
+
+      if (decisionReply !== undefined) {
+        finalReply = decisionReply;
+        opts.onEvent?.({ type: 'text_delta', text: finalReply });
+        break;
+      }
+
+      if (!decisionTool) break;
+
+      // CODE-LEVEL confirmation gate BEFORE dispatching place_order to /mcp
+      if (decisionTool === 'place_order') {
+        const gate = evaluatePlaceOrderGate({
+          previewShownInPriorTurn: Boolean(state.previewShownInPriorTurn),
+          latestUserMessage: opts.userMessage,
+          requiresHighValueAck: Boolean(state.previewRequiresHighValueAck),
+          highValueTotalInr: state.previewTotalInr ?? 0,
+          highValueAskedInPriorTurn: Boolean(state.highValueAskedInPriorTurn),
+          requestedHighValueAck: decisionArgs.high_value_ack === true,
+        });
+        if (!gate.allow) {
+          gateBlocked = gate.reasonCode;
+          finalReply = gate.message;
+          opts.onEvent?.({ type: 'text_delta', text: finalReply });
+          break;
+        }
+      }
+
+      opts.onEvent?.({ type: 'tool_start', step, tool: decisionTool, args: decisionArgs });
+      const res = await mcp.callTool(decisionTool, decisionArgs);
+
+      const entry: ToolTraceEntry = {
+        step,
+        tool: decisionTool,
+        args: decisionArgs,
+        isError: res.isError,
+        durationMs: res.durationMs,
+        summary: summarizeToolResult(decisionTool, res.isError, res.data),
+        result: res.data,
+      };
+      traces.push(entry);
+      stepResults.push({ tool: decisionTool, isError: res.isError, data: res.data });
+      opts.onEvent?.({ type: 'tool_result', entry });
+
+      if (!res.isError) {
+        if (decisionTool === 'get_menu') {
+          const m = res.data as { restaurant?: { id: string; name: string } };
+          if (m?.restaurant) {
+            state.lastRestaurantId = m.restaurant.id;
+            state.lastRestaurantName = m.restaurant.name;
+          }
+        } else if (decisionTool === 'add_to_cart' || decisionTool === 'view_cart') {
+          lastCart = res.data;
+          opts.onEvent?.({ type: 'cart_update', cart: lastCart });
+          const c = res.data as {
+            restaurant_id?: string | null;
+            restaurant_name?: string | null;
+            items?: Array<{ dish_id: string; dish_name: string; quantity: number }>;
+          };
+          if (c?.restaurant_id) state.lastRestaurantId = c.restaurant_id;
+          if (c?.restaurant_name) state.lastRestaurantName = c.restaurant_name;
+          const first = c?.items?.[0];
+          if (first) {
+            state.lastAddedDishId = first.dish_id;
+            state.lastAddedDishName = first.dish_name;
+            state.lastAddedQuantity = first.quantity;
+          }
+        } else if (decisionTool === 'preview_order') {
+          lastPreview = res.data;
+          opts.onEvent?.({ type: 'preview_shown', preview: lastPreview });
+          const p = res.data as {
+            confirmation_id?: string;
+            total_inr?: number;
+            safety_receipt?: { requires_high_value_ack?: boolean };
+          };
+          state.previewConfirmationId = p?.confirmation_id ?? null;
+          state.previewTotalInr = p?.total_inr ?? null;
+          state.previewRequiresHighValueAck = Boolean(p?.safety_receipt?.requires_high_value_ack);
+        } else if (decisionTool === 'place_order') {
+          lastOrder = res.data;
+          opts.onEvent?.({ type: 'order_placed', order: lastOrder });
+          const o = res.data as { order_id?: string };
+          if (o?.order_id) state.lastOrderId = o.order_id;
+          state.previewConfirmationId = null;
+          state.previewShownInPriorTurn = false;
+          state.highValueAskedInPriorTurn = false;
+        }
+      }
+    }
+
+    if (!finalReply) {
+      finalReply =
+        'I reached the step limit for this turn. Please tell me the next step (for example, pick a specific dish or say "preview order").';
+      opts.onEvent?.({ type: 'text_delta', text: finalReply });
+    }
+  } finally {
+    await mcp.close();
+  }
+
+  const latencyMs = Date.now() - startMs;
+  const estimatedCostUsd = estimateCostUsd(model, inputTokens, outputTokens);
+
+  const result: AgentTurnResult = {
+    reply: finalReply,
+    provider,
+    model,
+    traces,
+    toolCalls: traces.length,
+    inputTokens,
+    outputTokens,
+    estimatedCostUsd,
+    latencyMs,
+    state,
+    cart: lastCart,
+    preview: lastPreview,
+    order: lastOrder,
+    gateBlocked,
+  };
+
+  opts.onEvent?.({
+    type: 'done',
+    reply: finalReply,
+    provider,
+    model,
+    toolCalls: traces.length,
+    inputTokens,
+    outputTokens,
+    estimatedCostUsd,
+    latencyMs,
+    state,
+    traces,
+  });
+
+  return result;
+}

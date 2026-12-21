@@ -28,6 +28,7 @@ All versions in `package.json` are pinned without `^` or `~`:
 | `tsx` | `4.23.16` | Direct TypeScript execution for seed, MCP test, and red-team scripts |
 | `tailwindcss` / `@tailwindcss/postcss` | `4.3.5` | Styling foundation for Next.js UI |
 | `@next/swc-wasm-nodejs` | `16.5.3` | Pure-WASM SWC fallback matching `next@16.5.3` because Windows Application Control blocks the native `@next/swc-win32-x64-msvc` `.node` binary. `scripts/next-run.mjs` sets `NEXT_TEST_WASM_DIR` (working around a `pathToFileURL` bare-specifier bug in Next `16.5.3`'s `loadWasmRawBindings`) and passes `--webpack` only when native SWC fails to load on Windows; Linux/Vercel run native Next unchanged. |
+| `ai` / `@ai-sdk/google` / `@ai-sdk/groq` | `7.1.16` / `4.0.147` / `4.0.100` | Pinned Vercel AI SDK v7 set (sharing `@ai-sdk/provider@4.0.43`, compatible with `zod@3.25.76`) for Gemini primary + Groq fallback at `temperature: 0`. Deterministic mock provider used when no API keys are present. |
 
 ## 3. Why Direct `@modelcontextprotocol/sdk` Instead of `mcp-handler`
 
