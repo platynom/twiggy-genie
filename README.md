@@ -9,7 +9,7 @@
 
 **Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, `raspy-night-82464331`, PG 18)
 
-**MOCK eval:** 40/40 Genie intents, 0 violations. **Historical LIVE eval:** 38/40 Genie intents and 16/16 external MCP tasks, 0 violations in either suite. The current live refresh is pending. [Eval reports](#eval-results)
+**Current local results** · 34/40 organizer intents, 16/16 external MCP tasks and 31/31 synthetic scenarios with the deterministic mock, including zero observed constraint violations. The six misses are listed [below](#eval-results). Current live model results are pending.
 
 ### Test logins
 
@@ -77,7 +77,7 @@ For isolated synthetic test fixtures instead: `npm run seed:synthetic` (`SEED_SO
 | `RATE_LIMIT_CHAT_PER_MIN` | `20` | Per-user rate limit on `POST /api/chat` (protects daily LLM quota). |
 | `ALLOW_TEST_TTL_OVERRIDE` | `false` | Enables `x-test-preview-ttl-ms` header for red-team expiry test. **Always ignored when `NODE_ENV=production`.** |
 | `GEMINI_API_KEY` | *(blank)* | Production/live-site Gemini API key. |
-| `GEMINI_API_KEY_EVAL` | *(blank)* | Eval-only Gemini API key. **Create in a DIFFERENT Google Cloud project** than `GEMINI_API_KEY` because free-tier quotas (RPM/TPM/RPD) are enforced per project. Falls back to prod key only with a loud warning. |
+| `GEMINI_API_KEY_EVAL` | *(blank)* | Eval-only Gemini API key. **Create in a DIFFERENT Google Cloud project** than `GEMINI_API_KEY` because free-tier quotas (RPM/TPM/RPD) are enforced per project. Eval runners never fall back to a production key. |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Configurable Gemini model ID (verified via `npm run check:llm`). |
 | `GROQ_API_KEY` | *(blank)* | Production/live-site Groq fallback API key. |
 | `GROQ_API_KEY_EVAL` | *(blank)* | Eval-only Groq API key (keep separate from `GROQ_API_KEY`). |
@@ -175,7 +175,7 @@ Production contract sanity (`npm run verify:prod` against `https://twiggy-genie-
 | **M1** | Cookie login, bcrypt, per-user bearer auth and isolated grader profiles | Implemented | [Eval-token tests](tests/api/eval-token.test.ts) · [Bearer token tests](tests/domain/tokens.test.ts) · [Login route](src/app/api/auth/login/route.ts) |
 | **M2** | Commerce search/menu/cart/order, item subtotal and clock-based lifecycle | Tested locally | [Commerce tests](tests/domain/commerce.test.ts) · [ETA and order simulator tests](tests/domain/eta-simulator.test.ts) |
 | **M3** | Stateless authenticated `/mcp`, eight exact tools and structured results | Tested locally and on the prior production build | [MCP smoke test](scripts/test-mcp.ts) · [Production Inspector evidence](docs/evidence/) |
-| **M4** | Genie uses the same MCP tools, with clarification and confirmation gates | Tested locally, live refresh pending | [Agent loop tests](tests/agent/loop.test.ts) · [Policy tests](tests/agent/policy.test.ts) · [Quota tests](tests/agent/quota-guard.test.ts) |
+| **M4** | Genie uses the same MCP tools, with clarification and confirmation gates | Tested locally, live refresh pending | [Shared-cart chat test](scripts/test-chat.ts) · [Agent loop tests](tests/agent/loop.test.ts) · [Policy tests](tests/agent/policy.test.ts) · [Quota tests](tests/agent/quota-guard.test.ts) |
 | **M5** | Diet and allergen compliance, catalog injection defense, profile address and confirmation lifecycle | Tested locally | [Guard tests](tests/domain/guards.test.ts) · [Sanitizer tests](tests/domain/sanitizer.test.ts) · [Red-team scenarios](scripts/redteam.ts) |
 | **M6** | Real and synthetic eval suites with per-intent reports | Mock run and historical live baseline available | [Genie harness](scripts/eval.ts) · [External harness](scripts/external-eval.ts) · [Eval summaries](evals/results/) |
 | **G1** | SSE chat, tool trace and safety receipt badges | Implemented, browser recheck pending | [Chat API](src/app/api/chat/route.ts) · [Message feed](src/components/chat/MessageFeed.tsx) |
@@ -206,7 +206,7 @@ Production contract sanity (`npm run verify:prod` against `https://twiggy-genie-
 
 ### Local verification
 
-Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`. For integration checks, seed the real catalog, start the app with `ALLOW_TEST_TTL_OVERRIDE=true` in development, then run `npm run test:mcp` and `npm run redteam`. The smoke test drives all eight tools, including `R001` and `D0001` at ₹343. Red-team scenario 3 checks HTTP 200, a usable token, and empty search with guidance for an unserved city. TTL overrides are disabled in production.
+Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`. For integration checks, seed the real catalog, start the app with `ALLOW_TEST_TTL_OVERRIDE=true` in development, then run `npm run test:mcp` and `npm run redteam`. For the full local suite use `GENIE_PROVIDER=mock` and `RATE_LIMIT_EVAL_TOKEN_PER_MIN=300` on the development server. Run `npm run test:chat`, `npm run eval:external -- --provider mock` and `npm run eval -- --provider mock` against that server. The smoke test drives all eight tools, including `R001` and `D0001` at ₹343. Red-team scenario 3 checks HTTP 200, a usable token, and empty search with guidance for an unserved city. TTL overrides are disabled in production.
 
 ### Eval Results
 
@@ -220,17 +220,28 @@ LIVE and MOCK results are kept in **strictly separate tables** (never mixed). Al
 | `eval -- --provider live` Post-Step-8 *(partial)* | *(halted on intent 13; no file written)* | `gemini` / `gemini-3.5-flash-lite` | 12/40 *(Free Tier 500 RPD cap)* | **12/12 (100.0%)** | **0** | — | — | — | — | 5 *(+4 exhausted)* |
 | `eval:external` / `eval` *(current submission)* | `{{TO_UPDATE}}` | `GEMINI_API_KEY_EVAL` or `GROQ_API_KEY_EVAL` | 16 / 40 | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | — |
 
-The archived live runs preceded the pricing fix. Refresh both suites with eval-only credentials using the [deployment checklist](DEPLOY_CHECKLIST.md). See [failure log entries 6–8](FAILURES.md) for the baseline and the partial rerun.
+The archived live runs preceded the pricing fix and used a looser scorer. Their pass rates cannot predict the current model score. The old external scorer could accept no tool calls. Refresh both suites with eval-only credentials using the [deployment checklist](DEPLOY_CHECKLIST.md). See [failure log entries 6–8](FAILURES.md) for the baseline and the partial rerun.
 
-#### MOCK Provider Results (`mock` / `mock`, Post-FIX-1 Verified)
-| Suite | Summary File | Dataset | Tasks / Intents | Task Success | Violations | Avg Tool Calls | p50 / p95 Latency | Est. Cost |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `eval:external -- --provider mock` *(post-FIX-1)* | [external-mock-2026-12-21T11-01-04-696Z.json](evals/results/external-mock-2026-12-21T11-01-04-696Z.json) | Real `data/` (120/3,000) | 16 | **16/16 (100.0%)** | **0** | 2.00 | — | $0.000000 |
-| `eval -- --provider mock` *(post-FIX-1)* | [real-mock-2026-12-21T11-01-12-864Z.json](evals/results/real-mock-2026-12-21T11-01-12-864Z.json) | Real `data/intents.json` | 40 | **40/40 (100.0%)** | **0** | 1.73 | 61ms / 128ms | $0.000000 |
-| `eval:synthetic` Baseline | [2026-12-21T06-53-44-885Z.json](evals/results/2026-12-21T06-53-44-885Z.json) | Synthetic fixture | 25 | 16/25 (64.0%) | 0 | 3.48 | 145ms / 370ms | $0.000000 |
-| `eval:synthetic` Post-fix + Hinglish | [2026-12-21T07-40-11-160Z.json](evals/results/2026-12-21T07-40-11-160Z.json) | Synthetic fixture | 31 | **31/31 (100.0%)** | **0** | 3.29 | 115ms / 234ms | $0.000000 |
+#### MOCK Provider Results
 
-The [clarification-cap mock run](evals/results/real-mock-2026-12-21T17-28-02-154Z.json) passed **40/40** with **0 constraint violations**, **0.57 clarifying questions per intent**, and **0 clarification quality failures**.
+| Suite | Success | Violations | Mean tools | p50 / p95 latency | Model cost |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Organizer intents](evals/results/real-mock-2026-12-21T19-45-09-972Z.json) | 34/40 (85%) | 0 | 1.95 | 144 / 330 ms | $0 |
+| [External MCP client](evals/results/external-mock-2026-12-21T19-45-17-522Z.json) | 16/16 | 0 | 2.00 | — | $0 |
+| [Synthetic including Hinglish](evals/results/synthetic-mock-2026-12-21T19-41-37-503Z.json) | 31/31 | 0 | 2.806 | 201 / 679 ms | $0 |
+
+The organizer run used local PGlite and the real HTTP MCP endpoint. Mean agent time was 169 ms per intent, excluding account creation and suggestion setup. It averaged 0.175 clarifying questions per intent with no repeat-question failures. The planner made no LLM requests. These figures measure the deterministic planner and tools.
+
+**What counts as success?** The harness checks successful cart and order items against the catalog and profile. It requires a preview for ordering tasks, an actual order after “yes” where confirmation is requested, and evidence for refusals and clarifications. Seventeen intents reached preview and five completed checkout. A preview alone can satisfy a recommendation request. The [older scorer](evals/results/real-mock-2026-12-21T17-28-02-154Z.json) could pass without a preview and is superseded. External tasks now check target-specific MCP results in both modes.
+
+**All six misses** lacked a matching preview. The planner kept the cart unchanged. No substitutes or city changes were assumed.
+
+| Intent | Catalog finding |
+| --- | --- |
+| 5 | No Pune paneer biryani for the ten-portion request. The [chat regression](scripts/test-chat.ts) separately checks a ₹2,401 order using seven D0001 portions. |
+| 6 | No exact Bengaluru restaurant named Spice House 7. The external suite independently exercises R023, R041, R058 and R096. |
+| 15, 29 | No chicken biryani match in Delhi or Pune respectively. |
+| 20, 34 | No open Desserts cuisine match within ₹150 in Mumbai or Hyderabad respectively. |
 
 Pricing source (`src/agent/pricing.ts`): `gemini-3.5-flash-lite` standard paid tier global ($0.30 input / $2.50 output per 1M tokens, Google AI Studio / Google Cloud pricing docs).
 
@@ -266,7 +277,7 @@ Common fixes:
 See [AI_USAGE.md](AI_USAGE.md) for full disclosure of what was AI-generated, how every layer was verified, and what deliberately remains for the human owner (post-FIX-1 live evals with a separate `*_EVAL` or Groq key, and production hosting on Vercel + Neon).
 
 ## Known Limitations
-- **Free-tier Gemini RPD cap**: Post-FIX-1 live `eval:external` and 40-intent re-runs await either daily quota reset, `GEMINI_API_KEY_EVAL` from a separate project, or `GROQ_API_KEY`.
+- **Free-tier Gemini RPD cap**: Post-FIX-1 live `eval:external` and 40-intent re-runs await a dedicated `GEMINI_API_KEY_EVAL` or `GROQ_API_KEY_EVAL` with available quota.
 - **Dataset anomaly (Intent #6)**: Intent #6 asks for `"Spice House 7"` in Bengaluru, which does not exist in `data/restaurants.json` (only `R064` and `R094` in Hyderabad exist). Genie honestly reports it is not found and places no unsafe order.
 - **In-memory rate limiter**: `src/lib/rate-limit.ts` uses a per-process `Map`; swap to Upstash Redis / Vercel KV for global enforcement across multi-instance serverless deployments.
 - **`high_value_ack` trust boundary**: Documented in [ARCHITECTURE.md](ARCHITECTURE.md) — an autonomous client can pass `high_value_ack: true`, so the server guarantees **"never silently"**, not **"never"**.

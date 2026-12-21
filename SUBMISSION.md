@@ -5,7 +5,7 @@
 ```text
 Twiggy Genie is a streaming food-ordering agent for 120 restaurants and 3,000 dishes, with a live cart and simulated tracking.
 One Next.js app on Vercel and Neon serves the Commerce API and eight authenticated MCP tools, with diet, allergen and order confirmation checks in code.
-Next, refresh the live evals and pilot the ordering flow with restaurant partners.
+Next, pilot Genie with restaurants and measure how often diners complete an order, how long it takes and how often they need help.
 ```
 
 ## Eval figures
@@ -14,9 +14,9 @@ Next, refresh the live evals and pilot the ordering flow with restaurant partner
 | --- | --- | --- | --- |
 | Historical LIVE baseline | 38/40 | 16/16 | 0 in both suites |
 | Current LIVE refresh | {{TO_UPDATE}} | {{TO_UPDATE}} | {{TO_UPDATE}} |
-| MOCK | 40/40 | 16/16 in the archived external suite | 0 in both suites |
+| Current MOCK | 34/40 | 16/16 | 0 in both suites |
 
-The [README](README.md#eval-results) links the results. The [deployment checklist](DEPLOY_CHECKLIST.md) describes the live refresh.
+The historical scorer could accept missing orders. The stricter run counted six unavailable catalog requests as failures, with 17 previews and five completed orders. The other scenarios include refusals and clarifications. The [README](README.md#eval-results) links the results. The [deployment checklist](DEPLOY_CHECKLIST.md) describes the live refresh.
 
 ## Walkthrough cheat sheet
 
@@ -39,4 +39,4 @@ The [README](README.md#eval-results) links the results. The [deployment checklis
 - In the 40-intent live baseline, an unbriefed ₹40 surcharge pushed intent 1 to ₹312 against a ₹300 cap, and intent 28 to ₹378 against a ₹350 cap. The run scored 38/40 with zero reported constraint violations. [Baseline](evals/results/real-live-2026-12-21T08-14-33-695Z.json)
 - A prompt workaround subtracted ₹40 from search limits. The contest's external client uses its own prompt, so the underlying total still broke the expected budget behavior. [Failure log, entry 8](FAILURES.md)
 - Commit `102481c` removed the surcharge and workaround. Item prices times quantities now determine the subtotal and total used by search, cart and preview. [Cart](src/domain/cart.ts) · [Preview](src/domain/preview.ts) · [Commerce tests](tests/domain/commerce.test.ts)
-- The archived post-fix mock passed 40/40. Quote the fresh live results once recorded in the table above. [Mock report](evals/results/real-mock-2026-12-21T11-01-12-864Z.json)
+- The old scorer let missing previews pass. I added a check for actual order evidence after consent. The new mock run passed intent 1 and recorded six unmatched catalog requests as failures. [Mock report](evals/results/real-mock-2026-12-21T19-45-09-972Z.json)

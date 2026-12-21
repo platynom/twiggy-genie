@@ -21,3 +21,10 @@ Every real bug, schema mismatch, or test failure found during development, with 
 - The local MCP, red-team and mock-eval clients timed out across sandbox processes. Running the server and clients together with localhost access passed all three checks.
 
 - Five PGlite setup hooks timed out at the Vitest default of 10 seconds during the Hinglish check. The retry uses two workers and a 30-second hook budget.
+
+## Round 2 regression findings
+
+- The old real-intent scorer could award a pass when the agent never previewed an item. The external live scorer could accept a no-op. The new checks require tool evidence, including the actual order after confirmation where required. Six real-intent requests lack a matching catalog entry under the tested constraints. They remain failures. Earlier percentages use different criteria.
+- An egg allergen on a meat dish could override its nonveg classification for an eggetarian. The guard now treats diet and allergy as independent checks.
+- The synthetic adapter discarded follow-up and confirmation text. It now preserves the fixture wording, including Hinglish.
+- A typecheck started during Next dev regeneration saw missing generated route declarations. Run typecheck with the dev server stopped.

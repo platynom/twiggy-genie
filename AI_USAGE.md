@@ -28,3 +28,7 @@
 - Pre-submission hardening: Drafted the three-line submission copy and a source-linked walkthrough covering the confirmation gate, clarification and a measured eval failure.
 
 - Pre-submission hardening: Added the owner runbook for Vercel, Neon demo seeding, production verification, eval-only refreshes and the incognito review.
+
+## Round 2 regression review
+
+Codex compared the organizer inputs, reviewed diet classification, search ETA and checkout consistency, and changed the shared domain, Genie loop, chat controls, eval scoring, tests, CI and documentation. It ran the local MCP and SSE flows with simulated orders. Both eval runners now require isolated credentials for live mode. The current model-backed refresh and production checks remain with the owner. See the [reports](README.md#eval-results).

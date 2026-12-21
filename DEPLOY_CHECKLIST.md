@@ -59,13 +59,10 @@ Expected health response includes `db: neon` and `restaurants: 120`. Expect eigh
 
 ## 6. Refresh live evals with eval-only keys
 
-Start a fresh PowerShell session. Use separate eval credentials, with Gemini eval in a separate Google Cloud project. Set one or both keys at the masked prompts. The whitespace values block the harness's production-key fallback, including values from `.env.local`.
+Start a fresh PowerShell session. Use separate eval credentials, with Gemini eval in a separate Google Cloud project. Set one or both keys at the masked prompts. Both harnesses now read only eval-scoped credentials. A missing eval key stops a live run.
 
 ```powershell
 $env:APP_BASE_URL = 'https://twiggy-genie-xi.vercel.app'
-$env:GEMINI_API_KEY = ' '
-$env:GOOGLE_GENERATIVE_AI_API_KEY = ' '
-$env:GROQ_API_KEY = ' '
 $env:GEMINI_API_KEY_EVAL = Read-Host -MaskInput 'Gemini eval key (Enter to skip)'
 $env:GROQ_API_KEY_EVAL = Read-Host -MaskInput 'Groq eval key (Enter to skip)'
 if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY_EVAL)) { $env:GEMINI_API_KEY_EVAL = ' ' }

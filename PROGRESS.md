@@ -55,3 +55,10 @@ The current command sequence is in [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md).
 - Pre-submission hardening: Drafted the three-line submission copy and a source-linked walkthrough covering the confirmation gate, clarification and a measured eval failure.
 
 - Pre-submission hardening: Added the owner runbook for Vercel, Neon demo seeding, production verification, eval-only refreshes and the incognito review.
+
+## Round 2 checkout and evaluation review
+
+- Added per-dish ETA and veg filters, profile row locking, atomic swaps and guard checks for egg declarations on meat dishes.
+- Exercised shared-cart edits, confirmation, refusal and stale previews over HTTP with a real MCP client and the mock chat planner.
+- Ran 105 tests, 25 guardrail scenarios and all eight MCP tools locally. The stricter mock evaluation recorded 34/40 real tasks, 16/16 external tasks and 31/31 synthetic tasks. See [results](README.md#eval-results) for the six failures.
+- Pending owner deployment, browser verification and isolated live evals. Keep the previous live scores labelled historical.

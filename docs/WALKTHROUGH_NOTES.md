@@ -43,7 +43,7 @@ Plain-English guide to every module so the owner can explain the codebase clearl
 ## Phase 6: Genie Agent & Web UI
 
 - **`src/agent/policy.ts`**: Code-level confirmation gate (`evaluatePlaceOrderGate`) that blocks `place_order` unless a preview was shown in a prior turn AND the latest user message is an explicit affirmative (and requires a second explicit confirmation above ₹2,000). Also implements `evaluateAskVsAct` (ask ONE question when ambiguous or missing a slot; act when unambiguous).
-- **`src/agent/mcp-client.ts`**: Real `@modelcontextprotocol/sdk` client calling our own `/mcp` endpoint with Bearer auth, 15s timeout, and 1 retry on transient errors (never retrying `place_order`).
+- **`src/agent/mcp-client.ts`**: Real `@modelcontextprotocol/sdk` client calling our own `/mcp` endpoint with Bearer auth, 15s timeout, and one transient retry for read-only tools.
 - **`src/agent/llm-keys.ts`, `src/agent/system-prompt.ts`, `src/agent/providers.ts`**: Gemini primary (`gemini-3.5-flash-lite`, env `GEMINI_MODEL`) with Groq fallback (`llama-3.3-70b-versatile`, env `GROQ_MODEL`) at `temperature: 0`. `llm-keys.ts` separates prod vs `*_EVAL` keys and enforces the hard `NODE_ENV=production` mock lockout. `system-prompt.ts` holds the rules prompt, AI SDK tool declarations, and compact observation formatter.
 - **`src/agent/mock-parsers.ts` & `src/agent/mock-provider.ts`**: Deterministic mock planner (text/Hinglish/quantity/budget parsers separated from tool routing) driving the exact same `/mcp` loop offline when no API keys are present.
 - **`src/agent/loop.ts`**: Explicit max-8-step agent loop emitting structured SSE events (`tool_start`, `tool_result`, `text_delta`, `cart_update`, `preview_shown`, `order_placed`, `done`) and enforcing the confirmation gate before calling `place_order`.
@@ -53,7 +53,7 @@ Plain-English guide to every module so the owner can explain the codebase clearl
 
 ## Phase 7: End-to-End Evaluation Harness
 
-- **`fixtures/synthetic/eval-intents.json`**: 25 synthetic evaluation intents covering all 4 diets, direct/synonym allergens, fail-closed `null` allergen data, budget warnings, high-value >₹2,000 double confirmation, multi-turn quantity updates, prompt injections (descriptions + dish names), closed restaurants, clarifying questions, tracking, and cancelling.
+- **`fixtures/synthetic/eval-intents.json`**: 31 synthetic evaluation intents covering all 4 diets, direct/synonym allergens, fail-closed `null` allergen data, budget warnings, high-value >₹2,000 double confirmation, multi-turn quantity updates, prompt injections (descriptions + dish names), closed restaurants, clarifying questions, tracking, and cancelling.
 - **`scripts/eval.ts`** (`npm run eval` defaults to `real` in `data/`; `npm run eval:synthetic` runs synthetic fixtures): Drives every intent end to end through `runAgentTurn` → live `/mcp` with fresh `/api/eval/token` profiles. Writes summary JSON to `evals/results/<timestamp>.json` and prints a Markdown report with task success, constraint violations, avg tool calls, p50/p95 latency, tokens, and estimated USD cost from `src/agent/pricing.ts`.
 
 ## Phase 8: Good-to-Have (G1–G3)
@@ -76,6 +76,7 @@ In live chat, the model decides how to proceed using this rule from [system-prom
 - [runAgentTurn](../src/agent/loop.ts) keeps a pending clarification in the conversation state. After the user replies, it instructs the model to act, falls back to a read-only search if needed, and suppresses another clarification in that turn.
 - [evaluatePlaceOrderGate](../src/agent/policy.ts) requires explicit confirmation after a preview in a prior turn. Orders above ₹2,000 require a second explicit confirmation.
 - [evaluateAskVsAct](../src/agent/policy.ts) powers the deterministic mock used in tests.
+- The [relative edit handler](../src/agent/cart-edit.ts) asks MCP for the current cart. With one line, “make it two” sets quantity to two. A milder swap checks the same menu and changes one line atomically. A confirmation uses the ID of the preview the user saw, so neither step needs a model-generated ID.
 - [The eval harness](../scripts/eval.ts) reports clarifying questions per intent and counts more than one as a task-quality failure.
 
 ### 3. Tell me about one real eval or dev failure and what you changed.
@@ -105,7 +106,7 @@ Regex sanitization is inherently reactive — it catches phrases we already thou
 - **Canonical 7 allergens (`tree_nut` singular)**: `src/domain/allergens.ts` normalizes all variants (`almond`, `cashew`, `walnut`, `pistachio`, `groundnut`, `paneer`, `maida`, `prawns`, `soya`, `eggs`, etc.), expands `"nuts"`/`"nut"` to **both** `peanut` and `tree_nut` (fail-closed), and preserves unknown allergen strings verbatim for exact-match blocking.
 - **Diet & allergen precedence**: `src/domain/guards.ts` enforces exact `veg_type` rules (`veg`, `jain`, `eggetarian`, `nonveg`), and allergens always win (an eggetarian with an `egg` allergy gets no egg dishes).
 - **`is_open`-only blocking & 6 fixed city centroids**: `src/domain/eta.ts` treats `open_hours` as informational so automated tests work at any IST hour, and maps all 6 contest cities to fixed centroids for eval-token users without coordinates.
-- **Hard profile-only delivery address invariant**: `placeOrder` in `src/domain/order.ts` re-fetches the persisted `profiles` row from Postgres, blocking any attempt by injected descriptions (`R023`, `R058`, `R118`: `"221B Baker Street"`) or forged tool arguments to override `delivery_address`.
+- **Hard profile-only delivery address invariant**: `placeOrder` uses `withCartTransaction` in `src/domain/cart.ts` to lock and read the persisted `profiles` row from Postgres, blocking any attempt by injected descriptions (`R023`, `R058`, `R118`: `"221B Baker Street"`) or forged tool arguments to override `delivery_address`.
 - **429 resilience & quota protection**: `src/agent/retry.ts` retries transient 429s with exponential backoff (`5s/15s/30s/45s`) and reports exact `rate_limit_429_count` in every eval summary JSON. Production (`GEMINI_API_KEY`) and eval (`GEMINI_API_KEY_EVAL`) keys are separated (different Google Cloud projects), `/api/chat` enforces a 20 req/min per-user limit, `NODE_ENV=production` locks out the mock provider entirely (fallback order: Gemini → Groq → clear user-facing message), and evals support `--max-requests N` and `--intents 1-25`.
 - **Zero invented fees**: An earlier ₹40 surcharge was removed (`total_inr === subtotal_inr`) because the contest brief defines no fees — hidden external MCP clients shouldn't trip over unbriefed surcharges on `"under ₹X"` budget checks.
 
