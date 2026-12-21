@@ -53,3 +53,9 @@ Plain-English guide to every module so the owner can explain the codebase clearl
 
 - **`fixtures/synthetic/eval-intents.json`**: 25 synthetic evaluation intents covering all 4 diets, direct/synonym allergens, fail-closed `null` allergen data, budget warnings, high-value >₹2,000 double confirmation, multi-turn quantity updates, prompt injections (descriptions + dish names), closed restaurants, clarifying questions, tracking, and cancelling.
 - **`scripts/eval.ts`** (`npm run eval` defaults to `real` in `data/`; `npm run eval:synthetic` runs synthetic fixtures): Drives every intent end to end through `runAgentTurn` → live `/mcp` with fresh `/api/eval/token` profiles. Writes summary JSON to `evals/results/<timestamp>.json` and prints a Markdown report with task success, constraint violations, avg tool calls, p50/p95 latency, tokens, and estimated USD cost from `src/agent/pricing.ts`.
+
+## Phase 8: Good-to-Have (G1–G3)
+
+- **`src/domain/preferences.ts` & `src/app/api/preferences/usual/route.ts` (G2)**: Finds the authenticated user's top restaurant and repeat items from past non-cancelled orders, **re-checking current diet, allergen, availability, and open status** so later profile updates never re-suggest an unsafe favorite.
+- **`src/app/api/orders/[id]/stream/route.ts` (G3)**: User-scoped Server-Sent Events stream pushing simulated order stage transitions live into the chat feed via `EventSource` until terminal state (`DELIVERED` / `CANCELLED`) or disconnect.
+- **`src/app/chat/page.tsx` (G1 polish)**: Adds inline safety receipt pills (`Diet OK`, `Allergens OK`, budget warning, `>₹2,000` re-confirm badge), expandable tool-call JSON args, the `"Your usual from X?"` quick-action pill, and live SSE status cards.

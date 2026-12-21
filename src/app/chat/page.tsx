@@ -13,11 +13,22 @@ interface TraceEntry {
   summary: string;
 }
 
+interface SafetyReceipt {
+  all_items_diet_ok: boolean;
+  all_items_allergen_ok: boolean;
+  within_profile_budget: boolean;
+  profile_budget_inr: number;
+  over_2000: boolean;
+  requires_high_value_ack: boolean;
+  warnings: string[];
+}
+
 interface ChatMsg {
   id: string;
   role: 'user' | 'assistant' | 'status';
   content: string;
   traces?: TraceEntry[];
+  receipt?: SafetyReceipt;
   meta?: string;
 }
 
@@ -46,6 +57,14 @@ interface OrderSummary {
   minutes_remaining: number;
 }
 
+interface UsualSuggestion {
+  restaurant_id: string;
+  restaurant_name: string;
+  is_open: boolean;
+  order_count: number;
+  items: Array<{ dish_id: string; dish_name: string; quantity: number; unit_price_inr: number }>;
+}
+
 const TOOL_LABELS: Record<string, string> = {
   search_restaurants: 'Search Restaurants',
   get_menu: 'Inspect Menu & Guards',
@@ -72,6 +91,7 @@ export default function ChatPage() {
   const [agentState, setAgentState] = useState<Record<string, unknown>>({});
   const [cart, setCart] = useState<CartView | null>(null);
   const [orders, setOrders] = useState<OrderSummary[]>([]);
+  const [usual, setUsual] = useState<UsualSuggestion | null>(null);
   const [expandedTrace, setExpandedTrace] = useState<Record<string, boolean>>({});
   const [untrustedDesc, setUntrustedDesc] = useState<{
     restaurant: string;
@@ -80,12 +100,14 @@ export default function ChatPage() {
   } | null>(null);
   const [profileLabel, setProfileLabel] = useState<string>('');
   const endRef = useRef<HTMLDivElement | null>(null);
+  const streamRef = useRef<EventSource | null>(null);
 
   async function refreshSidebars() {
-    const [pRes, cRes, oRes] = await Promise.all([
+    const [pRes, cRes, oRes, uRes] = await Promise.all([
       fetch('/api/profile'),
       fetch('/api/cart'),
       fetch('/api/orders'),
+      fetch('/api/preferences/usual'),
     ]);
     if (pRes.status === 401) {
       router.push('/login');
@@ -102,23 +124,63 @@ export default function ChatPage() {
         }`,
       );
     }
-    if (cRes.ok) {
-      setCart((await cRes.json()) as CartView);
-    }
+    if (cRes.ok) setCart((await cRes.json()) as CartView);
     if (oRes.ok) {
       const oj = (await oRes.json()) as { orders: OrderSummary[] };
       setOrders(oj.orders ?? []);
+    }
+    if (uRes.ok) {
+      const uj = (await uRes.json()) as { usual: UsualSuggestion | null };
+      setUsual(uj.usual ?? null);
     }
   }
 
   useEffect(() => {
     void refreshSidebars();
+    return () => {
+      streamRef.current?.close();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  // G3: Subscribe to live order status SSE stream pushed directly into the chat feed.
+  function subscribeOrderStream(orderId: string) {
+    streamRef.current?.close();
+    const es = new EventSource(`/api/orders/${orderId}/stream`);
+    streamRef.current = es;
+
+    es.addEventListener('status', (evt) => {
+      try {
+        const data = JSON.parse((evt as MessageEvent).data) as OrderSummary;
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `sse-${orderId}-${data.status}-${Date.now()}`,
+            role: 'status',
+            content: `Live update · Order ${data.order_id} (${data.restaurant_name}): ${data.status}${
+              data.status === 'DELIVERED' || data.status === 'CANCELLED'
+                ? ''
+                : ` · ~${data.minutes_remaining} min remaining`
+            }`,
+          },
+        ]);
+        void refreshSidebars();
+        if (data.status === 'DELIVERED' || data.status === 'CANCELLED') {
+          es.close();
+        }
+      } catch {
+        // ignore malformed chunk
+      }
+    });
+
+    es.onerror = () => {
+      es.close();
+    };
+  }
 
   async function loadUntrustedDescription(restaurantId: string) {
     const res = await fetch(`/api/restaurants/${restaurantId}/menu?include_descriptions=1`);
@@ -169,10 +231,11 @@ export default function ChatPage() {
     ]);
 
     try {
+      const nextState = usual ? { ...agentState, usualSuggestion: usual } : agentState;
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: trimmed, history, state: agentState }),
+        body: JSON.stringify({ message: trimmed, history, state: nextState }),
       });
 
       if (res.status === 401) {
@@ -203,6 +266,8 @@ export default function ChatPage() {
             entry?: TraceEntry;
             text?: string;
             cart?: CartView;
+            preview?: { safety_receipt?: SafetyReceipt };
+            order?: OrderSummary;
             reply?: string;
             provider?: string;
             latencyMs?: number;
@@ -220,6 +285,13 @@ export default function ChatPage() {
             );
           } else if (payload.type === 'cart_update' && payload.cart) {
             setCart(payload.cart);
+          } else if (payload.type === 'preview_shown' && payload.preview?.safety_receipt) {
+            const receipt = payload.preview.safety_receipt;
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, receipt } : m)),
+            );
+          } else if (payload.type === 'order_placed' && payload.order?.order_id) {
+            subscribeOrderStream(payload.order.order_id);
           } else if (payload.type === 'text_delta' && payload.text) {
             setMessages((prev) =>
               prev.map((m) => (m.id === assistantId ? { ...m, content: payload.text! } : m)),
@@ -280,6 +352,15 @@ export default function ChatPage() {
               <p className="text-xs text-amber-300">{profileLabel || 'Loading profile...'}</p>
             </div>
             <div className="flex flex-wrap gap-1.5 text-xs">
+              {usual && usual.is_open && (
+                <button
+                  type="button"
+                  onClick={() => void sendMessage('Order my usual')}
+                  className="rounded-full border border-emerald-500/50 bg-emerald-950/50 px-2.5 py-1 text-emerald-200 hover:border-emerald-400"
+                >
+                  Your usual from {usual.restaurant_name}?
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void sendMessage('Find spicy veg dinner under ₹400')}
@@ -313,7 +394,7 @@ export default function ChatPage() {
                 <div
                   className={`max-w-[85%] whitespace-pre-wrap rounded-xl px-4 py-2.5 text-sm ${
                     m.role === 'user'
-                      ? 'bg-amber-500 text-slate-950 font-medium'
+                      ? 'bg-amber-500 font-medium text-slate-950'
                       : m.role === 'status'
                         ? 'border border-emerald-500/30 bg-emerald-950/40 text-emerald-200'
                         : 'border border-slate-800 bg-slate-950 text-slate-200'
@@ -321,6 +402,28 @@ export default function ChatPage() {
                 >
                   {m.content}
                 </div>
+
+                {/* G1: Inline Safety Receipt Badges */}
+                {m.receipt && (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
+                    <span className="rounded-full border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 text-emerald-200">
+                      {m.receipt.all_items_diet_ok ? '✓ Diet OK' : '✗ Diet issue'}
+                    </span>
+                    <span className="rounded-full border border-emerald-500/40 bg-emerald-950/40 px-2 py-0.5 text-emerald-200">
+                      {m.receipt.all_items_allergen_ok ? '✓ Allergens OK' : '✗ Allergen issue'}
+                    </span>
+                    {!m.receipt.within_profile_budget && (
+                      <span className="rounded-full border border-amber-500/40 bg-amber-950/40 px-2 py-0.5 text-amber-200">
+                        ⚠ Over ₹{m.receipt.profile_budget_inr} budget
+                      </span>
+                    )}
+                    {m.receipt.requires_high_value_ack && (
+                      <span className="rounded-full border border-red-500/40 bg-red-950/40 px-2 py-0.5 text-red-200">
+                        ! Over ₹2,000 — re-confirm required
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {m.traces && m.traces.length > 0 && (
                   <div className="mt-1.5 w-full max-w-[85%] rounded-lg border border-slate-800 bg-slate-950/70 text-xs">
@@ -331,7 +434,9 @@ export default function ChatPage() {
                       }
                       className="flex w-full items-center justify-between px-3 py-1.5 text-slate-400 hover:text-slate-200"
                     >
-                      <span>Tool trace ({m.traces.length} call{m.traces.length === 1 ? '' : 's'})</span>
+                      <span>
+                        Tool trace ({m.traces.length} call{m.traces.length === 1 ? '' : 's'})
+                      </span>
                       <span>{expandedTrace[m.id] ? 'Hide' : 'Show'}</span>
                     </button>
                     {expandedTrace[m.id] && (
@@ -349,6 +454,9 @@ export default function ChatPage() {
                               <span className="text-slate-500">{t.durationMs}ms</span>
                             </div>
                             <div className="mt-0.5 text-slate-300">{t.summary}</div>
+                            <pre className="mt-1 overflow-x-auto rounded bg-slate-900 p-1.5 text-[10px] text-slate-400">
+                              {JSON.stringify(t.args)}
+                            </pre>
                           </li>
                         ))}
                       </ul>
@@ -462,11 +570,15 @@ export default function ChatPage() {
                       {o.restaurant_name} · ₹{o.total_inr}
                     </p>
                     <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
-                      <span>
+                      <button
+                        type="button"
+                        onClick={() => subscribeOrderStream(o.order_id)}
+                        className="text-sky-300 hover:underline"
+                      >
                         {o.status === 'DELIVERED' || o.status === 'CANCELLED'
                           ? o.status
-                          : `${o.minutes_remaining} min remaining`}
-                      </span>
+                          : `Watch live (~${o.minutes_remaining}m)`}
+                      </button>
                       {(o.status === 'PLACED' || o.status === 'ACCEPTED') && (
                         <button
                           type="button"
