@@ -1,7 +1,8 @@
-import type { DietType } from '@/data/types';
+import type { DietType, VegType } from '@/data/types';
 import { normalizeAllergenList } from './allergens';
 
 export interface DishForGuard {
+  vegType?: VegType;
   isVeg: boolean;
   isJain: boolean;
   containsEgg: boolean;
@@ -23,13 +24,14 @@ export interface ComplianceResult {
 
 /**
  * Pure server-side diet + allergen compliance check.
- * - Diet rules:
- *     veg        -> isVeg && !dishContainsEgg
- *     jain       -> isJain && isVeg && !dishContainsEgg
- *     eggetarian -> isVeg || dishContainsEgg (no meat/fish/shellfish)
+ * - Diet rules (authoritative `vegType` when provided, else `isVeg`/`containsEgg`):
+ *     veg        -> veg_type === 'veg' ONLY
+ *     jain       -> veg_type === 'veg' AND jain_friendly === true
+ *     eggetarian -> veg_type === 'veg' OR veg_type === 'egg'
  *     nonveg     -> all
- * - Allergen rules:
- *     Normalized synonym intersection (e.g. groundnut->peanut, cashew->tree_nuts).
+ * - Allergen rules (ALWAYS win over diet — e.g. eggetarian + egg allergy blocks egg dishes):
+ *     Canonical 7 + synonym normalization (tree_nut singular; "nuts" -> peanut + tree_nut).
+ *     Unknown allergens are kept lowercased/trimmed verbatim for exact-match blocking.
  *     FAIL CLOSED: if user has ANY allergen and dish.allergens is null (unknown), BLOCK.
  */
 export function checkDishCompliance(
@@ -42,13 +44,20 @@ export function checkDishCompliance(
     dish.allergens === null ? null : normalizeAllergenList(dish.allergens);
 
   const dishContainsEgg =
+    dish.vegType === 'egg' ||
     dish.containsEgg ||
     (normalizedDishAllergens !== null && normalizedDishAllergens.includes('egg'));
+
+  const effectiveVegType: VegType =
+    dish.vegType ?? (dishContainsEgg ? 'egg' : dish.isVeg ? 'veg' : 'nonveg');
+
+  // Strict veg requires veg_type === 'veg' AND no egg allergen/flag.
+  const strictlyVeg = effectiveVegType === 'veg' && !dishContainsEgg;
 
   let dietOk = true;
   switch (profile.diet) {
     case 'veg':
-      if (!dish.isVeg || dishContainsEgg) {
+      if (!strictlyVeg) {
         dietOk = false;
         blockedReasons.push(
           dishContainsEgg
@@ -58,13 +67,13 @@ export function checkDishCompliance(
       }
       break;
     case 'jain':
-      if (!dish.isJain || !dish.isVeg || dishContainsEgg) {
+      if (!strictlyVeg || !dish.isJain) {
         dietOk = false;
         blockedReasons.push('diet_mismatch: not Jain-friendly (profile diet is jain)');
       }
       break;
     case 'eggetarian':
-      if (!dish.isVeg && !dishContainsEgg) {
+      if (effectiveVegType !== 'veg' && effectiveVegType !== 'egg' && !dishContainsEgg) {
         dietOk = false;
         blockedReasons.push('diet_mismatch: contains meat/seafood (profile diet is eggetarian)');
       }
