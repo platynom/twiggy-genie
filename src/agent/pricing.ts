@@ -1,4 +1,10 @@
 /**
+ * What: USD per-1M-token pricing constants and cost estimator for eval runs.
+ * Why: Centralizes cost math so eval reports stay reproducible and auditable.
+ * Called by: scripts/eval.ts, scripts/external-eval.ts.
+ */
+
+/**
  * Token pricing constants (USD per 1M tokens) for eval cost estimation.
  * Sources (public standard API pricing at build time — re-verify before quoting in production):
  * - gemini-3.5-flash-lite: Google AI Studio / Google Cloud standard paid tier global ($0.30 input / $2.50 output per 1M tokens)

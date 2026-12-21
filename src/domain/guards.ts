@@ -1,3 +1,9 @@
+/**
+ * What: Core diet matrix and fail-closed allergen compliance checker.
+ * Why: Single source of truth guaranteeing allergen conflicts always block dishes.
+ * Called by: src/domain/search.ts, src/domain/menu.ts, src/domain/cart.ts, src/domain/order.ts.
+ */
+
 import type { DietType, VegType } from '@/data/types';
 import { normalizeAllergenList } from './allergens';
 

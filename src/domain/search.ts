@@ -1,3 +1,9 @@
+/**
+ * What: Structured restaurant search with plural stemming and automatic profile compliance.
+ * Why: Returns compliant_dishes_count, sample_dishes, ETA, and description_policy.
+ * Called by: src/mcp/server.ts, src/app/api/restaurants/route.ts.
+ */
+
 import { eq, inArray } from 'drizzle-orm';
 import { dishes, restaurants } from '@/db/schema';
 import { normalizeCity } from '@/lib/auth';

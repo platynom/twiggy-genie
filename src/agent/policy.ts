@@ -1,4 +1,10 @@
 /**
+ * What: Code-level confirmation gate and ask-vs-act policy (English + Hinglish).
+ * Why: Enforces preview-before-order and double confirmation above ₹2,000 in code.
+ * Called by: src/agent/loop.ts, src/agent/mock-provider.ts, tests/agent/policy.test.ts.
+ */
+
+/**
  * Code-level confirmation gate & ask-vs-act policy for the Genie agent.
  *
  * KEY PRINCIPLE: Prompts guide tone, NOT safety. Even if an LLM tries to call
@@ -18,7 +24,7 @@ export function isExplicitAffirmative(message: string): boolean {
   return AFFIRMATIVE_PATTERN.test(trimmed);
 }
 
-export function isHighValueAffirmative(message: string, totalInr: number): boolean {
+function isHighValueAffirmative(message: string, totalInr: number): boolean {
   if (!isExplicitAffirmative(message)) return false;
   const trimmed = message.trim().toLowerCase();
   // Accept explicit confirmation mentioning the amount OR a direct confirmation right after we asked about the >₹2,000 total.

@@ -1,3 +1,9 @@
+/**
+ * What: Pure haversine ETA math, 6 fixed city centroids, and is_open-only open check.
+ * Why: Keeps open_hours informational so automated tests work at any IST hour.
+ * Called by: src/domain/search.ts, src/domain/menu.ts, src/domain/cart.ts, src/domain/preview.ts.
+ */
+
 export interface Coords {
   lat: number;
   lng: number;

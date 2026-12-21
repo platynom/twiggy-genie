@@ -1,3 +1,9 @@
+/**
+ * What: POST /api/orders/[id]/cancel route allowing cancellation in PLACED/ACCEPTED.
+ * Why: Thin REST wrapper enforcing ownership and status rules in cancelOrder.
+ * Called by: src/app/chat/page.tsx, REST clients.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';
 import { DomainError, jsonError } from '@/domain/errors';

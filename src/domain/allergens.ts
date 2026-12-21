@@ -1,4 +1,10 @@
 /**
+ * What: Canonical 7-allergen normalizer and synonym mapper (tree_nut singular).
+ * Why: Maps variants like groundnut/cashew/paneer and expands "nuts" to BOTH peanut+tree_nut.
+ * Called by: src/domain/guards.ts, src/app/api/eval/token/route.ts, src/app/api/profile/route.ts.
+ */
+
+/**
  * Canonical allergen normalization & synonym map.
  *
  * Canonical 7 allergens matching the real India AI Open Round 2 dataset:

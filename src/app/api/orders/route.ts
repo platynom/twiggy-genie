@@ -1,3 +1,9 @@
+/**
+ * What: GET/POST /api/orders routes for listing user orders or placing an order.
+ * Why: Requires a valid confirmation_id from preview_order via placeOrder.
+ * Called by: src/app/chat/page.tsx, REST clients.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db/client';

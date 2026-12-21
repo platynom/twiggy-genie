@@ -1,3 +1,9 @@
+/**
+ * What: Shared TypeScript interfaces for Genie turns, session state, and SSE events.
+ * Why: Keeps chat API, agent loop, and mock/live providers aligned on one contract.
+ * Called by: src/agent/*, src/app/api/chat/route.ts.
+ */
+
 export interface AgentMessage {
   role: 'user' | 'assistant';
   content: string;

@@ -1,3 +1,9 @@
+/**
+ * What: Single data seam mapping raw data/ or fixtures/synthetic/ files to canonical types.
+ * Why: Preserves exact contest IDs (R001–R120, D0001–D3000) and supports real/synthetic switching.
+ * Called by: src/db/seed.ts, scripts/eval.ts, scripts/redteam.ts.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import type {

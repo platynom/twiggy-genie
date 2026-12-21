@@ -1,4 +1,10 @@
 /**
+ * What: CLI flag parsers for eval budget guards (--max-requests, --intents).
+ * Why: Keeps live eval runs bounded so they cannot exhaust daily API quota.
+ * Called by: scripts/eval.ts, scripts/external-eval.ts, unit tests.
+ */
+
+/**
  * Pure CLI argument parsers for eval budget guards (`--max-requests N`, `--intents 1-25`).
  */
 

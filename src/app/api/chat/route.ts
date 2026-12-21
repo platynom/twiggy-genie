@@ -1,3 +1,9 @@
+/**
+ * What: POST /api/chat SSE streaming endpoint running Genie over /mcp.
+ * Why: Applies per-user 20/min rate limit, mints an internal Bearer token, and streams AgentEvents.
+ * Called by: src/app/chat/page.tsx.
+ */
+
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db/client';

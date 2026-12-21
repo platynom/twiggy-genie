@@ -1,3 +1,9 @@
+/**
+ * What: GET /api/preferences/usual returning a safe repeat-order suggestion.
+ * Why: Re-validates past favorites against current diet/allergens/open status.
+ * Called by: src/app/chat/page.tsx.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';
 import { DomainError, jsonError } from '@/domain/errors';

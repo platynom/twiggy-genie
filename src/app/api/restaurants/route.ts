@@ -1,3 +1,9 @@
+/**
+ * What: GET /api/restaurants structured search route.
+ * Why: Applies user diet/allergen profile compliance automatically via searchRestaurants.
+ * Called by: REST clients.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db/client';

@@ -1,3 +1,9 @@
+/**
+ * What: GET/DELETE /api/cart routes for viewing or clearing the user cart.
+ * Why: Enforces strict per-user cart isolation via requireAuth.
+ * Called by: src/app/chat/page.tsx, REST clients.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';
 import { clearCart, viewCart } from '@/domain/cart';

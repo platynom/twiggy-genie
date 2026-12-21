@@ -1,3 +1,9 @@
+/**
+ * What: Idempotent database seeder reading strictly through src/data/adapter.ts.
+ * Why: Upserts restaurants and dishes with exact IDs and prunes stale rows for real seed.
+ * Called by: npm run seed, npm run seed:synthetic, CI workflow.
+ */
+
 import { inArray, notInArray, sql } from 'drizzle-orm';
 import { loadDataset } from '../data/adapter';
 import { createDb, type AppDb } from './client';

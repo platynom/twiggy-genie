@@ -1,3 +1,9 @@
+/**
+ * What: Menu loader annotating every dish with allowed_for_you and blocked_reasons.
+ * Why: Withholds free-text descriptions from MCP while sanitizing display names.
+ * Called by: src/mcp/server.ts, src/app/api/restaurants/[id]/menu/route.ts.
+ */
+
 import { eq } from 'drizzle-orm';
 import { dishes, restaurants } from '@/db/schema';
 import { DomainError } from './errors';

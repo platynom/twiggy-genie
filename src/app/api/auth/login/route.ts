@@ -1,3 +1,9 @@
+/**
+ * What: POST /api/auth/login email+password authentication route.
+ * Why: Verifies bcrypt password hash and sets an httpOnly session cookie.
+ * Called by: src/app/login/page.tsx, REST clients.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';

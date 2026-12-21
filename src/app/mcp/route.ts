@@ -1,3 +1,9 @@
+/**
+ * What: Remote stateless Streamable HTTP MCP endpoint at exact path /mcp.
+ * Why: Enforces Bearer auth (401), per-IP rate limiting, CORS headers, and delegates to createMcpServer.
+ * Called by: External MCP clients, Genie internal MCP client, Inspector CLI, red-team suite.
+ */
+
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { getDb } from '@/db/client';
 import { requireBearerAuth } from '@/lib/auth';

@@ -1,3 +1,9 @@
+/**
+ * What: Typed Zod input and output schemas for all 8 required MCP tools.
+ * Why: Provides machine-readable contracts and structuredContent validation for external LLMs.
+ * Called by: src/mcp/server.ts, src/agent/system-prompt.ts.
+ */
+
 import { z } from 'zod';
 
 /**

@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * What: /login email+password sign-in page.
+ * Why: Authenticates users via POST /api/auth/login and redirects to /chat.
+ * Called by: Next.js App Router at /login.
+ */
+
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';

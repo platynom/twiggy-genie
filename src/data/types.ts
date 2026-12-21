@@ -1,3 +1,9 @@
+/**
+ * What: Canonical internal types for restaurants, dishes, intents, and DietType.
+ * Why: Decouples domain logic and DB schema from raw CSV/JSON field names.
+ * Called by: src/data/adapter.ts, src/domain/*, src/db/seed.ts.
+ */
+
 export type DietType = 'veg' | 'jain' | 'eggetarian' | 'nonveg';
 export type VegType = 'veg' | 'egg' | 'nonveg';
 

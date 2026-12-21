@@ -1,3 +1,9 @@
+/**
+ * What: Pure IST meal-slot classifier and 3-dish compliant suggestion picker.
+ * Why: Powers time-of-day suggestions for vague requests like "kuch bhi" or "surprise me".
+ * Called by: src/app/api/chat/route.ts, src/app/api/suggestions/route.ts.
+ */
+
 import { eq, inArray } from 'drizzle-orm';
 import { dishes, restaurants } from '@/db/schema';
 import { normalizeCity } from '@/lib/auth';

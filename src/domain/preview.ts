@@ -1,3 +1,9 @@
+/**
+ * What: Order preview generator producing safety receipt and 10-min confirmation_id.
+ * Why: Computes total_inr = subtotal_inr (no fee), budget warning, and >₹2,000 ack flag.
+ * Called by: src/mcp/server.ts, src/app/api/orders/preview/route.ts.
+ */
+
 import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { cartItems, carts, dishes, orderPreviews, restaurants } from '@/db/schema';

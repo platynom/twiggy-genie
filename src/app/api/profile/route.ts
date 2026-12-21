@@ -1,3 +1,9 @@
+/**
+ * What: GET/PATCH /api/profile routes for reading and updating dietary profile.
+ * Why: Normalizes allergens, fills city centroids, and updates delivery address.
+ * Called by: src/app/profile/page.tsx, src/app/chat/page.tsx.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';

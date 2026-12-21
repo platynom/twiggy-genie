@@ -1,3 +1,9 @@
+/**
+ * What: Root Next.js layout configuring page metadata and global Tailwind styles.
+ * Why: Provides the shared HTML shell across all Twiggy Genie pages.
+ * Called by: Next.js App Router.
+ */
+
 import type { Metadata } from 'next';
 import './globals.css';
 

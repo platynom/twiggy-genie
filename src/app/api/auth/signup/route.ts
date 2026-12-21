@@ -1,3 +1,9 @@
+/**
+ * What: POST /api/auth/signup account + dietary profile creation route.
+ * Why: Creates an isolated user, profile, and httpOnly session cookie atomically.
+ * Called by: src/app/signup/page.tsx, REST clients.
+ */
+
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';

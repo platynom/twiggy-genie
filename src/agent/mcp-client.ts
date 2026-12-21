@@ -1,3 +1,9 @@
+/**
+ * What: Official @modelcontextprotocol/sdk Streamable HTTP client wrapper for /mcp.
+ * Why: Gives Genie timeout + single transient retry (never retrying place_order).
+ * Called by: src/agent/loop.ts.
+ */
+
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 

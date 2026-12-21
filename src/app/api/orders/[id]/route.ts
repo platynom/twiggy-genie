@@ -1,3 +1,9 @@
+/**
+ * What: GET /api/orders/[id] user-scoped order tracking route.
+ * Why: Returns simulated order lifecycle status via trackOrder.
+ * Called by: REST clients.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';
 import { DomainError, jsonError } from '@/domain/errors';

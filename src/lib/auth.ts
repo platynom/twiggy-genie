@@ -1,3 +1,9 @@
+/**
+ * What: Password hashing (bcrypt), SHA-256 hashed session/API tokens, and auth guards.
+ * Why: Enforces strict Bearer-only auth on /mcp and cookie-or-Bearer on REST routes.
+ * Called by: src/app/mcp/route.ts, src/app/api/*, src/domain/types.ts.
+ */
+
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { NextRequest } from 'next/server';

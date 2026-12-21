@@ -197,7 +197,7 @@ async function main() {
   // 3. Per-user /api/chat 20/min rate limit (ZERO LLM calls: empty message fails Zod AFTER rate limit)
   const tokenRL = await mintToken({ diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 });
   let got429 = false;
-  let statusCounts: Record<number, number> = {};
+  const statusCounts: Record<number, number> = {};
   let hitAt = -1;
   let rlDetail = '';
   for (let i = 1; i <= 35; i++) {

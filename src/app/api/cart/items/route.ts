@@ -1,3 +1,9 @@
+/**
+ * What: POST /api/cart/items route for adding, updating, or removing a dish.
+ * Why: Delegates diet/allergen/open checks to addToCart in the domain layer.
+ * Called by: Web UI and REST clients.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getDb } from '@/db/client';

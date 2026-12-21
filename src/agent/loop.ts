@@ -1,3 +1,9 @@
+/**
+ * What: Explicit max-8-step Genie agent loop with code-level place_order confirmation gate.
+ * Why: Ensures Genie always calls /mcp and never places orders without preview + explicit yes.
+ * Called by: src/app/api/chat/route.ts, scripts/eval.ts.
+ */
+
 import { TwiggyMcpClient } from './mcp-client';
 import { decideMockStep } from './mock-provider';
 import { evaluatePlaceOrderGate } from './policy';

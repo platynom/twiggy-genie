@@ -1,3 +1,9 @@
+/**
+ * What: Landing page introducing Twiggy Genie, live MCP endpoint, and entry links.
+ * Why: Provides quick navigation to /signup, /login, /connect, and /chat.
+ * Called by: Next.js App Router at /.
+ */
+
 import Link from 'next/link';
 import { NavBar } from '@/components/NavBar';
 

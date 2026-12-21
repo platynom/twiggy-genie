@@ -1,3 +1,9 @@
+/**
+ * What: Unified Drizzle DB factory choosing Neon serverless Pool or lazy embedded PGlite.
+ * Why: Caches connections on globalThis and runs SQL migrations once per cold boot.
+ * Called by: All API routes, /mcp, seed script, and tests.
+ */
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { Pool } from '@neondatabase/serverless';

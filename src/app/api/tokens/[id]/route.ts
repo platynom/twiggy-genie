@@ -1,3 +1,9 @@
+/**
+ * What: DELETE /api/tokens/[id] route revoking a user-owned MCP Bearer token.
+ * Why: Enforces strict user scoping so users cannot revoke someone else’s token.
+ * Called by: src/app/connect/page.tsx.
+ */
+
 import { and, eq, isNull } from 'drizzle-orm';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';

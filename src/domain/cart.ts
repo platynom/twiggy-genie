@@ -1,3 +1,9 @@
+/**
+ * What: Per-user single-restaurant cart operations and SHA-256 cart-hash calculator.
+ * Why: Re-checks diet, allergens, availability, and open status on every write.
+ * Called by: src/mcp/server.ts, src/app/api/cart/*, src/domain/preview.ts, src/domain/order.ts.
+ */
+
 import crypto from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { cartItems, carts, dishes, restaurants } from '@/db/schema';

@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * What: /profile page for editing delivery address, city, diet, allergens, and budget.
+ * Why: Persists profile guardrails consumed by both REST and /mcp.
+ * Called by: Next.js App Router at /profile.
+ */
+
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { NavBar } from '@/components/NavBar';

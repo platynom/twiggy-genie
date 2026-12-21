@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * What: /connect page for minting/revoking MCP tokens and copying client configs.
+ * Why: Gives one-click setup for MCP Inspector, Claude custom connectors, Cursor, and curl.
+ * Called by: Next.js App Router at /connect.
+ */
+
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { NavBar } from '@/components/NavBar';

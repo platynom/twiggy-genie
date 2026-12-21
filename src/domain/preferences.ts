@@ -1,3 +1,9 @@
+/**
+ * What: "Your usual" repeat-order finder from past non-cancelled orders.
+ * Why: Re-checks current diet, allergen, availability, and open status before suggesting.
+ * Called by: src/app/api/preferences/usual/route.ts, unit tests.
+ */
+
 import { desc, eq, inArray } from 'drizzle-orm';
 import { dishes, orderItems, orders, restaurants } from '@/db/schema';
 import { isRestaurantOpen } from './eta';

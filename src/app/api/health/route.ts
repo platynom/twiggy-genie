@@ -1,3 +1,9 @@
+/**
+ * What: GET /api/health readiness check reporting DB backend and restaurant count.
+ * Why: Verifies live Neon/PGlite connectivity and seed completeness in one call.
+ * Called by: Deploy verification, uptime checks.
+ */
+
 import { NextResponse } from 'next/server';
 import { sql } from 'drizzle-orm';
 import { extractRows, getDb } from '@/db/client';

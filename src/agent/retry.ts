@@ -1,3 +1,9 @@
+/**
+ * What: 429 retry helper with exponential backoff and daily-quota fail-fast detection.
+ * Why: Prevents serverless 504 timeouts on exhausted RPD while smoothing transient RPM spikes.
+ * Called by: src/agent/providers.ts, tests/agent/quota-guard.test.ts.
+ */
+
 export const DEFAULT_RETRY_DELAYS_MS = [5000, 15000, 30000, 45000];
 export const PROD_RETRY_DELAYS_MS = [2000];
 

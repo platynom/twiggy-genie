@@ -1,5 +1,11 @@
+/**
+ * What: Transactional order placement (`placeOrder`) guarded by single-use confirmation_id.
+ * Why: Enforces cart hash match, high-value ack, compliance re-check, and DB-only delivery address.
+ * Called by: src/mcp/server.ts, src/app/api/orders/route.ts, domain tests.
+ */
+
 import crypto from 'node:crypto';
-import { and, desc, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNull } from 'drizzle-orm';
 import {
   cartItems,
   carts,
@@ -14,61 +20,33 @@ import { computeCartHash } from './cart';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
+import { buildOrderSummary, type OrderSummary } from './order-summary';
 import { sanitizeDisplayName } from './sanitizer';
-import { computeOrderStatus, type OrderStatus } from './simulator';
 import { getNow, HIGH_VALUE_ORDER_THRESHOLD_INR, type DomainContext } from './types';
 
-export interface PlaceOrderInput {
+export { cancelOrder, listOrders, trackOrder } from './order-queries';
+export type { OrderSummary } from './order-summary';
+
+interface PlaceOrderInput {
   confirmation_id: string;
   high_value_ack?: boolean;
 }
 
-export interface OrderSummary {
-  order_id: string;
-  restaurant_id: string;
-  restaurant_name: string;
-  status: OrderStatus;
-  total_inr: number;
-  eta_minutes: number;
-  elapsed_minutes: number;
-  minutes_remaining: number;
-  delivery_address: string;
-  placed_at: string;
-  items: Array<{
-    dish_id: string;
-    dish_name: string;
-    quantity: number;
-    unit_price_inr: number;
-    line_total_inr: number;
-  }>;
-  timeline: Array<{ stage: OrderStatus; at_minute: number; reached: boolean }>;
-}
-
-/**
- * Places an order strictly using a valid, unused, unexpired confirmation_id from preview_order.
- * Uses an atomic conditional UPDATE on `order_previews` to prevent double-spend / replay races.
- */
 export async function placeOrder(
   ctx: DomainContext,
   input: PlaceOrderInput,
 ): Promise<OrderSummary> {
   const now = getNow(ctx);
 
-  // Pre-check preview ownership & high-value ack BEFORE consuming the confirmation_id
-  // so that forgetting `high_value_ack: true` lets the agent ask the user and retry cleanly.
+  // Pre-check ownership & high-value ack BEFORE consuming confirmation_id so forgetting
+  // `high_value_ack: true` lets the agent ask the user and retry with the same ID.
   const preCheckRows = await ctx.db
     .select()
     .from(orderPreviews)
-    .where(
-      and(
-        eq(orderPreviews.id, input.confirmation_id),
-        eq(orderPreviews.userId, ctx.userId),
-      ),
-    )
+    .where(and(eq(orderPreviews.id, input.confirmation_id), eq(orderPreviews.userId, ctx.userId)))
     .limit(1);
 
   if (preCheckRows.length === 0) {
-    // Never leak whether another user owns this confirmation_id.
     throw new DomainError(
       'CONFIRMATION_NOT_FOUND',
       'The confirmation_id is invalid or does not belong to your account.',
@@ -103,7 +81,6 @@ export async function placeOrder(
     );
   }
 
-  // Verify cart still matches preview hash & restaurant is open & items compliant.
   const cartRows = await ctx.db
     .select({ cart: carts, restaurant: restaurants })
     .from(carts)
@@ -197,8 +174,7 @@ export async function placeOrder(
       ? Math.max(...itemRows.map((r) => r.dish.prepMinutes))
       : restaurant.prepTimeMin;
 
-  // HARD INVARIANT: delivery address is ALWAYS sourced from the authenticated user's
-  // persisted `profiles` row in Postgres — never from tool input or caller context.
+  // HARD INVARIANT: delivery address ALWAYS comes from the persisted `profiles` row in Postgres.
   const profileRows = await ctx.db
     .select({ address: profiles.address, city: profiles.city })
     .from(profiles)
@@ -226,7 +202,6 @@ export async function placeOrder(
   }));
 
   // Single ACID transaction: claim confirmation_id -> insert order -> insert order_items -> clear cart.
-  // If ANY step fails, Postgres rolls back everything so confirmation_id is NOT consumed.
   await ctx.db.transaction(async (tx) => {
     const consumed = await tx
       .update(orderPreviews)
@@ -269,200 +244,18 @@ export async function placeOrder(
     await tx.delete(carts).where(eq(carts.userId, ctx.userId));
   });
 
-  const sim = computeOrderStatus(
-    {
-      status: 'PLACED',
-      placedAt: now,
-      prepTimeMin: maxPrepMin,
-      etaMinutes: pre.etaMinutes,
-      cancelledAt: null,
-    },
+  return buildOrderSummary({
+    orderId,
+    restaurantId: restaurant.id,
+    restaurantName: restaurant.name,
+    status: 'PLACED',
+    totalInr: pre.totalInr,
+    prepTimeMin: maxPrepMin,
+    etaMinutes: pre.etaMinutes,
+    deliveryAddress,
+    placedAt: now,
+    cancelledAt: null,
+    items: savedItems,
     now,
-  );
-
-  return {
-    order_id: orderId,
-    restaurant_id: restaurant.id,
-    restaurant_name: sanitizeDisplayName(restaurant.name).clean_name,
-    status: sim.status,
-    total_inr: pre.totalInr,
-    eta_minutes: pre.etaMinutes,
-    elapsed_minutes: sim.elapsed_minutes,
-    minutes_remaining: sim.minutes_remaining,
-    delivery_address: deliveryAddress,
-    placed_at: now.toISOString(),
-    items: savedItems.map((i) => ({
-      dish_id: i.dishId,
-      dish_name: i.dishName,
-      quantity: i.quantity,
-      unit_price_inr: i.unitPriceInr,
-      line_total_inr: i.quantity * i.unitPriceInr,
-    })),
-    timeline: sim.timeline,
-  };
-}
-
-export async function trackOrder(ctx: DomainContext, orderId: string): Promise<OrderSummary> {
-  const now = getNow(ctx);
-  const rows = await ctx.db
-    .select({ order: orders, restaurant: restaurants })
-    .from(orders)
-    .innerJoin(restaurants, eq(orders.restaurantId, restaurants.id))
-    .where(and(eq(orders.id, orderId), eq(orders.userId, ctx.userId)))
-    .limit(1);
-
-  if (rows.length === 0) {
-    throw new DomainError(
-      'ORDER_NOT_FOUND',
-      `Order "${orderId}" was not found.`,
-      'Verify the order_id belongs to your account.',
-      404,
-    );
-  }
-
-  const { order, restaurant } = rows[0];
-  const items = await ctx.db
-    .select()
-    .from(orderItems)
-    .where(eq(orderItems.orderId, order.id));
-
-  const sim = computeOrderStatus(
-    {
-      status: order.status,
-      placedAt: order.placedAt,
-      prepTimeMin: order.prepTimeMin,
-      etaMinutes: order.etaMinutes,
-      cancelledAt: order.cancelledAt,
-    },
-    now,
-  );
-
-  return {
-    order_id: order.id,
-    restaurant_id: order.restaurantId,
-    restaurant_name: sanitizeDisplayName(restaurant.name).clean_name,
-    status: sim.status,
-    total_inr: order.totalInr,
-    eta_minutes: order.etaMinutes,
-    elapsed_minutes: sim.elapsed_minutes,
-    minutes_remaining: sim.minutes_remaining,
-    delivery_address: order.deliveryAddress,
-    placed_at: order.placedAt.toISOString(),
-    items: items.map((i) => ({
-      dish_id: i.dishId,
-      dish_name: sanitizeDisplayName(i.dishName).clean_name,
-      quantity: i.quantity,
-      unit_price_inr: i.unitPriceInr,
-      line_total_inr: i.quantity * i.unitPriceInr,
-    })),
-    timeline: sim.timeline,
-  };
-}
-
-export async function listOrders(ctx: DomainContext): Promise<OrderSummary[]> {
-  const now = getNow(ctx);
-  const rows = await ctx.db
-    .select({ order: orders, restaurant: restaurants })
-    .from(orders)
-    .innerJoin(restaurants, eq(orders.restaurantId, restaurants.id))
-    .where(eq(orders.userId, ctx.userId))
-    .orderBy(desc(orders.placedAt));
-
-  const summaries: OrderSummary[] = [];
-  for (const { order, restaurant } of rows) {
-    const items = await ctx.db
-      .select()
-      .from(orderItems)
-      .where(eq(orderItems.orderId, order.id));
-    const sim = computeOrderStatus(
-      {
-        status: order.status,
-        placedAt: order.placedAt,
-        prepTimeMin: order.prepTimeMin,
-        etaMinutes: order.etaMinutes,
-        cancelledAt: order.cancelledAt,
-      },
-      now,
-    );
-    summaries.push({
-      order_id: order.id,
-      restaurant_id: order.restaurantId,
-      restaurant_name: sanitizeDisplayName(restaurant.name).clean_name,
-      status: sim.status,
-      total_inr: order.totalInr,
-      eta_minutes: order.etaMinutes,
-      elapsed_minutes: sim.elapsed_minutes,
-      minutes_remaining: sim.minutes_remaining,
-      delivery_address: order.deliveryAddress,
-      placed_at: order.placedAt.toISOString(),
-      items: items.map((i) => ({
-        dish_id: i.dishId,
-        dish_name: sanitizeDisplayName(i.dishName).clean_name,
-        quantity: i.quantity,
-        unit_price_inr: i.unitPriceInr,
-        line_total_inr: i.quantity * i.unitPriceInr,
-      })),
-      timeline: sim.timeline,
-    });
-  }
-  return summaries;
-}
-
-export async function cancelOrder(
-  ctx: DomainContext,
-  orderId: string,
-): Promise<OrderSummary> {
-  const now = getNow(ctx);
-  const rows = await ctx.db
-    .select({ order: orders, restaurant: restaurants })
-    .from(orders)
-    .innerJoin(restaurants, eq(orders.restaurantId, restaurants.id))
-    .where(and(eq(orders.id, orderId), eq(orders.userId, ctx.userId)))
-    .limit(1);
-
-  if (rows.length === 0) {
-    throw new DomainError(
-      'ORDER_NOT_FOUND',
-      `Order "${orderId}" was not found.`,
-      'Verify the order_id belongs to your account.',
-      404,
-    );
-  }
-
-  const { order } = rows[0];
-  if (order.status === 'CANCELLED' || order.cancelledAt !== null) {
-    throw new DomainError(
-      'ORDER_ALREADY_CANCELLED',
-      `Order "${orderId}" is already cancelled.`,
-      'Call track_order to view the cancelled order summary.',
-      409,
-    );
-  }
-
-  const sim = computeOrderStatus(
-    {
-      status: order.status,
-      placedAt: order.placedAt,
-      prepTimeMin: order.prepTimeMin,
-      etaMinutes: order.etaMinutes,
-      cancelledAt: order.cancelledAt,
-    },
-    now,
-  );
-
-  if (sim.status !== 'PLACED' && sim.status !== 'ACCEPTED') {
-    throw new DomainError(
-      'ORDER_NOT_CANCELLABLE',
-      `Order "${orderId}" is currently ${sim.status} and can no longer be cancelled (cancellation is only allowed in PLACED or ACCEPTED).`,
-      'Call track_order to follow the delivery status.',
-      409,
-    );
-  }
-
-  await ctx.db
-    .update(orders)
-    .set({ status: 'CANCELLED', cancelledAt: now })
-    .where(and(eq(orders.id, orderId), eq(orders.userId, ctx.userId)));
-
-  return trackOrder(ctx, orderId);
+  });
 }

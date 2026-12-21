@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * What: Top navigation bar linking Home, Chat, Connect, Profile, and Log out.
+ * Why: Provides consistent navigation across all authenticated and public views.
+ * Called by: All App Router pages.
+ */
+
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 

@@ -1,3 +1,9 @@
+/**
+ * What: GET/POST /api/tokens routes for listing and minting personal MCP Bearer tokens.
+ * Why: Stores only SHA-256 token hashes and reveals the raw token once on creation.
+ * Called by: src/app/connect/page.tsx, src/app/profile/page.tsx.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';

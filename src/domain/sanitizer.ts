@@ -1,3 +1,9 @@
+/**
+ * What: Prompt-injection sanitizer for display names and opt-in web UI descriptions.
+ * Why: Defense-in-depth layer complementing MCP description withholding.
+ * Called by: src/domain/menu.ts, src/domain/search.ts, src/domain/order*.ts.
+ */
+
 export interface SanitizedText {
   untrusted_description: string;
   content_flags: string[];

@@ -1,3 +1,9 @@
+/**
+ * What: GET /api/orders/[id]/stream SSE live order-status push endpoint.
+ * Why: Streams simulated status changes into /chat until DELIVERED/CANCELLED.
+ * Called by: src/app/chat/page.tsx (EventSource).
+ */
+
 import { NextRequest } from 'next/server';
 import { getDb } from '@/db/client';
 import { DomainError, jsonError } from '@/domain/errors';

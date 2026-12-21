@@ -1,5 +1,11 @@
 'use client';
 
+/**
+ * What: /signup registration page capturing account credentials and dietary profile.
+ * Why: Creates an isolated user + profile via POST /api/auth/signup.
+ * Called by: Next.js App Router at /signup.
+ */
+
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';

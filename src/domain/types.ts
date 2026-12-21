@@ -1,3 +1,9 @@
+/**
+ * What: Shared DomainContext, clock helper, and HIGH_VALUE_ORDER_THRESHOLD_INR constant.
+ * Why: Enables deterministic clock injection across all domain tests.
+ * Called by: All src/domain/* modules.
+ */
+
 import type { AppDb } from '@/db/client';
 import type { AuthProfile } from '@/lib/auth';
 

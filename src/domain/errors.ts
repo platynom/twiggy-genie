@@ -1,3 +1,9 @@
+/**
+ * What: DomainError class and serializers for HTTP JSON and MCP tool errors.
+ * Why: Ensures every error carries { error_code, message, next_step } for external LLMs.
+ * Called by: All src/domain/*, src/app/api/*, src/mcp/server.ts.
+ */
+
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 

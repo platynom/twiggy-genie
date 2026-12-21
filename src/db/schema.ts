@@ -1,3 +1,9 @@
+/**
+ * What: Drizzle Postgres schema for all 12 tables (nullable dishes.allergens for fail-closed).
+ * Why: Shared single source of truth for migrations, PGlite dev, and Neon production.
+ * Called by: src/db/client.ts, src/domain/*, src/lib/auth.ts.
+ */
+
 import {
   pgTable,
   text,

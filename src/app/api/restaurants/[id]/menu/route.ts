@@ -1,3 +1,9 @@
+/**
+ * What: GET /api/restaurants/[id]/menu dish compliance route.
+ * Why: Returns allowed_for_you/blocked_reasons; opt-in sanitized description for web UI.
+ * Called by: src/app/chat/page.tsx, REST clients.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';
 import { DomainError, jsonError } from '@/domain/errors';

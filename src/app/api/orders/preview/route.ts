@@ -1,3 +1,9 @@
+/**
+ * What: POST /api/orders/preview route returning safety receipt + confirmation_id.
+ * Why: Thin REST wrapper around previewOrder domain guardrail.
+ * Called by: REST clients.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';
 import { DomainError, jsonError } from '@/domain/errors';

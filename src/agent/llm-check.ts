@@ -1,4 +1,10 @@
 /**
+ * What: Helper selecting the closest available tool-capable model ID from provider metadata.
+ * Why: Gives actionable diagnostics when GEMINI_MODEL or GROQ_MODEL is unavailable.
+ * Called by: scripts/check-llm.ts, unit tests.
+ */
+
+/**
  * Pure helper to pick the closest available tool-capable model ID when a configured
  * GEMINI_MODEL or GROQ_MODEL is missing from the provider's live model list.
  */

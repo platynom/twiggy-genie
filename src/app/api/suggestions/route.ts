@@ -1,3 +1,9 @@
+/**
+ * What: GET /api/suggestions IST time-of-day compliant meal suggestions route.
+ * Why: Returns 3 open, diet- and allergen-safe dishes matching the current meal slot.
+ * Called by: REST clients and chat assistant.
+ */
+
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';
 import { DomainError, jsonError } from '@/domain/errors';

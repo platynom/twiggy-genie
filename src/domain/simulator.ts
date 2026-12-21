@@ -1,3 +1,9 @@
+/**
+ * What: Clock-injectable 5-stage deterministic order status simulator.
+ * Why: Computes PLACED -> ACCEPTED -> PREPARING -> OUT_FOR_DELIVERY -> DELIVERED with no cron.
+ * Called by: src/domain/order-summary.ts, src/domain/order-queries.ts, unit tests.
+ */
+
 export type OrderStatus =
   | 'PLACED'
   | 'ACCEPTED'

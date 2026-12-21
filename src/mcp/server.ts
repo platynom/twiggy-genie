@@ -1,3 +1,9 @@
+/**
+ * What: Per-request McpServer factory registering the 8 Twiggy tools over src/domain/*.
+ * Why: Returns both JSON text and structuredContent on success, or {error_code, message, next_step}.
+ * Called by: src/app/mcp/route.ts.
+ */
+
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { AppDb } from '@/db/client';
 import { addToCart, viewCart } from '@/domain/cart';

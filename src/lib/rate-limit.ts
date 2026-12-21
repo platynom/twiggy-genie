@@ -1,3 +1,9 @@
+/**
+ * What: Per-key sliding-window in-memory rate limiter returning clear 429 JSON.
+ * Why: Protects /api/eval/token, /mcp, and per-user /api/chat quota from abuse.
+ * Called by: src/app/api/eval/token/route.ts, src/app/mcp/route.ts, src/app/api/chat/route.ts.
+ */
+
 export interface RateLimitResult {
   allowed: boolean;
   limit: number;

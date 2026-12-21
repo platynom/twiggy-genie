@@ -1,3 +1,9 @@
+/**
+ * What: POST /api/eval/token automated grader provisioning endpoint.
+ * Why: Creates a fresh isolated user + profile with city centroid and returns a Bearer token.
+ * Called by: External graders, scripts/redteam.ts, scripts/eval.ts, scripts/verify-prod-sanity.ts.
+ */
+
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
