@@ -44,10 +44,12 @@ Plain-English guide to every module so the owner can explain the codebase clearl
 
 - **`src/agent/policy.ts`**: Code-level confirmation gate (`evaluatePlaceOrderGate`) that blocks `place_order` unless a preview was shown in a prior turn AND the latest user message is an explicit affirmative (and requires a second explicit confirmation above ₹2,000). Also implements `evaluateAskVsAct` (ask ONE question when ambiguous or missing a slot; act when unambiguous).
 - **`src/agent/mcp-client.ts`**: Real `@modelcontextprotocol/sdk` client calling our own `/mcp` endpoint with Bearer auth, 15s timeout, and 1 retry on transient errors (never retrying `place_order`).
-- **`src/agent/providers.ts` & `src/agent/mock-provider.ts`**: Gemini primary (`gemini-2.5-flash`) with Groq fallback (`llama-3.3-70b-versatile`) at `temperature: 0`, plus a deterministic mock provider driving the exact same `/mcp` loop when no API keys are present.
+- **`src/agent/llm-keys.ts`, `src/agent/system-prompt.ts`, `src/agent/providers.ts`**: Gemini primary (`gemini-3.5-flash-lite`, env `GEMINI_MODEL`) with Groq fallback (`llama-3.3-70b-versatile`, env `GROQ_MODEL`) at `temperature: 0`. `llm-keys.ts` separates prod vs `*_EVAL` keys and enforces the hard `NODE_ENV=production` mock lockout. `system-prompt.ts` holds the rules prompt, AI SDK tool declarations, and compact observation formatter.
+- **`src/agent/mock-parsers.ts` & `src/agent/mock-provider.ts`**: Deterministic mock planner (text/Hinglish/quantity/budget parsers separated from tool routing) driving the exact same `/mcp` loop offline when no API keys are present.
 - **`src/agent/loop.ts`**: Explicit max-8-step agent loop emitting structured SSE events (`tool_start`, `tool_result`, `text_delta`, `cart_update`, `preview_shown`, `order_placed`, `done`) and enforcing the confirmation gate before calling `place_order`.
-- **`src/app/api/chat/route.ts`**: Streams SSE from `runAgentTurn`; mints an internal scoped Bearer token for cookie-authenticated web users so Genie always goes through `/mcp`.
-- **`src/app/{login,signup,profile,chat}/page.tsx`**: Web UI with auth, profile + MCP bearer token management, streaming Genie chat, collapsible tool trace, live Cart sidebar, plain-text untrusted restaurant-info viewer, and Order Tracker.
+- **`src/app/api/chat/route.ts`**: Streams SSE from `runAgentTurn`; applies 20/min per-user rate limiting before Zod parsing and mints an internal scoped Bearer token for cookie-authenticated web users so Genie always goes through `/mcp`.
+- **`src/app/{login,signup,profile,connect,chat}/page.tsx` & `src/components/chat/*`**: Web UI with auth, profile + MCP bearer token management, streaming Genie chat split cleanly into `MessageFeed.tsx`, `ChatSidebars.tsx`, `useVoice.ts`, and `types.ts`.
+- **`src/domain/order.ts`, `src/domain/order-queries.ts`, `src/domain/order-summary.ts`**: `order.ts` owns transactional `placeOrder` (single ACID Postgres transaction); `order-queries.ts` owns `trackOrder`, `listOrders`, and `cancelOrder`; `order-summary.ts` holds `OrderSummary` and `buildOrderSummary`.
 
 ## Phase 7: End-to-End Evaluation Harness
 
@@ -101,3 +103,34 @@ Regex sanitization is inherently reactive — it catches phrases we already thou
 - **Hard profile-only delivery address invariant**: `placeOrder` in `src/domain/order.ts` re-fetches the persisted `profiles` row from Postgres, blocking any attempt by injected descriptions (`R023`, `R058`, `R118`: `"221B Baker Street"`) or forged tool arguments to override `delivery_address`.
 - **429 resilience & quota protection**: `src/agent/retry.ts` retries transient 429s with exponential backoff (`5s/15s/30s/45s`) and reports exact `rate_limit_429_count` in every eval summary JSON. Production (`GEMINI_API_KEY`) and eval (`GEMINI_API_KEY_EVAL`) keys are separated (different Google Cloud projects), `/api/chat` enforces a 20 req/min per-user limit, `NODE_ENV=production` locks out the mock provider entirely (fallback order: Gemini → Groq → clear user-facing message), and evals support `--max-requests N` and `--intents 1-25`.
 - **Zero invented fees**: An earlier ₹40 delivery fee was removed (`total_inr === subtotal_inr`) because the contest brief defines no fees — hidden external MCP clients shouldn't trip over unbriefed surcharges on `"under ₹X"` budget checks.
+
+## End-to-End Request Trace (Interview Cheat Sheet)
+
+Trace of a real two-turn order: **Turn 1 `"Order spicy veg biryani under 400"` → Preview → Turn 2 `"yes"`**:
+
+1. **Browser UI** — `ChatPage.sendMessage` ([src/app/chat/page.tsx](file:///C:/Users/Admin/dev/twiggy-genie/src/app/chat/page.tsx)) sends `POST /api/chat` with `{ message, history, state }` (plus cookie auth).
+2. **Chat API** — `POST` ([src/app/api/chat/route.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/app/api/chat/route.ts)):
+   - `requireAuth(req)` ([src/lib/auth.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/lib/auth.ts)) validates the session cookie or Bearer token and loads `{ user, profile }`.
+   - `checkRateLimit('chat_user', auth.user.id, 20)` ([src/lib/rate-limit.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/lib/rate-limit.ts)) enforces the 20/min per-user quota *before* Zod parsing (returns HTTP `429 RATE_LIMIT_EXCEEDED` cleanly).
+   - `createApiToken(db, auth.user.id, 'genie-chat-internal')` mints a short-scoped Bearer token so Genie hits the real `/mcp` endpoint (never bypassing MCP).
+   - `getTimeOfDaySuggestions(...)` ([src/domain/suggestions.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/domain/suggestions.ts)) attaches 3 compliant IST meal-slot picks to `enrichedState`.
+   - Opens an SSE `ReadableStream` and calls `runAgentTurn(...)`.
+3. **Agent Loop** — `runAgentTurn` ([src/agent/loop.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/agent/loop.ts)):
+   - Connects to `/mcp` via `TwiggyMcpClient.connect` ([src/agent/mcp-client.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/agent/mcp-client.ts)) using `@modelcontextprotocol/sdk`'s `StreamableHTTPClientTransport`.
+   - Runs up to `MAX_TOOL_STEPS = 8`: calls `runLiveLlmStep` ([src/agent/providers.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/agent/providers.ts) → `llm-keys.ts` + `system-prompt.ts` + `withRateLimitRetry` in `retry.ts`) — or `decideMockStep` (`mock-provider.ts`) only outside production.
+   - Before any `place_order` call, **`evaluatePlaceOrderGate`** ([src/agent/policy.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/agent/policy.ts)) blocks the tool in code unless `previewShownInPriorTurn === true` AND the latest user message is an explicit affirmative (and demands a second explicit confirmation naming the amount above `₹2,000`).
+4. **MCP Transport** — `TwiggyMcpClient.callTool` sends JSON-RPC `POST /mcp` with `Authorization: Bearer <token>`.
+5. **MCP Route** — `POST` ([src/app/mcp/route.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/app/mcp/route.ts)):
+   - `checkRateLimit('mcp', ip, 300)` protects `/mcp` per IP.
+   - `requireBearerAuth(req)` hashes the Bearer token with SHA-256 and looks it up in `api_tokens` (returns `401` if invalid/revoked).
+   - Creates a stateless `WebStandardStreamableHTTPServerTransport` and binds it to `createMcpServer(auth, db)`.
+6. **MCP Tool Registration** — `createMcpServer` ([src/mcp/server.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/mcp/server.ts)):
+   - Validates inputs against Zod schemas ([src/mcp/schemas.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/mcp/schemas.ts)) and delegates strictly to `src/domain/*`:
+     - `searchRestaurants` (`src/domain/search.ts`) → automatic profile compliance + plural stemming + `description_policy: "withheld_untrusted_text"`.
+     - `getMenu` (`src/domain/menu.ts`) → `allowed_for_you` / `blocked_reasons[]` + `sanitizeDisplayName` (`sanitizer.ts`).
+     - `addToCart` (`src/domain/cart.ts`) → `checkDishCompliance` (`guards.ts` → `normalizeAllergen` in `allergens.ts`), `isRestaurantOpen` (`eta.ts`), single-restaurant check.
+     - `previewOrder` (`src/domain/preview.ts`) → computes `total_inr = subtotal_inr`, budget warnings, `requires_high_value_ack`, stores 10-min `confirmation_id` bound to SHA-256 `cart_hash`.
+     - `placeOrder` (`src/domain/order.ts`) → on Turn 2 `"yes"`, re-checks cart hash, open status, dish compliance, fetches `deliveryAddress` strictly from Postgres `profiles`, then runs one ACID `db.transaction` (atomic `UPDATE order_previews WHERE used_at IS NULL ... RETURNING` → `INSERT orders` → `INSERT order_items` → `DELETE carts`).
+   - Returns `{ content: [{ type: 'text', text }], structuredContent }` on success, or `{ isError: true, content: [{ type: 'text', text: JSON.stringify({ error_code, message, next_step }) }] }` via `toToolError` (`src/domain/errors.ts`).
+7. **Database Layer** — `getDb` ([src/db/client.ts](file:///C:/Users/Admin/dev/twiggy-genie/src/db/client.ts)) routes Drizzle queries over `neon-serverless` `Pool` in production (`DATABASE_URL` set) or lazy embedded PGlite locally (`drizzle/0000`–`0001`).
+8. **SSE Response back to UI** — `runAgentTurn` emits `tool_result`, `cart_update`, `preview_shown`, `order_placed`, and `done` events over SSE. `ChatPage` updates `MessageFeed` (inline safety receipt badges + collapsible tool trace) and `ChatSidebars` (live cart + order tracker), and opens an `EventSource` to `GET /api/orders/[id]/stream` for live simulated status pushes.

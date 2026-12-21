@@ -26,10 +26,14 @@
   - `POST /api/chat`: HTTP 200 SSE (7,328ms) with exact `RATE_LIMIT_USER_MESSAGE` + live Dinner suggestions
   - SSE order stream: HTTP 200 `event: status` (`PLACED`, cancelled cleanly)
   - Cold-start `POST /mcp` (after 10m42s idle): **HTTP 200 in 2,090ms**
+- [x] **Item 2 — Real-Client Evidence (MCP Inspector CLI vs prod)**: `npm run evidence:inspector` wrote 6 sanitized files to `docs/evidence/inspector-cli-*.txt` (`0` token leaks verified) (`94841d7`)
+- [x] **Item 4 — Production Sanity Verifier (`npm run verify:prod`)**: **16/16 passed** (`structuredContent` on all 8 tools, all required `{error_code, message, next_step}` errors, `/api/chat` HTTP 429 at req #21 with zero LLM tokens burned) (`ef7c0a8`)
+- [x] **Item 5 — Explainability Pass**: Split `chat/page.tsx`, `providers.ts`, `order.ts`, and `mock-provider.ts` cleanly; removed stale untracked eval JSONs & unused `export`s; added `What / Why / Called by` headers to every file in `src/`; added End-to-End Request Trace to `docs/WALKTHROUGH_NOTES.md`.
 
 ## Pending (Human Actions)
-1. **Vercel ↔ GitHub login connection**: Add GitHub under `https://vercel.com/account/login-connections` and run `npx vercel git connect https://github.com/platynom/twiggy-genie --yes` so pushes to `main` auto-deploy (currently deployed via `npx vercel --prod`).
-2. **Post-FIX-1 live evals**: Set `GEMINI_API_KEY_EVAL` (different Google Cloud project) or `GROQ_API_KEY` (or wait for the 500 RPD reset), then run `npm run eval:external -- --provider live --max-requests 150` and `npm run eval -- --provider live --max-requests 150`.
+1. **Groq fallback key (Item 1a)**: Add `GROQ_API_KEY` (and optionally `GROQ_MODEL`) to `.env.local` and Vercel prod to enable Groq fallback while Gemini is RPD-capped.
+2. **Vercel ↔ GitHub login connection (Item 1b)**: Still returns `400: You need to add a Login Connection to your GitHub account first.` Add GitHub under `https://vercel.com/account/login-connections` and run `npx vercel git connect https://github.com/platynom/twiggy-genie --yes` so pushes to `main` auto-deploy.
+3. **Post-FIX-1 live evals (Item 3)**: Neither `GEMINI_API_KEY_EVAL` nor `GROQ_API_KEY_EVAL` is set (production key intentionally NOT burned). Set an `*_EVAL` key, then run `npm run eval:external -- --provider live --max-requests 150` and `npm run eval -- --provider live --max-requests 150`.
 
 ## How to Verify Locally
 1. `npm run seed` (ensure dev server is stopped so PGlite is unlocked)
