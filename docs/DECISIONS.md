@@ -46,6 +46,9 @@ All versions in `package.json` are pinned without `^` or `~`:
 
 ## 5. Data Adapter Strategy
 
-- Real contest files are NOT in the repo yet. `data/` contains only `.gitkeep`.
-- All seed reads pass through `src/data/adapter.ts`. Default `SEED_SOURCE=real` fails with an actionable error if `data/` is empty.
-- `SEED_SOURCE=synthetic` reads `fixtures/synthetic/` exclusively for local dev, unit tests, and red-team verification.
+- Real India AI Open Round 2 contest files are now present in `data/` (`120` restaurants `R001`–`R120`, `3,000` dishes `D0001`–`D3000`, `40` intents) and verified via `npm run inspect:data` (`docs/DATASET_PROFILE.md`).
+- All seed reads pass through `src/data/adapter.ts`, which preserves exact contest primary keys (`R001`, `D0001`) and supports both `SEED_SOURCE=real` (default, `data/`) and `SEED_SOURCE=synthetic` (`fixtures/synthetic/`).
+- When seeding `real`, stale non-bundle rows (e.g., prior synthetic fixtures) are pruned so Postgres holds exact `120 / 3,000` counts.
+- `open_hours` is stored and returned as informational only; `is_open` is the sole open/closed gate for ordering so automated tests pass at any IST hour.
+- `spice_level` preserves the full `0..5` scale observed in `data/dishes.json`.
+- `deliveryAddress` is strictly sourced from the authenticated user's persisted `profiles` row during `place_order`; no tool input parameter can override it.

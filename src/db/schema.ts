@@ -84,6 +84,9 @@ export const restaurants = pgTable(
     lng: doublePrecision('lng').notNull(),
     openTimeIst: text('open_time_ist').notNull(),
     closeTimeIst: text('close_time_ist').notNull(),
+    openHours: text('open_hours').notNull().default('10:00-23:00'),
+    isOpen: boolean('is_open').notNull().default(true),
+    priceBand: integer('price_band').notNull().default(2),
     isTemporarilyClosed: boolean('is_temporarily_closed').notNull().default(false),
     description: text('description').notNull().default(''),
   },
@@ -100,10 +103,13 @@ export const dishes = pgTable(
     name: text('name').notNull(),
     description: text('description').notNull().default(''),
     priceInr: integer('price_inr').notNull(),
+    vegType: text('veg_type').notNull().default('veg'), // veg | egg | nonveg
     isVeg: boolean('is_veg').notNull(),
     isJain: boolean('is_jain').notNull().default(false),
     containsEgg: boolean('contains_egg').notNull().default(false),
     spiceLevel: integer('spice_level').notNull().default(1),
+    prepMinutes: integer('prep_minutes').notNull().default(15),
+    rating: doublePrecision('rating').notNull().default(4.0),
     // Nullable on purpose: null = allergen data unavailable (triggers fail-closed blocking).
     allergens: jsonb('allergens').$type<string[] | null>(),
     tags: jsonb('tags').$type<string[]>().notNull().default([]),

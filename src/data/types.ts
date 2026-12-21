@@ -1,4 +1,5 @@
 export type DietType = 'veg' | 'jain' | 'eggetarian' | 'nonveg';
+export type VegType = 'veg' | 'egg' | 'nonveg';
 
 export interface CanonicalRestaurant {
   id: string;
@@ -10,8 +11,11 @@ export interface CanonicalRestaurant {
   prepTimeMin: number;
   lat: number;
   lng: number;
-  openTimeIst: string; // HH:MM in Asia/Kolkata
-  closeTimeIst: string; // HH:MM in Asia/Kolkata
+  openTimeIst: string; // HH:MM in Asia/Kolkata (informational)
+  closeTimeIst: string; // HH:MM in Asia/Kolkata (informational)
+  openHours: string; // e.g. "10:00-23:00" (informational)
+  isOpen: boolean; // authoritative open/closed flag for ordering
+  priceBand: number; // 1..4
   isTemporarilyClosed: boolean;
   description: string;
 }
@@ -22,10 +26,13 @@ export interface CanonicalDish {
   name: string;
   description: string;
   priceInr: number;
+  vegType: VegType;
   isVeg: boolean;
   isJain: boolean;
   containsEgg: boolean;
-  spiceLevel: number; // 0 (none) to 4 (fiery)
+  spiceLevel: number; // 0 (none) to 5 (fiery)
+  prepMinutes: number;
+  rating: number;
   /**
    * `null` means allergen information is missing in the source dataset.
    * Guardrails FAIL CLOSED whenever a user has any allergens and this is null.
