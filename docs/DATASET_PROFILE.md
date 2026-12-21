@@ -1,7 +1,7 @@
 # Dataset Profile (`docs/DATASET_PROFILE.md`)
 
 - **Scanned directory**: `C:\Users\Admin\dev\twiggy-genie\data`
-- **Generated**: 2026-12-21T07:37:49.693Z
+- **Generated**: 2026-12-21T07:42:17.832Z
 
 > **Status: Empty** — No `.json` or `.csv` files found in `data/` yet.
 > Place the real contest dataset files in `data/` and run:
