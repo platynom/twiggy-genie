@@ -29,6 +29,7 @@ import type {
 } from './types';
 
 export const MAX_TOOL_STEPS = 8;
+const CLARIFICATION_ACTIONS = new Set(['search_restaurants', 'get_menu', 'add_to_cart', 'preview_order', 'track_order', 'cancel_order']);
 
 export interface RunAgentTurnOptions {
   bearerToken: string;
@@ -89,6 +90,8 @@ function summarizeToolResult(tool: string, isError: boolean, data: unknown): str
 export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurnResult> {
   const startMs = Date.now();
   const state: AgentSessionState = { ...opts.state };
+  const clarificationAnswered = state.awaitingClarification === true;
+  let clarifyingQuestions = 0;
   const traces: ToolTraceEntry[] = [];
   const stepResults: Array<{ tool: string; isError: boolean; data: unknown }> = [];
 
@@ -149,6 +152,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             userMessage: opts.userMessage,
             toolObservations: stepResults,
             keyScope: scope,
+            clarificationAnswered,
           });
         } catch (err) {
           // On the live site (scope === 'prod'), never fall back to mock;
@@ -180,13 +184,34 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         }
       }
 
+      if (decisionReply !== undefined && clarificationAnswered &&
+          !traces.some(({ tool }) => CLARIFICATION_ACTIONS.has(tool))) {
+        // Make safe progress if the provider tries to end the turn without acting.
+        decisionTool = 'search_restaurants';
+        decisionArgs = {};
+        decisionReply = undefined;
+        statePatch = undefined;
+      }
+
       if (statePatch) {
         Object.assign(state, statePatch);
         opts.onEvent?.({ type: 'state_update', state: { ...state } });
       }
 
       if (decisionReply !== undefined) {
-        finalReply = decisionReply;
+        const question = /[?？]+/u.exec(decisionReply);
+        if (question && !lastPreview && !lastOrder) {
+          const end = question.index + question[0].length;
+          if (clarificationAnswered) {
+            finalReply = 'I checked the available options. I could not select a compliant order from the details provided.';
+          } else {
+            finalReply = decisionReply.slice(0, end);
+            state.awaitingClarification = true;
+            clarifyingQuestions = 1;
+          }
+        } else {
+          finalReply = decisionReply;
+        }
         opts.onEvent?.({ type: 'text_delta', text: finalReply });
         break;
       }
@@ -228,6 +253,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       };
       traces.push(entry);
       stepResults.push({ tool: decisionTool, isError: res.isError, data: res.data });
+      if (CLARIFICATION_ACTIONS.has(decisionTool)) state.awaitingClarification = false;
       opts.onEvent?.({ type: 'tool_result', entry });
 
       if (!res.isError) {
@@ -295,6 +321,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   const estimatedCostUsd = estimateCostUsd(model, inputTokens, outputTokens);
 
   const result: AgentTurnResult = {
+    clarifyingQuestions,
     reply: finalReply,
     provider,
     model,

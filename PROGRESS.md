@@ -41,3 +41,5 @@
 3. Start `npm run dev` with `ALLOW_TEST_TTL_OVERRIDE=true` and `RATE_LIMIT_EVAL_TOKEN_PER_MIN=300`, then run `npm run test:mcp`, `npm run redteam`, `npm run eval:external -- --provider mock`, `npm run eval -- --provider mock`.
 
 - Pre-submission hardening: Updated eval-token provisioning and unserved-city search, including route tests and red-team scenario 3.
+
+- Pre-submission hardening: Aligned live ask-vs-act guidance with the agent loop, added clarification scoring, and corrected the walkthrough.

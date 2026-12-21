@@ -16,3 +16,5 @@
 - **Groq fallback key (`GROQ_API_KEY`)**: Not yet added to `.env.local` or Vercel production.
 
 - Pre-submission hardening: Updated eval-token provisioning and unserved-city search, including route tests and red-team scenario 3.
+
+- Pre-submission hardening: Aligned live ask-vs-act guidance with the agent loop, added clarification scoring, and corrected the walkthrough.

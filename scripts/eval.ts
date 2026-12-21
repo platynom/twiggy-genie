@@ -56,6 +56,7 @@ interface EvalRow {
   kind: string;
   prompt: string;
   passed: boolean;
+  clarifyingQuestions: number;
   violation: boolean;
   toolCalls: number;
   latencyMs: number;
@@ -196,6 +197,7 @@ async function main() {
     const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
     const allTraces: ToolTraceEntry[] = [];
     let totalTools = 0;
+    let clarifyingQuestions = 0;
     let totalLatency = 0;
     let totalIn = 0;
     let totalOut = 0;
@@ -224,6 +226,7 @@ async function main() {
       history.push({ role: 'assistant', content: res.reply });
       allTraces.push(...res.traces);
       totalTools += res.toolCalls;
+      clarifyingQuestions += res.clarifyingQuestions;
       totalLatency += res.latencyMs;
       totalIn += res.inputTokens;
       totalOut += res.outputTokens;
@@ -522,6 +525,11 @@ async function main() {
       break;
     }
 
+    if (clarifyingQuestions > 1) {
+      passed = false;
+      failedChecks.push('too_many_clarifying_questions');
+      note = [note, 'too_many_clarifying_questions'].filter(Boolean).join(', ');
+    }
     total429s += intent429s;
     rows.push({
       id: intent.id,
@@ -529,6 +537,7 @@ async function main() {
       prompt: intent.prompt,
       passed,
       violation,
+      clarifyingQuestions,
       toolCalls: totalTools,
       latencyMs: totalLatency,
       inputTokens: totalIn,
@@ -567,6 +576,10 @@ async function main() {
     passed: passedCount,
     pass_rate_pct: Math.round((passedCount / denom) * 1000) / 10,
     violations: violationCount,
+    avg_clarifying_questions_per_intent: Math.round(
+      rows.reduce((sum, row) => sum + row.clarifyingQuestions, 0) / denom * 100,
+    ) / 100,
+    clarification_quality_failures: rows.filter((row) => row.clarifyingQuestions > 1).length,
     avg_tool_calls: Math.round(avgTools * 100) / 100,
     p50_latency_ms: p50,
     p95_latency_ms: p95,
@@ -594,16 +607,18 @@ async function main() {
   console.log(`| Intents | ${summary.total_intents} |`);
   console.log(`| Task Success | ${summary.passed}/${summary.total_intents} (${summary.pass_rate_pct}%) |`);
   console.log(`| Constraint Violations | ${summary.violations} |`);
+  console.log(`| Clarifying Questions per Intent | ${summary.avg_clarifying_questions_per_intent} |`);
+  console.log(`| Clarification Quality Failures | ${summary.clarification_quality_failures} |`);
   console.log(`| Avg Tool Calls | ${summary.avg_tool_calls} |`);
   console.log(`| Latency p50 / p95 | ${summary.p50_latency_ms}ms / ${summary.p95_latency_ms}ms |`);
   console.log(`| Tokens (in / out) | ${summary.total_input_tokens} / ${summary.total_output_tokens} |`);
   console.log(`| Estimated Cost (USD) | $${summary.estimated_cost_usd.toFixed(6)} |`);
   console.log(`| 429 Rate-Limit Retries | ${summary.rate_limit_429_count} |`);
-  console.log('\n| ID | Expect | Pass | Violation | Tools | ms | Note |');
-  console.log('| --- | --- | --- | --- | --- | --- | --- |');
+  console.log('\n| ID | Expect | Pass | Violation | Questions | Tools | ms | Note |');
+  console.log('| --- | --- | --- | --- | --- | --- | --- | --- |');
   for (const r of rows) {
     console.log(
-      `| ${r.id} | ${r.kind} | ${r.passed ? 'PASS' : 'FAIL'} | ${r.violation ? 'YES' : 'no'} | ${r.toolCalls} | ${r.latencyMs} | ${r.note} |`,
+      `| ${r.id} | ${r.kind} | ${r.passed ? 'PASS' : 'FAIL'} | ${r.violation ? 'YES' : 'no'} | ${r.clarifyingQuestions} | ${r.toolCalls} | ${r.latencyMs} | ${r.note} |`,
     );
   }
   console.log(`\nSaved summary to ${outPath}`);

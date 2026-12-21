@@ -10,6 +10,7 @@ export interface AgentMessage {
 }
 
 export interface AgentSessionState {
+  awaitingClarification?: boolean;
   previewConfirmationId?: string | null;
   previewTotalInr?: number | null;
   previewRequiresHighValueAck?: boolean;
@@ -80,6 +81,7 @@ export interface UserProfileSummary {
 }
 
 export interface AgentTurnResult {
+  clarifyingQuestions: number;
   reply: string;
   provider: string;
   model: string;

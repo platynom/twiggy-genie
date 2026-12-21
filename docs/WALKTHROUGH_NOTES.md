@@ -68,10 +68,15 @@ Plain-English guide to every module so the owner can explain the codebase clearl
 Prompts are advisory — an LLM can hallucinate "confirmed", get nudged by prompt injection, or skip straight to `place_order`. By generating a random 128-bit `confirmation_id` in `preview_order`, binding it to a SHA-256 `cart_hash` with a 10-minute TTL, and claiming it inside a **single ACID Postgres transaction** (`UPDATE ... WHERE used_at IS NULL AND expires_at > now RETURNING id` → `INSERT orders` → `INSERT order_items` → `DELETE carts`), the database itself guarantees: no unpreviewed orders, no replay/double-submit, no silent cart tampering after preview, and no lost confirmation ID if an insert fails mid-flight.
 
 ### 2. How does the agent decide to ask vs act?
-It uses an explicit policy module (`src/agent/policy.ts`):
-- **Act** when the user's request + profile uniquely determine a safe action (e.g., `"Order Sattvik Jain Thali"` matches one dish, or `"make it two"` updates the last cart item).
-- **Ask ONE clarifying question** when a required slot is missing (e.g., greeting `"Hi"`, or `"track order"` with no order ID in context) or when `>= 2` materially different compliant options match without a clear winner.
-- **Always pause before ordering**: even after adding items, `preview_order` runs and `evaluatePlaceOrderGate` blocks `place_order` in code until the user sends an explicit affirmative (and asks a second time above ₹2,000).
+
+In live chat, the model decides how to proceed using this rule from [system-prompt.ts](../src/agent/system-prompt.ts).
+
+> Act when the user's request plus their profile pin down a reasonable choice: pick the best compliant option and state the assumption in one line. Ask exactly ONE short clarifying question only when (a) nothing identifies what to order (e.g. 'order food', 'get me something'), (b) the request conflicts with the profile or itself, (c) a reference is ambiguous (e.g. 'make it two' with an empty or multi-item cart), or (d) no compliant option fits and you need the user to relax a constraint. Never ask more than one question before acting.
+
+- [runAgentTurn](../src/agent/loop.ts) keeps a pending clarification in the conversation state. After the user replies, it instructs the model to act, falls back to a read-only search if needed, and suppresses another clarification in that turn.
+- [evaluatePlaceOrderGate](../src/agent/policy.ts) requires explicit confirmation after a preview in a prior turn. Orders above ₹2,000 require a second explicit confirmation.
+- [evaluateAskVsAct](../src/agent/policy.ts) powers the deterministic mock used in tests.
+- [The eval harness](../scripts/eval.ts) reports clarifying questions per intent and counts more than one as a task-quality failure.
 
 ### 3. Tell me about one real eval or dev failure and what you changed.
 We have two concrete, measured examples (both logged honestly in `FAILURES.md`):

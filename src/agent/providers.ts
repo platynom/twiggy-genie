@@ -50,6 +50,7 @@ export async function runLiveLlmStep(opts: {
   userMessage: string;
   toolObservations: Array<{ tool: string; isError: boolean; data: unknown }>;
   keyScope?: LlmKeyScope;
+  clarificationAnswered?: boolean;
 }): Promise<ProviderStepDecision> {
   const scope: LlmKeyScope = opts.keyScope ?? 'prod';
   const geminiKey = getGeminiApiKey(scope);
@@ -57,7 +58,7 @@ export async function runLiveLlmStep(opts: {
   const geminiModel = getGeminiModel();
   const groqModel = getGroqModel();
   const tools = buildAiSdkTools();
-  const system = buildSystemPrompt(opts.profile);
+  const system = buildSystemPrompt(opts.profile, opts.clarificationAnswered);
   const prompt = formatConversationPrompt(opts.history, opts.userMessage, opts.toolObservations);
 
   const candidates: Array<{
