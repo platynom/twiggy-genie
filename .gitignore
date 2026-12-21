@@ -11,3 +11,5 @@ out/
 coverage/
 .DS_Store
 tsconfig.tsbuildinfo
+
+.vercel
