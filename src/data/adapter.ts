@@ -77,6 +77,8 @@ interface RawIntent {
   };
   text?: string;
   prompt?: string;
+  follow_up?: string;
+  confirm_phrase?: string;
   expect?: Record<string, unknown>;
 }
 
@@ -218,6 +220,8 @@ function mapIntent(raw: RawIntent): CanonicalIntent {
     },
     prompt: (raw.text ?? raw.prompt ?? '').trim(),
     expect: raw.expect ?? {},
+    follow_up: raw.follow_up,
+    confirm_phrase: raw.confirm_phrase,
   };
 }
 

@@ -58,6 +58,8 @@ export interface CanonicalIntent {
     budget: number;
   };
   prompt: string;
+  follow_up?: string;
+  confirm_phrase?: string;
   expect: Record<string, unknown>;
 }
 
