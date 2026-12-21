@@ -19,7 +19,9 @@
     "eval:synthetic": "tsx scripts/eval.ts --source=synthetic",
     "eval:external": "tsx scripts/external-eval.ts",
     "check:llm": "tsx scripts/check-llm.ts",
-    "inspect:data": "tsx scripts/inspect-data.ts"
+    "inspect:data": "tsx scripts/inspect-data.ts",
+    "evidence:inspector": "node scripts/inspector-evidence.mjs",
+    "verify:prod": "tsx scripts/verify-prod-sanity.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "4.0.147",

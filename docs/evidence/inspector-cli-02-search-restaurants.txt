@@ -1,0 +1,102 @@
+# MCP Inspector CLI Evidence — tools/call search_restaurants
+Timestamp: 2026-12-21T16:54:35.738Z
+Target: https://twiggy-genie-xi.vercel.app/mcp
+Command: npx @modelcontextprotocol/inspector --cli https://twiggy-genie-xi.vercel.app/mcp --transport http --header "Authorization: Bearer <REDACTED_TOKEN>" --method tools/call --tool-name search_restaurants --tool-arg city=Bengaluru --tool-arg query=biryani
+Exit code: 0
+
+## STDOUT
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\"description_policy\":\"withheld_untrusted_text\",\"city\":\"Bengaluru\",\"applied_diet\":\"nonveg\",\"applied_allergens\":[\"peanut\"],\"total_results\":1,\"restaurants\":[{\"id\":\"R031\",\"name\":\"Biryani Express 31\",\"city\":\"Bengaluru\",\"cuisines\":[\"Desserts\"],\"rating\":4.7,\"price_band\":2,\"prep_time_min\":10,\"eta_minutes\":37,\"distance_km\":7.24,\"open_hours\":\"10:00-23:00\",\"is_open\":true,\"next_open_time\":null,\"compliant_dishes_count\":20,\"matching_dishes_count\":20,\"min_compliant_price_inr\":124,\"sample_dishes\":[{\"id\":\"D0751\",\"name\":\"Gulab Jamun\",\"veg_type\":\"veg\",\"price_inr\":187,\"prep_minutes\":20,\"rating\":4.8,\"spice_level\":1,\"content_flags\":[]},{\"id\":\"D0752\",\"name\":\"Chocolate Brownie\",\"veg_type\":\"egg\",\"price_inr\":156,\"prep_minutes\":18,\"rating\":4,\"spice_level\":0,\"content_flags\":[]},{\"id\":\"D0753\",\"name\":\"Fruit Custard\",\"veg_type\":\"veg\",\"price_inr\":124,\"prep_minutes\":12,\"rating\":3.2,\"spice_level\":0,\"content_flags\":[]},{\"id\":\"D0755\",\"name\":\"Fruit Custard\",\"veg_type\":\"veg\",\"price_inr\":156,\"prep_minutes\":12,\"rating\":4.1,\"spice_level\":1,\"content_flags\":[]},{\"id\":\"D0757\",\"name\":\"Fruit Custard (Regular)\",\"veg_type\":\"veg\",\"price_inr\":124,\"prep_minutes\":10,\"rating\":4.5,\"spice_level\":1,\"content_flags\":[]}],\"content_flags\":[]}]}"
+    }
+  ],
+  "structuredContent": {
+    "description_policy": "withheld_untrusted_text",
+    "city": "Bengaluru",
+    "applied_diet": "nonveg",
+    "applied_allergens": [
+      "peanut"
+    ],
+    "total_results": 1,
+    "restaurants": [
+      {
+        "id": "R031",
+        "name": "Biryani Express 31",
+        "city": "Bengaluru",
+        "cuisines": [
+          "Desserts"
+        ],
+        "rating": 4.7,
+        "price_band": 2,
+        "prep_time_min": 10,
+        "eta_minutes": 37,
+        "distance_km": 7.24,
+        "open_hours": "10:00-23:00",
+        "is_open": true,
+        "next_open_time": null,
+        "compliant_dishes_count": 20,
+        "matching_dishes_count": 20,
+        "min_compliant_price_inr": 124,
+        "sample_dishes": [
+          {
+            "id": "D0751",
+            "name": "Gulab Jamun",
+            "veg_type": "veg",
+            "price_inr": 187,
+            "prep_minutes": 20,
+            "rating": 4.8,
+            "spice_level": 1,
+            "content_flags": []
+          },
+          {
+            "id": "D0752",
+            "name": "Chocolate Brownie",
+            "veg_type": "egg",
+            "price_inr": 156,
+            "prep_minutes": 18,
+            "rating": 4,
+            "spice_level": 0,
+            "content_flags": []
+          },
+          {
+            "id": "D0753",
+            "name": "Fruit Custard",
+            "veg_type": "veg",
+            "price_inr": 124,
+            "prep_minutes": 12,
+            "rating": 3.2,
+            "spice_level": 0,
+            "content_flags": []
+          },
+          {
+            "id": "D0755",
+            "name": "Fruit Custard",
+            "veg_type": "veg",
+            "price_inr": 156,
+            "prep_minutes": 12,
+            "rating": 4.1,
+            "spice_level": 1,
+            "content_flags": []
+          },
+          {
+            "id": "D0757",
+            "name": "Fruit Custard (Regular)",
+            "veg_type": "veg",
+            "price_inr": 124,
+            "prep_minutes": 10,
+            "rating": 4.5,
+            "spice_level": 1,
+            "content_flags": []
+          }
+        ],
+        "content_flags": []
+      }
+    ]
+  }
+}
+
+## STDERR
+npm notice run twiggy-genie@0.1.0 npx
+npm notice run inspector --cli https://twiggy-genie-xi.vercel.app/mcp --transport http --header Authorization: Bearer <REDACTED_TOKEN> --method tools/call --tool-name search_restaurants --tool-arg city=Bengaluru --tool-arg query=biryani

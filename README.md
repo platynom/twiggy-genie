@@ -140,6 +140,18 @@ Unknown cities return **HTTP 400** listing all 6 valid cities (`Bengaluru`, `Che
 }
 ```
 
+### Verified in Real MCP Clients
+Live production (`https://twiggy-genie-xi.vercel.app/mcp`) is verified with the official **MCP Inspector CLI** (`@modelcontextprotocol/inspector --cli`) using a fresh eval Bearer token. Re-run anytime with `npm run evidence:inspector` (all tokens are automatically redacted as `<REDACTED_TOKEN>`):
+
+- [inspector-cli-01-tools-list.txt](docs/evidence/inspector-cli-01-tools-list.txt) — `tools/list` (all 8 tools + input/output schemas)
+- [inspector-cli-02-search-restaurants.txt](docs/evidence/inspector-cli-02-search-restaurants.txt) — `search_restaurants` (`city=Bengaluru`, `query=biryani`, `description_policy: "withheld_untrusted_text"`)
+- [inspector-cli-03-get-menu-R001.txt](docs/evidence/inspector-cli-03-get-menu-R001.txt) — `get_menu` (`R001`, 25 dishes with `allowed_for_you` / `blocked_reasons`)
+- [inspector-cli-04-add-to-cart-D0001.txt](docs/evidence/inspector-cli-04-add-to-cart-D0001.txt) — `add_to_cart` (`D0001`, qty 1, `total_inr = subtotal_inr = 343`)
+- [inspector-cli-05-view-cart.txt](docs/evidence/inspector-cli-05-view-cart.txt) — `view_cart`
+- [inspector-cli-06-preview-order.txt](docs/evidence/inspector-cli-06-preview-order.txt) — `preview_order` (`structuredContent` + `safety_receipt` + 10-min `confirmation_id`)
+
+Production contract sanity (`npm run verify:prod` against `https://twiggy-genie-xi.vercel.app`) passed **16/16**: `structuredContent` matching text content on **all 8 tools**, clear `{ error_code, message, next_step }` payloads for `CONFIRMATION_NOT_FOUND` (forged & cross-user), `CONFIRMATION_ALREADY_USED`, `RESTAURANT_CLOSED`, `HIGH_VALUE_ACK_REQUIRED`, `ALLERGEN_VIOLATION`, and `DIET_VIOLATION`, plus `/api/chat` returning HTTP `429 RATE_LIMIT_EXCEEDED` at request #21 (`Retry-After: 58`).
+
 ---
 
 ## Feature Status Table
