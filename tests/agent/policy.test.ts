@@ -105,3 +105,20 @@ describe('Genie ask-vs-act policy', () => {
     expect(d.assumption).toContain('Sattvik Jain Thali');
   });
 });
+
+describe('explicit confirmations in English and Hinglish', () => {
+  it.each([
+    ['yes', true], ['yes please', true], ['go ahead', true], ['OK.', true], ['confirm the order', true],
+    ['no', false], ['nope', false], ['do not order', false], ['hold on', false], ['yes, but wait', false],
+  ] as const)('recognizes English %s', (phrase, expected) => {
+    expect(isExplicitAffirmative(phrase)).toBe(expected);
+  });
+
+  it.each([
+    ['haan, order kar do na', true], ['haan na', true], ['theek hai', true], ['confirm kar do', true],
+    ['kar do na!', true], ['na', false], ['nahi', false], ['mat karo', false],
+    ['haan, nahi karna', false], ['haan na na', false],
+  ] as const)('recognizes Hinglish %s', (phrase, expected) => {
+    expect(isExplicitAffirmative(phrase)).toBe(expected);
+  });
+});

@@ -20,3 +20,5 @@
 - Pre-submission hardening: Aligned live ask-vs-act guidance with the agent loop, added clarification scoring, and corrected the walkthrough.
 
 - Pre-submission hardening: Added idempotent seeding and README login details for three public demo profiles.
+
+- Pre-submission hardening: Added 20 English and Hinglish confirmation cases and handled a trailing na after a complete affirmative.

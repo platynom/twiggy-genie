@@ -19,3 +19,5 @@ Every real bug, schema mismatch, or test failure found during development, with 
 
 - The sandbox denied Turbopack's Windows junction creation during `npm run build`. The same build passed after running with filesystem access to create the junctions.
 - The local MCP, red-team and mock-eval clients timed out across sandbox processes. Running the server and clients together with localhost access passed all three checks.
+
+- Five PGlite setup hooks timed out at the Vitest default of 10 seconds during the Hinglish check. The retry uses two workers and a 30-second hook budget.

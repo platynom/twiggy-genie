@@ -18,7 +18,8 @@ const NEGATIVE_PATTERN =
   /\b(?:no|nope|nah|cancel|don'?t|do not|wait|stop|hold on|not yet|change|swap|remove|mat|mat karo|nahi|na|ruko|badal do)\b/i;
 
 export function isExplicitAffirmative(message: string): boolean {
-  const trimmed = message.trim();
+  // Treat one final "na" as a particle only when the rest is a complete affirmative.
+  const trimmed = message.trim().replace(/[\s,]+na[.!?]*$/i, '');
   if (!trimmed) return false;
   if (NEGATIVE_PATTERN.test(trimmed)) return false;
   return AFFIRMATIVE_PATTERN.test(trimmed);
