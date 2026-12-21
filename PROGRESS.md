@@ -8,6 +8,17 @@
 
 ## Phase Checklist
 
+- [x] **Item 2 — Real-data profiler (`scripts/inspect-data.ts`, `docs/DATASET_PROFILE.md`)** (verified against `fixtures/synthetic/` in unit test + empty-state run on `data/`)
+
+## Real-Data Switch Checklist (when contest files arrive in `data/`)
+
+1. `npm run inspect:data` (writes `docs/DATASET_PROFILE.md` with fields, null rates, vocabularies, ranges, injection hits)
+2. Update `src/data/adapter.ts` & mark `docs/DATASET_NOTES.md` as `VERIFIED`
+3. `npm run seed`
+4. `npm test`
+5. `npm run redteam`
+6. `npm run eval -- --provider live` & `npm run eval:external -- --provider live` (once API keys are set)
+
 - [x] **Phase 1 — Scaffold, schema, migrations, data adapter, synthetic fixture** (verified: 12 restaurants, 80 dishes, 10 intents; idempotent re-seed; real seed fails clearly on empty `data/`)
 - [x] **Phase 2 — Auth, sessions, profile, `/api/eval/token`, core auth REST routes** (verified live: signup/login/logout/profile/tokens + eval token city normalization & unknown-city 400 + SWC WASM Windows fallback via `scripts/next-run.mjs`)
 - [x] **Phase 3 — Domain services, guardrails, simulator, commerce REST API, vitest unit tests** (verified: 24/24 tests pass in 3.7s, lint & typecheck green)
