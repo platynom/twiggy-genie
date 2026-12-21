@@ -24,3 +24,5 @@
 - Pre-submission hardening: Added 20 English and Hinglish confirmation cases and handled a trailing na after a complete affirmative.
 
 - Pre-submission hardening: Audited feature claims against code and tests, updated client setup and documented the deployed architecture.
+
+- Pre-submission hardening: Drafted the three-line submission copy and a source-linked walkthrough covering the confirmation gate, clarification and a measured eval failure.

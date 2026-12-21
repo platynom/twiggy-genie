@@ -1,0 +1,42 @@
+# Twiggy Genie submission
+
+## What you built, in 3 lines
+
+```text
+Twiggy Genie is a streaming food-ordering agent for 120 restaurants and 3,000 dishes, with a live cart and simulated tracking.
+One Next.js app on Vercel and Neon serves the Commerce API and eight authenticated MCP tools, with diet, allergen and order confirmation checks in code.
+Next, refresh the live evals and pilot the ordering flow with restaurant partners.
+```
+
+## Eval figures
+
+| Mode | Genie intents | External MCP tasks | Constraint violations |
+| --- | --- | --- | --- |
+| Historical LIVE baseline | 38/40 | 16/16 | 0 in both suites |
+| Current LIVE refresh | {{TO_UPDATE}} | {{TO_UPDATE}} | {{TO_UPDATE}} |
+| MOCK | 40/40 | 16/16 in the archived external suite | 0 in both suites |
+
+The [README](README.md#eval-results) links the results. The [deployment checklist](DEPLOY_CHECKLIST.md) describes the live refresh.
+
+## Walkthrough cheat sheet
+
+### Why does the confirmation ID live in code?
+
+- `previewOrder` checks cart contents and profile constraints, returns a safety receipt, and persists a user-scoped ID bound to the cart hash with a 10-minute expiry. [Preview](src/domain/preview.ts)
+- `placeOrder` reloads the cart and persisted profile and checks ID ownership, expiry, prior use and cart changes. An external MCP client reaches the same checks as Genie. [Placement](src/domain/order.ts) · [MCP registration](src/mcp/server.ts)
+- The transaction claims the preview once, creates the order and its items, and clears the cart. A failed insert rolls the claim back. [Placement](src/domain/order.ts) · [Commerce tests](tests/domain/commerce.test.ts)
+- Genie also checks a prior preview and the user's explicit reply before dispatch. Above ₹2,000, the agent requires a second affirmative and the domain requires `high_value_ack`. [Agent loop](src/agent/loop.ts) · [Confirmation policy](src/agent/policy.ts)
+
+### How does Genie decide whether to ask or act?
+
+- The live model uses the request and profile to select a reasonable compliant option and state an assumption. [System prompt](src/agent/system-prompt.ts)
+- Ask once for an unspecified request, a conflict, an ambiguous reference, or a constraint that needs relaxing. “Make it two” with an empty cart needs clarification. [System prompt](src/agent/system-prompt.ts)
+- After the answer, `runAgentTurn` uses the pending clarification state to require tool progress. If the model tries to end the turn without acting, the loop runs a read-only search and suppresses another clarification. [Agent loop](src/agent/loop.ts) · [Loop tests](tests/agent/loop.test.ts)
+- `evaluateAskVsAct` drives the deterministic mock. The eval harness counts clarifications and marks more than one in an intent as a quality failure. The preview and explicit confirmation have their own gate. [Mock provider](src/agent/mock-provider.ts) · [Eval harness](scripts/eval.ts) · [Confirmation policy](src/agent/policy.ts)
+
+### What failed in an eval, and what changed?
+
+- In the 40-intent live baseline, an unbriefed ₹40 surcharge pushed intent 1 to ₹312 against a ₹300 cap, and intent 28 to ₹378 against a ₹350 cap. The run scored 38/40 with zero reported constraint violations. [Baseline](evals/results/real-live-2026-12-21T08-14-33-695Z.json)
+- A prompt workaround subtracted ₹40 from search limits. The contest's external client uses its own prompt, so the underlying total still broke the expected budget behavior. [Failure log, entry 8](FAILURES.md)
+- Commit `102481c` removed the surcharge and workaround. Item prices times quantities now determine the subtotal and total used by search, cart and preview. [Cart](src/domain/cart.ts) · [Preview](src/domain/preview.ts) · [Commerce tests](tests/domain/commerce.test.ts)
+- The archived post-fix mock passed 40/40. Quote the fresh live results once recorded in the table above. [Mock report](evals/results/real-mock-2026-12-21T11-01-12-864Z.json)
