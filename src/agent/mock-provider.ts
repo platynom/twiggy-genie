@@ -33,10 +33,11 @@ const STOP_WORDS = new Set([
   'no', 'not', 'and', 'or', 'is', 'are', 'was', 'be', 'want', 'would', 'like', 'need', 'find',
   'show', 'get', 'order', 'add', 'buy', 'give', 'tell', 'about', 'can', 'you', 'please', 'something',
   'meal', 'food', 'dinner', 'lunch', 'breakfast', 'dish', 'dishes', 'menu', 'restaurant', 'under',
-  'below', 'less', 'than', 'rs', 'inr', '₹', 'budget', 'bengaluru', 'bangalore', 'mumbai', 'delhi',
-  'spicy', 'mild', 'veg', 'vegetarian', 'jain', 'nonveg', 'egg', 'eggetarian', 'peanut', 'peanuts',
+  'below', 'less', 'than', 'rs', 'inr', '₹', 'budget', 'bengaluru', 'bangalore', 'mumbai', 'delhi', 'hyderabad', 'chennai', 'pune',
+  'spicy', 'mild', 'veg', 'vegetarian', 'jain', 'nonveg', 'egg', 'eggetarian', 'peanut', 'peanuts', 'soy', 'soya',
   'groundnut', 'nut', 'nuts', 'tree', 'dairy', 'gluten', 'sesame', 'shellfish', 'free', 'allergy',
-  'allergic', 'safe', 'ok', 'yes', 'confirm', 'two', 'three', 'make', 'it', 'swap', 'replace',
+  'allergic', 'safe', 'ok', 'yes', 'confirm', 'two', 'three', 'make', 'it', 'swap', 'replace', 'office', 'light', 'nice',
+  'minutes', 'minute', 'arrives', 'arriving', 'within', 'that', 'am',
   'kuch', 'bhi', 'chahiye', 'kar', 'karo', 'karna', 'hai', 'mangwa', 'dikhao', 'haan', 'chalega', 'ek', 'do', 'teen', 'char', 'chaar', 'paanch',
 ]);
 
@@ -203,7 +204,8 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
         previewTotalInr: prev.total_inr,
         previewRequiresHighValueAck: prev.safety_receipt.requires_high_value_ack,
         previewShownInPriorTurn: true,
-        highValueAskedInPriorTurn: prev.safety_receipt.requires_high_value_ack,
+        // Keep false on Turn 1 so Turn 2 "yes" triggers the explicit second confirmation above ₹2,000.
+        highValueAskedInPriorTurn: false,
       },
     };
   }
@@ -326,7 +328,11 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
     if (spiceFilter === 'spicy') candidates = candidates.filter((d) => d.spice_level >= 3);
     if (spiceFilter === 'extra_spicy') candidates = candidates.filter((d) => d.spice_level >= 4);
     if (spiceFilter === 'mild') candidates = candidates.filter((d) => d.spice_level <= 1);
-    if (maxPrice !== undefined) candidates = candidates.filter((d) => d.price_inr <= maxPrice);
+    if (maxPrice !== undefined) {
+      // Account for ₹40 delivery fee when subtotal < ₹500 so total stays within "under ₹X".
+      const dishCap = maxPrice < 500 ? Math.max(0, maxPrice - 40) : maxPrice;
+      candidates = candidates.filter((d) => d.price_inr <= dishCap);
+    }
 
     // If user just asked to view/show options without ordering verb, list safe dishes.
     if (/^(?:tell me|show|browse|what.*menu|list)\b/.test(lower) && !/\b(order|add|get|want)\b/.test(lower)) {
@@ -489,11 +495,15 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
 
   // (f) Multi-turn quantity update ("make it two", "do kar do", "teen kar do")
   const qtyChange = extractQuantity(msg);
-  if (
-    /\b(make it|change qty|set quantity|kar do|karo)\b/.test(lower) &&
-    qtyChange !== null &&
-    ctx.state.lastAddedDishId
-  ) {
+  if (/\b(make it|change qty|set quantity|kar do|karo)\b/.test(lower) && qtyChange !== null) {
+    if (!ctx.state.lastAddedDishId) {
+      return {
+        kind: 'reply',
+        text: isHinglish(msg)
+          ? 'Aapke cart mein abhi koi dish nahi hai — kis dish ke do chahiye?'
+          : 'Your cart is currently empty — which dish would you like two of?',
+      };
+    }
     return {
       kind: 'tool',
       tool: 'add_to_cart',
@@ -514,7 +524,11 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
     };
   }
 
-  if (/\b(kuch bhi|surprise me|pick|choose|surprise|what should i eat|kya khaun|kya khau)\b/.test(lower) && extractQueryTerms(msg).length === 0) {
+  if (
+    (/\b(kuch bhi|surprise me|pick|choose|surprise|what should i eat|kya khaun|kya khau)\b/.test(lower) ||
+      /^\s*something\s+nice[.!\s]*$/i.test(lower)) &&
+    extractQueryTerms(msg).length === 0
+  ) {
     const tod = ctx.state.timeOfDaySuggestions;
     if (tod && tod.suggestions.length > 0) {
       const list = tod.suggestions
@@ -553,8 +567,9 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
   // (j) Search restaurants matching user request
   const spice = extractSpice(msg);
   const maxPrice = extractMaxPrice(msg);
-  const cityMatch = ['bengaluru', 'mumbai', 'delhi'].find((c) => lower.includes(c));
+  const cityMatch = ['bengaluru', 'mumbai', 'delhi', 'hyderabad', 'chennai', 'pune'].find((c) => lower.includes(c));
   const terms = extractQueryTerms(msg);
+  const dishCap = maxPrice !== undefined ? (maxPrice < 500 ? Math.max(0, maxPrice - 40) : maxPrice) : undefined;
   // Multi-word queries are matched token-by-token across restaurant+dish fields in search_restaurants.
   const query = terms.length > 0 && terms.length <= 4 ? terms.join(' ') : undefined;
 
@@ -565,7 +580,7 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
       ...(cityMatch ? { city: cityMatch } : {}),
       ...(query ? { query } : {}),
       ...(spice ? { spice } : {}),
-      ...(maxPrice !== undefined ? { max_price: maxPrice } : {}),
+      ...(dishCap !== undefined ? { max_price: dishCap } : {}),
     },
   };
 }

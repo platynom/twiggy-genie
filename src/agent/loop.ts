@@ -86,6 +86,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   let model = useMock ? 'mock' : getGeminiApiKey() ? getGeminiModel() : getGroqModel();
   let inputTokens = 0;
   let outputTokens = 0;
+  let rateLimit429Count = 0;
   let finalReply = '';
   let lastCart: unknown;
   let lastPreview: unknown;
@@ -126,6 +127,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         model = llmRes.model;
         inputTokens += llmRes.inputTokens;
         outputTokens += llmRes.outputTokens;
+        rateLimit429Count += llmRes.rateLimit429Count;
         if (llmRes.toolCall) {
           decisionTool = llmRes.toolCall.tool;
           decisionArgs = llmRes.toolCall.args;
@@ -159,6 +161,9 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         });
         if (!gate.allow) {
           gateBlocked = gate.reasonCode;
+          if (gate.reasonCode === 'HIGH_VALUE_RECONFIRM_REQUIRED') {
+            state.highValueAskedInPriorTurn = true;
+          }
           finalReply = gate.message;
           opts.onEvent?.({ type: 'text_delta', text: finalReply });
           break;
@@ -232,6 +237,12 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         'I reached the step limit for this turn. Please tell me the next step (for example, pick a specific dish or say "preview order").';
       opts.onEvent?.({ type: 'text_delta', text: finalReply });
     }
+
+    // Ensure BOTH live and mock modes persist previewShownInPriorTurn after showing a preview
+    // so the user's affirmative in the next turn passes the code-level confirmation gate.
+    if (lastPreview && !lastOrder) {
+      state.previewShownInPriorTurn = true;
+    }
   } finally {
     await mcp.close();
   }
@@ -254,6 +265,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
     preview: lastPreview,
     order: lastOrder,
     gateBlocked,
+    rateLimit429Count,
   };
 
   opts.onEvent?.({

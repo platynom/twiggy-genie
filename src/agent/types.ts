@@ -88,4 +88,5 @@ export interface AgentTurnResult {
   preview?: unknown;
   order?: unknown;
   gateBlocked?: string | null;
+  rateLimit429Count?: number;
 }
