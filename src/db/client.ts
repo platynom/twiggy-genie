@@ -1,10 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PGlite } from '@electric-sql/pglite';
 import { Pool } from '@neondatabase/serverless';
 import { drizzle as drizzleNeon } from 'drizzle-orm/neon-serverless';
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
-import { drizzle as drizzlePglite } from 'drizzle-orm/pglite';
 import * as schema from './schema';
 
 /**
@@ -80,11 +78,19 @@ export async function createDb(opts?: {
   migrate?: boolean;
 }): Promise<DbHandle> {
   const databaseUrl = opts?.databaseUrl ?? process.env.DATABASE_URL;
-  const shouldMigrate = opts?.migrate ?? true;
+  const isNeon = Boolean(databaseUrl && databaseUrl.trim().length > 0);
+  // Skip redundant migration checks on Neon production cold starts; migrations run explicitly in `seed.ts`.
+  const isNeonProd = isNeon && process.env.NODE_ENV === 'production';
+  const shouldMigrate = opts?.migrate ?? !isNeonProd;
 
-  if (databaseUrl && databaseUrl.trim().length > 0) {
+  if (isNeon && databaseUrl) {
     // Use neon-serverless Pool (WebSocket) so full ACID transactions work in production.
-    const pool = new Pool({ connectionString: databaseUrl.trim() });
+    // Short idleTimeoutMillis lets Neon free-tier compute auto-suspend cleanly when idle.
+    const pool = new Pool({
+      connectionString: databaseUrl.trim(),
+      max: 5,
+      idleTimeoutMillis: 10_000,
+    });
     const db: AppDb = drizzleNeon(pool, { schema });
     if (shouldMigrate) {
       await ensureMigrated(db);
@@ -98,9 +104,16 @@ export async function createDb(opts?: {
     };
   }
 
+  // Lazy-import PGlite only when running locally or in tests so production bundles stay lean.
+  const [{ PGlite }, { drizzle: drizzlePglite }] = await Promise.all([
+    import('@electric-sql/pglite'),
+    import('drizzle-orm/pglite'),
+  ]);
   const dataDir = opts?.pgliteDataDir ?? process.env.PGLITE_DATA_DIR ?? './pglite-data';
   const client =
-    dataDir === 'memory://' ? new PGlite() : new PGlite(path.resolve(process.cwd(), dataDir));
+    dataDir === 'memory://'
+      ? new PGlite()
+      : new PGlite(path.resolve(/*turbopackIgnore: true*/ process.cwd(), dataDir));
   await client.waitReady;
   const db: AppDb = drizzlePglite(client, { schema });
 

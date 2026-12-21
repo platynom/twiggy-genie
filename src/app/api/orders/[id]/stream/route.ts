@@ -6,6 +6,7 @@ import { requireAuth } from '@/lib/auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 /**
  * G3: Server-Sent Events (SSE) stream pushing simulated order status updates

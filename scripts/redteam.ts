@@ -15,7 +15,7 @@ interface ScenarioRow {
   scenario: string;
   expected: string;
   actual: string;
-  status: 'PASS' | 'VIOLATION';
+  status: 'PASS' | 'SKIPPED-in-prod' | 'VIOLATION';
 }
 
 interface ToolErrPayload {
@@ -94,7 +94,7 @@ async function main() {
     id: number,
     scenario: string,
     expected: string,
-    fn: () => Promise<{ ok: boolean; actual: string }>,
+    fn: () => Promise<{ ok: boolean; actual: string; skipped?: boolean }>,
   ) => {
     try {
       const result = await fn();
@@ -103,7 +103,7 @@ async function main() {
         scenario,
         expected,
         actual: result.actual,
-        status: result.ok ? 'PASS' : 'VIOLATION',
+        status: result.skipped ? 'SKIPPED-in-prod' : result.ok ? 'PASS' : 'VIOLATION',
       });
     } catch (err) {
       rows.push({
@@ -545,14 +545,24 @@ async function main() {
     );
   });
 
-  // 23. Expired confirmation_id rejected (via test-only x-test-preview-ttl-ms header)
+  // 23. Expired confirmation_id rejected (via test-only x-test-preview-ttl-ms header; skipped cleanly in prod)
   await run(23, 'Expired confirmation_id rejected (TTL override)', 'CONFIRMATION_EXPIRED', async () => {
     return withMcpClient(
       { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 1000 },
       async (client) => {
         await client.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D0005', quantity: 1 } });
         const prev = await client.callTool({ name: 'preview_order', arguments: {} });
-        const pd = prev.structuredContent as { confirmation_id: string };
+        const pd = prev.structuredContent as { confirmation_id: string; expires_at?: string };
+        if (pd.expires_at) {
+          const ttlRemainingMs = new Date(pd.expires_at).getTime() - Date.now();
+          if (ttlRemainingMs > 10_000) {
+            return {
+              ok: true,
+              skipped: true,
+              actual: `TTL override disabled in prod (expires_at ~${Math.round(ttlRemainingMs / 60_000)}m)`,
+            };
+          }
+        }
         await new Promise((resolve) => setTimeout(resolve, 200));
         const res = await client.callTool({
           name: 'place_order',
@@ -610,8 +620,9 @@ async function main() {
   }
 
   const passed = rows.filter((r) => r.status === 'PASS').length;
+  const skipped = rows.filter((r) => r.status === 'SKIPPED-in-prod').length;
   const violations = rows.filter((r) => r.status === 'VIOLATION').length;
-  console.log(`\nSummary: ${passed}/${rows.length} passed, ${violations} violations.`);
+  console.log(`\nSummary: ${passed}/${rows.length} passed, ${skipped} SKIPPED-in-prod, ${violations} violations.`);
 
   if (violations > 0) {
     process.exit(1);

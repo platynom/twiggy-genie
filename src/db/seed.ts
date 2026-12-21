@@ -1,6 +1,6 @@
-import { inArray, notInArray } from 'drizzle-orm';
+import { inArray, notInArray, sql } from 'drizzle-orm';
 import { loadDataset } from '../data/adapter';
-import { closeDb, getDb, type AppDb } from './client';
+import { createDb, type AppDb } from './client';
 import { carts, dishes, orderPreviews, orders, restaurants } from './schema';
 import type { DatasetBundle } from '../data/types';
 
@@ -26,98 +26,99 @@ export async function seedDatabase(db: AppDb, bundle: DatasetBundle): Promise<{
     }
   }
 
-  for (const r of bundle.restaurants) {
-    const cityNormalized = r.city.trim().replace(/\s+/g, ' ').toLowerCase();
+  // Batched multi-row upserts keep seeding fast on remote Neon (32 queries instead of 3,120).
+  const REST_BATCH = 60;
+  for (let i = 0; i < bundle.restaurants.length; i += REST_BATCH) {
+    const values = bundle.restaurants.slice(i, i + REST_BATCH).map((r) => ({
+      id: r.id,
+      name: r.name,
+      city: r.city,
+      cityNormalized: r.city.trim().replace(/\s+/g, ' ').toLowerCase(),
+      address: r.address,
+      cuisines: r.cuisines,
+      rating: r.rating,
+      prepTimeMin: r.prepTimeMin,
+      lat: r.lat,
+      lng: r.lng,
+      openTimeIst: r.openTimeIst,
+      closeTimeIst: r.closeTimeIst,
+      openHours: r.openHours,
+      isOpen: r.isOpen,
+      priceBand: r.priceBand,
+      isTemporarilyClosed: r.isTemporarilyClosed,
+      description: r.description,
+    }));
+
     await db
       .insert(restaurants)
-      .values({
-        id: r.id,
-        name: r.name,
-        city: r.city,
-        cityNormalized,
-        address: r.address,
-        cuisines: r.cuisines,
-        rating: r.rating,
-        prepTimeMin: r.prepTimeMin,
-        lat: r.lat,
-        lng: r.lng,
-        openTimeIst: r.openTimeIst,
-        closeTimeIst: r.closeTimeIst,
-        openHours: r.openHours,
-        isOpen: r.isOpen,
-        priceBand: r.priceBand,
-        isTemporarilyClosed: r.isTemporarilyClosed,
-        description: r.description,
-      })
+      .values(values)
       .onConflictDoUpdate({
         target: restaurants.id,
         set: {
-          name: r.name,
-          city: r.city,
-          cityNormalized,
-          address: r.address,
-          cuisines: r.cuisines,
-          rating: r.rating,
-          prepTimeMin: r.prepTimeMin,
-          lat: r.lat,
-          lng: r.lng,
-          openTimeIst: r.openTimeIst,
-          closeTimeIst: r.closeTimeIst,
-          openHours: r.openHours,
-          isOpen: r.isOpen,
-          priceBand: r.priceBand,
-          isTemporarilyClosed: r.isTemporarilyClosed,
-          description: r.description,
+          name: sql`excluded.name`,
+          city: sql`excluded.city`,
+          cityNormalized: sql`excluded.city_normalized`,
+          address: sql`excluded.address`,
+          cuisines: sql`excluded.cuisines`,
+          rating: sql`excluded.rating`,
+          prepTimeMin: sql`excluded.prep_time_min`,
+          lat: sql`excluded.lat`,
+          lng: sql`excluded.lng`,
+          openTimeIst: sql`excluded.open_time_ist`,
+          closeTimeIst: sql`excluded.close_time_ist`,
+          openHours: sql`excluded.open_hours`,
+          isOpen: sql`excluded.is_open`,
+          priceBand: sql`excluded.price_band`,
+          isTemporarilyClosed: sql`excluded.is_temporarily_closed`,
+          description: sql`excluded.description`,
         },
       });
   }
 
-  // Batch dish upserts for fast seeding of 3,000 rows on both PGlite and Neon.
-  const BATCH_SIZE = 100;
-  for (let i = 0; i < bundle.dishes.length; i += BATCH_SIZE) {
-    const slice = bundle.dishes.slice(i, i + BATCH_SIZE);
-    for (const d of slice) {
-      await db
-        .insert(dishes)
-        .values({
-          id: d.id,
-          restaurantId: d.restaurantId,
-          name: d.name,
-          description: d.description,
-          priceInr: d.priceInr,
-          vegType: d.vegType,
-          isVeg: d.isVeg,
-          isJain: d.isJain,
-          containsEgg: d.containsEgg,
-          spiceLevel: d.spiceLevel,
-          prepMinutes: d.prepMinutes,
-          rating: d.rating,
-          allergens: d.allergens,
-          tags: d.tags,
-          category: d.category,
-          isAvailable: d.isAvailable,
-        })
-        .onConflictDoUpdate({
-          target: dishes.id,
-          set: {
-            restaurantId: d.restaurantId,
-            name: d.name,
-            description: d.description,
-            priceInr: d.priceInr,
-            vegType: d.vegType,
-            isVeg: d.isVeg,
-            isJain: d.isJain,
-            containsEgg: d.containsEgg,
-            spiceLevel: d.spiceLevel,
-            prepMinutes: d.prepMinutes,
-            rating: d.rating,
-            allergens: d.allergens,
-            tags: d.tags,
-            category: d.category,
-            isAvailable: d.isAvailable,
-          },
-        });
-    }
+  const DISH_BATCH = 100;
+  for (let i = 0; i < bundle.dishes.length; i += DISH_BATCH) {
+    const values = bundle.dishes.slice(i, i + DISH_BATCH).map((d) => ({
+      id: d.id,
+      restaurantId: d.restaurantId,
+      name: d.name,
+      description: d.description,
+      priceInr: d.priceInr,
+      vegType: d.vegType,
+      isVeg: d.isVeg,
+      isJain: d.isJain,
+      containsEgg: d.containsEgg,
+      spiceLevel: d.spiceLevel,
+      prepMinutes: d.prepMinutes,
+      rating: d.rating,
+      allergens: d.allergens,
+      tags: d.tags,
+      category: d.category,
+      isAvailable: d.isAvailable,
+    }));
+
+    await db
+      .insert(dishes)
+      .values(values)
+      .onConflictDoUpdate({
+        target: dishes.id,
+        set: {
+          restaurantId: sql`excluded.restaurant_id`,
+          name: sql`excluded.name`,
+          description: sql`excluded.description`,
+          priceInr: sql`excluded.price_inr`,
+          vegType: sql`excluded.veg_type`,
+          isVeg: sql`excluded.is_veg`,
+          isJain: sql`excluded.is_jain`,
+          containsEgg: sql`excluded.contains_egg`,
+          spiceLevel: sql`excluded.spice_level`,
+          prepMinutes: sql`excluded.prep_minutes`,
+          rating: sql`excluded.rating`,
+          allergens: sql`excluded.allergens`,
+          tags: sql`excluded.tags`,
+          category: sql`excluded.category`,
+          isAvailable: sql`excluded.is_available`,
+        },
+      });
   }
 
   return {
@@ -131,15 +132,16 @@ async function main() {
   const sourceArg = process.argv.find((a) => a.startsWith('--source='))?.split('=')[1];
   const bundle = loadDataset(sourceArg);
 
+  // Explicitly ensure migrations run when seeding (production cold starts skip auto-migrate).
+  const handle = await createDb({ migrate: true });
   try {
-    const db = await getDb();
-    const counts = await seedDatabase(db, bundle);
+    const counts = await seedDatabase(handle.db, bundle);
     console.log(
-      `Seeded "${counts.source}" dataset from ${bundle.sourceDir}: ` +
+      `Seeded "${counts.source}" dataset (${handle.kind}) from ${bundle.sourceDir}: ` +
         `${counts.restaurants} restaurants, ${counts.dishes} dishes, ${bundle.intents.length} intents loaded.`,
     );
   } finally {
-    await closeDb();
+    await handle.close();
   }
 }
 
