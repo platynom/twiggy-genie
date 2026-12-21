@@ -1,0 +1,100 @@
+# Architecture (`ARCHITECTURE.md`)
+
+## System Overview
+
+```mermaid
+flowchart TD
+    UI["Web UI (/chat, /profile, /login, /signup)"] --> ChatAPI["POST /api/chat (SSE)"]
+    UI --> RestAPI["Commerce REST API (/api/*)"]
+    External["External Grader / Claude / Cursor / Inspector"] --> MCP["POST /mcp (Stateless Streamable HTTP)"]
+    EvalAPI["POST /api/eval/token"] --> Auth["Auth & Rate Limiter (src/lib/*)"]
+    ChatAPI --> Agent["Genie Agent Loop (src/agent/loop.ts)"]
+    Agent --> Policy["Code-Level Confirmation Gate (src/agent/policy.ts)"]
+    Agent --> MCPClient["MCP Client (StreamableHTTPClientTransport)"]
+    MCPClient --> MCP
+    MCP --> Auth
+    RestAPI --> Auth
+    Auth --> Domain["Domain Service Layer (src/domain/*)"]
+    Domain --> Guards["Diet / Allergen / Fail-Closed / Sanitizer"]
+    Domain --> Sim["Clock-Injectable ETA & Order Simulator"]
+    Domain --> DB["Postgres (PGlite local / Neon serverless Pool prod)"]
+```
+
+## Layers & Single Source of Truth
+
+| Layer | Path | Responsibility |
+| --- | --- | --- |
+| **Data Adapter** | `src/data/` | Maps raw dataset JSON/CSV files into canonical types (`CanonicalRestaurant`, `CanonicalDish`, `CanonicalIntent`). Swapping in the real contest files edits **one file** (`adapter.ts`). |
+| **Database** | `src/db/` | Drizzle ORM schema (12 tables), migration SQL in `drizzle/`, and `client.ts` exporting shared `AppDb = PgDatabase<PgQueryResultHKT, typeof schema>` backed by either PGlite (`pglite-data/`) or Neon `drizzle-orm/neon-serverless` (`Pool` over WebSocket for ACID transactions). |
+| **Domain Services** | `src/domain/` | **All** business rules and safety guardrails: `allergens`, `sanitizer`, `guards`, `eta`, `simulator`, `search`, `menu`, `cart`, `preview`, `order`, `preferences`, `errors`. Injectable `{ db, userId, profile, now }` for deterministic tests. |
+| **MCP Server** | `src/mcp/`, `src/app/mcp/route.ts` | Thin stateless wrapper registering the 8 exact tools with Zod input/output schemas and `structuredContent`. Served at exact path `/mcp` with per-request `WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined })`. |
+| **REST API** | `src/app/api/` | Thin handlers sharing `src/domain/*`, plus `/api/eval/token`, `/api/chat` (SSE), `/api/preferences/usual`, and `/api/orders/[id]/stream` (SSE). |
+| **Genie Agent** | `src/agent/` | Explicit max-8-step loop connecting to our own `/mcp` as a real MCP client, with Gemini primary / Groq fallback (`temperature: 0`), deterministic mock fallback, and a code-level confirmation gate before `place_order`. |
+| **Web UI** | `src/app/`, `src/components/` | Next.js App Router pages for auth, profile & token minting, streaming chat, collapsible tool traces, safety badges, live cart, usual-order shortcut, plain-text untrusted restaurant-info viewer, and live SSE order tracking. |
+
+---
+
+## Data Model (12 Postgres Tables)
+
+- **Identity & Auth**: `users`, `profiles` (address, city, lat/lng, diet, normalized allergens, default_budget), `sessions` (SHA-256 token hash), `api_tokens` (SHA-256 bearer token hash, prefix, revoked_at, last_used_at).
+- **Catalog**: `restaurants` (`city_normalized` index, coordinates, IST hours, `is_temporarily_closed`), `dishes` (`allergens` **nullable** JSONB — `null` triggers fail-closed blocking for allergic users; `[]` means verified allergen-free).
+- **Commerce**: `carts` (1 row per user → single restaurant enforced), `cart_items` (`user_id`, `dish_id` PK), `order_previews` (128-bit random `id`, `cart_hash`, `total_inr`, `requires_high_value_ack`, `expires_at`, `used_at`), `orders` (base state `PLACED`/`CANCELLED`, `placed_at`, `prep_time_min`, `eta_minutes`), `order_items`.
+- **Observability**: `eval_runs`.
+
+---
+
+## End-to-End Request Flow (Chat Message → Placed Order)
+
+1. User sends a message in `/chat` → `POST /api/chat` (authenticated via `twiggy_session` cookie or Bearer token).
+2. For cookie users, `/api/chat` mints a scoped internal `twg_...` Bearer token so Genie always executes through the real `/mcp` boundary.
+3. `runAgentTurn` (`src/agent/loop.ts`) iterates up to 8 steps:
+   - Calls Gemini (`gemini-2.5-flash`) → Groq (`llama-3.3-70b-versatile`) fallback, or deterministic mock provider when no keys exist.
+   - Before dispatching `place_order`, `evaluatePlaceOrderGate` verifies in code that (a) a preview was shown in a **prior** turn, (b) the latest user message is an explicit affirmative, and (c) above ₹2,000 a second explicit confirmation of the exact amount occurred.
+   - Calls `/mcp` via `StreamableHTTPClientTransport` (`Authorization: Bearer <token>`).
+4. `/mcp` applies per-IP rate limiting (300/min), authenticates the Bearer token to one `userId` + `profile`, creates a stateless per-request `McpServer`, and invokes `src/domain/*`.
+5. On `preview_order`, the domain re-validates every item and persists a 128-bit `confirmation_id` bound to a SHA-256 `cart_hash` (`expires_at = now + 10 min`).
+6. On `place_order`, `src/domain/order.ts` executes **one ACID transaction**:
+   `UPDATE order_previews SET used_at = $now WHERE id = $id AND user_id = $userId AND used_at IS NULL AND expires_at > $now RETURNING id` → `INSERT INTO orders` → `INSERT INTO order_items` → `DELETE FROM carts`.
+   If **any** step fails, Postgres rolls back everything so the `confirmation_id` is not consumed.
+7. `/chat` opens an `EventSource` on `GET /api/orders/[id]/stream` to push simulated lifecycle updates (`PLACED` → `ACCEPTED` → `PREPARING` → `OUT_FOR_DELIVERY` → `DELIVERED`) live into the chat feed.
+
+---
+
+## Guardrail Placement & Prompt-Injection Defense
+
+1. **Domain Layer (enforced under both REST and MCP)**:
+   - Diet matrix (`veg`, `jain`, `eggetarian`, `nonveg`) and egg derivation (`containsEgg || allergens includes 'egg'`).
+   - Allergen normalization & synonym resolution (`groundnut` → `peanut`, `cashew`/`almond`/`walnut`/`pistachio` → `tree_nuts`, etc.).
+   - **Fail-closed missing allergens**: `allergens === null` blocks the dish whenever the user has any allergy.
+   - **Withheld MCP descriptions**: `search_restaurants` and `get_menu` omit all free-text descriptions by default (`description_policy: "withheld_untrusted_text"`), returning only structured fields plus sanitized display names (`sanitizeDisplayName` never drops items, only removes injected suffixes). Regex sanitization is kept for plain-text web UI display only, clearly labelled `"Restaurant-provided info (untrusted)"`.
+   - Closed restaurant enforcement on `add_to_cart`, `preview_order`, and `place_order`.
+   - Strict per-user scoping everywhere (`ORDER_NOT_FOUND` / `CONFIRMATION_NOT_FOUND` on cross-user access — zero existence leakage).
+2. **Agent Layer**:
+   - Code-level confirmation gate in `src/agent/policy.ts` blocks premature `place_order` even if an LLM tries to skip preview or user confirmation.
+   - `place_order` is never auto-retried on transient transport errors.
+3. **Abuse Layer**:
+   - Per-IP fixed-window rate limiting on `POST /api/eval/token` (60/min) and `POST /mcp` (300/min), returning HTTP `429` with `{ error_code, message, next_step }`.
+
+---
+
+## Trade-offs & Honest Limitations
+
+- **`high_value_ack` trust boundary**: Because an MCP client (or an LLM agent) can technically pass `high_value_ack: true` in `place_order`, the server-side guarantee is **"never silently"**, not **"never"** — a careless or tricked caller must explicitly encounter `requires_high_value_ack: true` in `preview_order` (and `HIGH_VALUE_ACK_REQUIRED` if omitted on `place_order`) before succeeding. A stronger future boundary would require an out-of-band human OTP / signed web approval click.
+- **In-memory rate limiter**: Sufficient for single-instance demos; swap to Redis/KV for multi-region serverless deployments.
+- **Stateless MCP vs streaming notifications**: Stateless Streamable HTTP (`sessionIdGenerator: undefined`) deploys cleanly on Vercel serverless functions without sticky sessions; live order tracking uses a dedicated SSE endpoint (`GET /api/orders/[id]/stream`).
+- **Windows SWC fallback**: `scripts/next-run.mjs` isolates the `@next/swc-wasm-nodejs` workaround solely to Windows environments where Application Control blocks native `.node` binaries.
+
+---
+
+## Hosting Next Steps (Vercel + Neon)
+
+1. Create a Neon Postgres database and copy the connection string (`DATABASE_URL`).
+2. Push this repo (already on `github.com/platynom/twiggy-genie`).
+3. Import into Vercel and set environment variables:
+   - `DATABASE_URL=<neon-url>`
+   - `APP_BASE_URL=https://<your-vercel-domain>`
+   - `SEED_SOURCE=real` (after uploading real contest files)
+   - `ALLOW_TEST_TTL_OVERRIDE=false`
+   - `GEMINI_API_KEY=<key>` (optional `GROQ_API_KEY=<key>`)
+4. Seed Neon once from local terminal with `DATABASE_URL=<neon-url> npm run seed`.
+5. Point MCP Inspector / Claude / Cursor / contest grader at `https://<your-vercel-domain>/mcp` and `https://<your-vercel-domain>/api/eval/token`.

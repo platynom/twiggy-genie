@@ -1,7 +1,7 @@
 # AI Usage Disclosure (`AI_USAGE.md`)
 
 ## What Was Generated with AI Assistance
-- Project scaffold, pinned `package.json`, Drizzle schema, dual PGlite/Neon DB client, data adapter, synthetic test fixture (`fixtures/synthetic/`), `scripts/next-run.mjs` Windows SWC WASM fallback, auth & `/api/eval/token` routes, all `src/domain/*` guardrails & services, thin Commerce REST API routes, stateless `/mcp` server (8 tools with Zod input/output schemas), `scripts/test-mcp.ts`, `scripts/redteam.ts` (20 trap scenarios), and Vitest domain unit tests (24 tests).
+- Project scaffold, pinned `package.json`, Drizzle schema (`neon-serverless` Pool + PGlite shared `AppDb`), data adapter, synthetic test fixtures (`fixtures/synthetic/`), `scripts/next-run.mjs` Windows SWC WASM fallback, auth & `/api/eval/token` routes, per-IP rate limiter, all `src/domain/*` guardrails & services (withheld MCP descriptions, name sanitization, ACID `placeOrder` transaction, usual-order preference memory), thin Commerce REST & SSE routes, stateless `/mcp` server (8 tools with Zod input/output schemas), Genie agent loop + code-level confirmation gate + mock/live provider adapters, web UI (`/`, `/login`, `/signup`, `/profile`, `/chat`), `scripts/test-mcp.ts`, `scripts/redteam.ts` (22 scenarios), `scripts/eval.ts` (25 synthetic intents), Vitest suites (37 tests), `README.md`, `ARCHITECTURE.md`, and `docs/WALKTHROUGH_NOTES.md`.
 
 ## What Was Verified and How
 - Dependency peer compatibility checked directly against the npm registry (`npm view`).
