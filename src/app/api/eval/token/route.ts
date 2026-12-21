@@ -12,6 +12,7 @@ import {
   hashPassword,
   normalizeCity,
 } from '@/lib/auth';
+import { checkRateLimit, getClientIp, rateLimitResponse } from '@/lib/rate-limit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,6 +31,12 @@ const evalTokenSchema = z.object({
  */
 export async function POST(req: NextRequest) {
   try {
+    const limit = Number(process.env.RATE_LIMIT_EVAL_TOKEN_PER_MIN ?? 60);
+    const rl = checkRateLimit('eval_token', getClientIp(req), limit);
+    if (!rl.allowed) {
+      return rateLimitResponse(rl);
+    }
+
     const body = await req.json();
     const input = evalTokenSchema.parse(body);
     const db = await getDb();

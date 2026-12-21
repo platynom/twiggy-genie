@@ -1,6 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { getDb } from '@/db/client';
 import { requireBearerAuth } from '@/lib/auth';
+import { checkRateLimit, getClientIp, rateLimitResponse } from '@/lib/rate-limit';
 import { createMcpServer } from '@/mcp/server';
 
 export const runtime = 'nodejs';
@@ -30,6 +31,12 @@ export async function OPTIONS() {
 }
 
 export async function POST(req: Request) {
+  const limit = Number(process.env.RATE_LIMIT_MCP_PER_MIN ?? 300);
+  const rl = checkRateLimit('mcp', getClientIp(req), limit);
+  if (!rl.allowed) {
+    return rateLimitResponse(rl, CORS_HEADERS);
+  }
+
   const auth = await requireBearerAuth(req);
   if (!auth) {
     return new Response(
