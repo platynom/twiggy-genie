@@ -104,7 +104,9 @@ $r.token
 
 *(For local dev, replace `https://twiggy-genie-xi.vercel.app` with `http://localhost:3000`.)*
 
-Unknown cities return **HTTP 400** listing all 6 valid cities (`Bengaluru`, `Chennai`, `Delhi`, `Hyderabad`, `Mumbai`, `Pune`). City matching normalizes case and whitespace (`"  bengaluru  "` → `"Bengaluru"`).
+City matching normalizes case and whitespace. Unserved cities receive a fresh account and token with null coordinates. Search in that city returns an empty list and a `next_step` listing served cities.
+
+Diet is case-insensitive and supports `vegetarian`, `pure veg`, `non-veg`, `non veg`, `non-vegetarian`, `egg` and `eggitarian` aliases. Invalid diets and malformed JSON return HTTP 400. Allergens accept an array or comma-separated string and default to `[]`. Budget defaults to `500` and accepts numbers and numeric strings, including zero. Invalid budgets return HTTP 422.
 
 ---
 

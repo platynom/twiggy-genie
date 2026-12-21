@@ -15,6 +15,13 @@
       "when": 1797839538055,
       "tag": "0001_modern_mac_gargan",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797873677008,
+      "tag": "0002_profile_budget_precision",
+      "breakpoints": true
     }
   ]
 }

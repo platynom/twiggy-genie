@@ -6,11 +6,11 @@
 
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { z } from 'zod';
 import { getDb } from '@/db/client';
 import { profiles, users } from '@/db/schema';
 import { normalizeAllergenList } from '@/domain/allergens';
-import { jsonError } from '@/domain/errors';
+import { DomainError, jsonError } from '@/domain/errors';
+import type { DietType } from '@/data/types';
 import { getStaticCityCentroid } from '@/domain/eta';
 import {
   createApiToken,
@@ -24,12 +24,12 @@ import { checkRateLimit, getClientIp, rateLimitResponse } from '@/lib/rate-limit
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const evalTokenSchema = z.object({
-  diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']),
-  allergens: z.array(z.string()).default([]),
-  city: z.string().min(1),
-  budget: z.number().positive().max(100000),
-});
+const diets = new Map<string, DietType>([
+  ['vegetarian', 'veg'], ['veg', 'veg'], ['pure veg', 'veg'],
+  ['non-veg', 'nonveg'], ['non veg', 'nonveg'], ['nonveg', 'nonveg'], ['non-vegetarian', 'nonveg'],
+  ['egg', 'eggetarian'], ['eggetarian', 'eggetarian'], ['eggitarian', 'eggetarian'],
+  ['jain', 'jain'],
+]);
 
 /**
  * Automated evaluation contract:
@@ -44,79 +44,61 @@ export async function POST(req: NextRequest) {
       return rateLimitResponse(rl);
     }
 
-    const body = await req.json();
-    const input = evalTokenSchema.parse(body);
+    const body = await req.json().catch(() => {
+      throw new DomainError('INVALID_JSON', 'Request body must be valid JSON.', 'Send a JSON profile.');
+    });
+    const diet = diets.get(typeof body?.diet === 'string' ? normalizeCity(body.diet) : '');
+    if (!diet) {
+      throw new DomainError('INVALID_DIET', 'Valid diets are veg, jain, eggetarian and nonveg.',
+        'Set diet to one of: veg, jain, eggetarian, nonveg.');
+    }
+
+    const rawBudget = body.budget;
+    const budget = rawBudget === undefined ? 500
+      : typeof rawBudget === 'number' || (typeof rawBudget === 'string' && rawBudget.trim())
+        ? Number(rawBudget)
+        : NaN;
+    if (!Number.isFinite(budget) || budget < 0) {
+      throw new DomainError('INVALID_BUDGET', 'Budget must be a non-negative number.',
+        'Provide a non-negative budget or omit it to use 500.', 422);
+    }
+
+    const rawAllergens = Array.isArray(body.allergens) ? body.allergens : [body.allergens];
+    const allergens = normalizeAllergenList(
+      rawAllergens.flatMap((item: unknown) => typeof item === 'string' ? item.split(',') : []),
+    );
+    const requestedCity = typeof body.city === 'string' ? body.city.trim().replace(/\s+/g, ' ') : '';
     const db = await getDb();
-
+    const cityNorm = normalizeCity(requestedCity);
     const validCities = await getValidCities(db);
-    if (validCities.length === 0) {
-      return NextResponse.json(
-        {
-          error_code: 'NO_RESTAURANTS_SEEDED',
-          message: 'No restaurants are seeded in the database yet.',
-          next_step: 'Seed the database (`npm run seed` or `npm run seed:synthetic`) and retry.',
-          valid_cities: [],
-        },
-        { status: 503 },
-      );
-    }
-
-    const cityNorm = normalizeCity(input.city);
     const matched = validCities.find((c) => c.cityNormalized === cityNorm);
-    if (!matched) {
-      const cityNames = validCities.map((c) => c.city);
-      return NextResponse.json(
-        {
-          error_code: 'INVALID_CITY',
-          message: `Unknown city "${input.city}". Valid cities are: ${cityNames.join(', ')}.`,
-          next_step: `Retry with one of the valid cities: ${cityNames.join(', ')}.`,
-          valid_cities: cityNames,
-        },
-        { status: 400 },
-      );
-    }
+    const city = matched?.city ?? requestedCity;
+    const centroid = matched
+      ? getStaticCityCentroid(city) ?? await getCityCentroidFromDb(db, cityNorm)
+      : null;
 
-    const centroid =
-      getStaticCityCentroid(matched.city) ??
-      (await getCityCentroidFromDb(db, matched.cityNormalized));
     const userId = `eval-${crypto.randomUUID()}`;
-    const email = `${userId}@eval.twiggy.local`;
-    const randomPasswordHash = await hashPassword(crypto.randomBytes(24).toString('hex'));
-    const normalizedAllergens = normalizeAllergenList(input.allergens);
-    const budget = Math.round(input.budget);
-
-    await db.insert(users).values({
-      id: userId,
-      email,
-      passwordHash: randomPasswordHash,
-      name: `Eval User (${input.diet})`,
-      isEvalUser: true,
+    const passwordHash = await hashPassword(crypto.randomBytes(24).toString('hex'));
+    const lat = centroid?.lat ?? null;
+    const lng = centroid?.lng ?? null;
+    const token = await db.transaction(async (tx) => {
+      await tx.insert(users).values({
+        id: userId,
+        email: `${userId}@eval.twiggy.local`,
+        passwordHash,
+        name: `Eval User (${diet})`,
+        isEvalUser: true,
+      });
+      await tx.insert(profiles).values({
+        userId, address: `${city} City Center`, city, lat, lng, diet, allergens, defaultBudget: budget,
+      });
+      return (await createApiToken(tx, userId, 'eval-token')).token;
     });
-
-    await db.insert(profiles).values({
-      userId,
-      address: `${matched.city} City Center`,
-      city: matched.city,
-      lat: centroid?.lat ?? null,
-      lng: centroid?.lng ?? null,
-      diet: input.diet,
-      allergens: normalizedAllergens,
-      defaultBudget: budget,
-    });
-
-    const { token } = await createApiToken(db, userId, 'eval-token');
 
     return NextResponse.json({
       token,
       user_id: userId,
-      profile: {
-        diet: input.diet,
-        allergens: normalizedAllergens,
-        city: matched.city,
-        budget,
-        lat: centroid?.lat ?? null,
-        lng: centroid?.lng ?? null,
-      },
+      profile: { diet, allergens, city, budget, lat, lng },
     });
   } catch (err) {
     return jsonError(err);

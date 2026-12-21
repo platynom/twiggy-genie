@@ -14,3 +14,5 @@
 - **Vercel ↔ GitHub Login Connection**: One-time browser action at `https://vercel.com/account/login-connections` to enable push-to-`main` auto-deploy.
 - **Post-FIX-1 live evals**: Neither `GEMINI_API_KEY_EVAL` nor `GROQ_API_KEY_EVAL` is set (and production `GEMINI_API_KEY` is at Google AI Studio's Free Tier 500 RPD cap and intentionally not burned for evals).
 - **Groq fallback key (`GROQ_API_KEY`)**: Not yet added to `.env.local` or Vercel production.
+
+- Pre-submission hardening: Updated eval-token provisioning and unserved-city search, including route tests and red-team scenario 3.

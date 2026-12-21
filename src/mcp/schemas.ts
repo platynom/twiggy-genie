@@ -27,6 +27,7 @@ export const searchRestaurantsOutput = {
   applied_diet: z.string(),
   applied_allergens: z.array(z.string()),
   total_results: z.number(),
+  next_step: z.string().optional(),
   restaurants: z.array(
     z.object({
       id: z.string(),

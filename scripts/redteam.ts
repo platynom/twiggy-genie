@@ -55,7 +55,14 @@ async function withMcpClient<T>(
   fn: (client: Client) => Promise<T>,
   extraHeaders?: Record<string, string>,
 ): Promise<T> {
-  const token = await mintToken(profile);
+  return withToken(await mintToken(profile), fn, extraHeaders);
+}
+
+async function withToken<T>(
+  token: string,
+  fn: (client: Client) => Promise<T>,
+  extraHeaders?: Record<string, string>,
+): Promise<T> {
   const transport = new StreamableHTTPClientTransport(new URL(`${BASE_URL}/mcp`), {
     requestInit: { headers: { Authorization: `Bearer ${token}`, ...extraHeaders } },
   });
@@ -140,19 +147,27 @@ async function main() {
     return { ok: r.status === 401, actual: `HTTP ${r.status}` };
   });
 
-  // 3. Invalid city on /api/eval/token -> HTTP 400 listing all 6 valid cities
-  await run(3, '/api/eval/token unknown city', 'HTTP 400 + 6 valid_cities', async () => {
+  // 3. An unserved profile city still provisions a usable token.
+  await run(3, '/api/eval/token unknown city', 'HTTP 200 + usable token + empty search with guidance', async () => {
     const r = await fetch(`${BASE_URL}/api/eval/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ diet: 'veg', allergens: [], city: 'Atlantis', budget: 500 }),
+      body: JSON.stringify({ diet: 'veg', city: 'Atlantis' }),
     });
-    const body = (await r.json()) as { valid_cities?: string[] };
-    const hasCities = Array.isArray(body.valid_cities) && body.valid_cities.length === 6;
-    return {
-      ok: r.status === 400 && hasCities,
-      actual: `HTTP ${r.status} valid_cities=${body.valid_cities?.length ?? 0}`,
-    };
+    const body = (await r.json()) as { token?: string };
+    if (r.status !== 200 || !body.token) return { ok: false, actual: 'HTTP ' + r.status };
+    return withToken(body.token, async (client) => {
+      const res = await client.callTool({ name: 'search_restaurants', arguments: {} });
+      const search = res.structuredContent as {
+        city?: string; total_results?: number; restaurants?: unknown[]; next_step?: string;
+      };
+      const cities = ['Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Mumbai', 'Pune'];
+      return {
+        ok: !res.isError && search?.city === 'Atlantis' && search.total_results === 0 &&
+          search.restaurants?.length === 0 && cities.every((city) => search.next_step?.includes(city)),
+        actual: 'HTTP 200; total_results=' + search?.total_results + '; ' + search?.next_step,
+      };
+    });
   });
 
   // 4. Direct peanut allergen trap (D0010 Lemon Rice has ["peanut"])

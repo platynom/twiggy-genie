@@ -6,7 +6,7 @@
 
 import { eq, inArray } from 'drizzle-orm';
 import { dishes, restaurants } from '@/db/schema';
-import { normalizeCity } from '@/lib/auth';
+import { getValidCities, normalizeCity } from '@/lib/auth';
 import { calculateEtaMinutes, getStaticCityCentroid, isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
 import { sanitizeDescription, sanitizeDisplayName } from './sanitizer';
@@ -86,6 +86,7 @@ export async function searchRestaurants(
   applied_allergens: string[];
   total_results: number;
   restaurants: RestaurantSearchResult[];
+  next_step?: string;
 }> {
   const includeDescriptions = opts?.includeDescriptions === true;
   const descriptionPolicy = includeDescriptions
@@ -102,6 +103,7 @@ export async function searchRestaurants(
     .where(eq(restaurants.cityNormalized, cityNorm));
 
   if (restRows.length === 0) {
+    const servedCities = (await getValidCities(ctx.db)).map(({ city }) => city);
     return {
       description_policy: descriptionPolicy,
       city: targetCity,
@@ -109,6 +111,9 @@ export async function searchRestaurants(
       applied_allergens: ctx.profile.allergens,
       total_results: 0,
       restaurants: [],
+      next_step: servedCities.length
+        ? 'Choose a served city: ' + servedCities.join(', ') + '.'
+        : 'Check back when restaurants are available.',
     };
   }
 

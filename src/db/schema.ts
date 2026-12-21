@@ -40,7 +40,7 @@ export const profiles = pgTable('profiles', {
   lng: doublePrecision('lng'),
   diet: text('diet').notNull().default('nonveg'), // veg | jain | eggetarian | nonveg
   allergens: jsonb('allergens').$type<string[]>().notNull().default([]),
-  defaultBudget: integer('default_budget').notNull().default(500),
+  defaultBudget: doublePrecision('default_budget').notNull().default(500),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
