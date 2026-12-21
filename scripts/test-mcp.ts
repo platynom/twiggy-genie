@@ -100,10 +100,10 @@ async function main() {
       total_inr: number;
     };
     assert.equal(cartData.item_count, 1);
-    assert.equal(cartData.total_inr, 343, 'Expected total_inr === subtotal_inr === 343 (no delivery fee)');
+    assert.equal(cartData.total_inr, 343, 'Expected total_inr === subtotal_inr === 343');
     assert.equal(cartData.total_inr, cartData.subtotal_inr);
     assert.equal('delivery_fee_inr' in cartData, false, 'delivery_fee_inr must not be present');
-    console.log(`[OK] view_cart -> item_count=${cartData.item_count}, total=₹${cartData.total_inr} (no delivery fee)`);
+    console.log(`[OK] view_cart -> item_count=${cartData.item_count}, total=₹${cartData.total_inr}`);
 
     const preview = await client.callTool({ name: 'preview_order', arguments: {} });
     assert.ok(!preview.isError, 'preview_order failed');

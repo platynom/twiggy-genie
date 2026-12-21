@@ -13,7 +13,7 @@
 ## Completed Checklist
 
 - [x] **Phases 1–10 + Real-Data Steps 0–9**
-- [x] **FIX 1 — Removed invented ₹40 delivery fee (`total_inr = subtotal_inr`) + non-brief audit** (`102481c`)
+- [x] **FIX 1 — Removed invented ₹40 surcharge (`total_inr = subtotal_inr`) + non-brief audit** (`102481c`)
 - [x] **FIX 2 — Separate `*_EVAL` keys, `NODE_ENV=production` mock lockout, eval budget guards, `/api/chat` 20/min rate limit** (`f65dcc2`)
 - [x] **Housekeeping — CI green (`50786158518`), committed eval summaries, README audit + Troubleshooting** (`e03f1af`)
 - [x] **Deploy Prep — Serverless Neon pool, lazy PGlite, batched seed, `maxDuration=60`, `redteam` `SKIPPED-in-prod`** (`4abf8aa`)
@@ -47,3 +47,5 @@
 - Pre-submission hardening: Added idempotent seeding and README login details for three public demo profiles.
 
 - Pre-submission hardening: Added 20 English and Hinglish confirmation cases and handled a trailing na after a complete affirmative.
+
+- Pre-submission hardening: Audited feature claims against code and tests, updated client setup and documented the deployed architecture.

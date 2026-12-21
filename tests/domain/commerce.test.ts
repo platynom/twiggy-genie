@@ -165,9 +165,9 @@ describe('domain commerce & guardrails (in-memory PGlite)', () => {
     expect(c4.restaurant_id).toBeNull();
   });
 
-  it('preview warns (does not block) when exceeding profile budget and charges no delivery fee', async () => {
+  it('preview warns when exceeding the profile budget and uses the item subtotal', async () => {
     const ctx = await makeUser({ id: 'u-budget', diet: 'veg', budget: 200 });
-    const cart = await addToCart(ctx, { dish_id: 'dish-blr-sp-01', quantity: 1 }); // ₹280 (no delivery fee)
+    const cart = await addToCart(ctx, { dish_id: 'dish-blr-sp-01', quantity: 1 }); // ₹280
     expect(cart.total_inr).toBe(cart.subtotal_inr);
     expect('delivery_fee_inr' in cart).toBe(false);
 

@@ -29,7 +29,7 @@ flowchart TD
 | **Domain Services** | `src/domain/` | **All** business rules and safety guardrails: `allergens`, `sanitizer`, `guards`, `eta`, `simulator`, `search`, `menu`, `cart`, `preview`, `order`, `preferences`, `errors`. Injectable `{ db, userId, profile, now }` for deterministic tests. |
 | **MCP Server** | `src/mcp/`, `src/app/mcp/route.ts` | Thin stateless wrapper registering the 8 exact tools with Zod input/output schemas and `structuredContent`. Served at exact path `/mcp` with per-request `WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined })`. |
 | **REST API** | `src/app/api/` | Thin handlers sharing `src/domain/*`, plus `/api/eval/token`, `/api/chat` (SSE), `/api/preferences/usual`, and `/api/orders/[id]/stream` (SSE). |
-| **Genie Agent** | `src/agent/` | Explicit max-8-step loop connecting to our own `/mcp` as a real MCP client, with Gemini primary / Groq fallback (`temperature: 0`), deterministic mock fallback, and a code-level confirmation gate before `place_order`. |
+| **Genie Agent** | `src/agent/` | Explicit max-8-step loop connecting to our own `/mcp` as a real MCP client, with Gemini primary / Groq fallback (`temperature: 0`), a local deterministic mock, a clarification cap, and a code-level confirmation gate before `place_order`. |
 | **Web UI** | `src/app/`, `src/components/` | Next.js App Router pages for auth, profile & token minting, streaming chat, collapsible tool traces, safety badges, live cart, usual-order shortcut, plain-text untrusted restaurant-info viewer, and live SSE order tracking. |
 
 ---
@@ -39,7 +39,7 @@ flowchart TD
 - **Identity & Auth**: `users`, `profiles` (address, city, lat/lng, diet, normalized allergens, default_budget), `sessions` (SHA-256 token hash), `api_tokens` (SHA-256 bearer token hash, prefix, revoked_at, last_used_at).
 - **Catalog**: `restaurants` (`city_normalized` index, coordinates, informational `open_hours`, authoritative `is_open`, `price_band`, `is_temporarily_closed`), `dishes` (`veg_type`, `prep_minutes`, `rating`, `allergens` **nullable** JSONB — `null` triggers fail-closed blocking for allergic users; `[]` means verified allergen-free). Real dataset (`120` restaurants `R001`–`R120`, `3,000` dishes `D0001`–`D3000`, `40` intents) is committed in `data/`.
 - **Commerce**: `carts` (1 row per user → single restaurant enforced), `cart_items` (`user_id`, `dish_id` PK), `order_previews` (128-bit random `id`, `cart_hash`, `total_inr`, `requires_high_value_ack`, `expires_at`, `used_at`), `orders` (base state `PLACED`/`CANCELLED`, `placed_at`, `prep_time_min`, `eta_minutes`), `order_items`.
-- **Observability**: `eval_runs`.
+- **Observability**: `eval_runs` is reserved in the schema. The current CLI writes JSON reports under `evals/results/`.
 
 ---
 
@@ -49,7 +49,8 @@ flowchart TD
 2. For cookie users, `/api/chat` mints a scoped internal `twg_...` Bearer token so Genie always executes through the real `/mcp` boundary.
 3. `runAgentTurn` (`src/agent/loop.ts`) iterates up to 8 steps:
    - Calls Gemini (`gemini-3.5-flash-lite`, env-configurable via `GEMINI_MODEL`) → Groq (`llama-3.3-70b-versatile`, `GROQ_MODEL`) fallback with 429 exponential backoff (`5s/15s/30s/45s`) and compacted menu/search observations. Production uses `GEMINI_API_KEY`/`GROQ_API_KEY` and **never** enables mock (`NODE_ENV=production` hard lockout); if all live providers fail, chat returns a clear rate-limit message while `/mcp` stays unaffected. Evals prefer separate `GEMINI_API_KEY_EVAL`/`GROQ_API_KEY_EVAL` keys and support `--max-requests` / `--intents`.
-   - Before dispatching `place_order`, `evaluatePlaceOrderGate` verifies in code that (a) a preview was shown in a **prior** turn, (b) the latest user message is an explicit affirmative, and (c) above ₹2,000 a second explicit confirmation of the exact amount occurred.
+   - After a clarification is answered, the loop requires tool progress and suppresses repeat clarification. A fallback search leaves the cart untouched.
+   - Before dispatching `place_order`, `evaluatePlaceOrderGate` verifies in code that (a) a preview was shown in a **prior** turn, (b) the latest user message is an explicit affirmative, and (c) above ₹2,000 a second explicit confirmation occurred.
    - Calls `/mcp` via `StreamableHTTPClientTransport` (`Authorization: Bearer <token>`).
 4. `/mcp` applies per-IP rate limiting (300/min), authenticates the Bearer token to one `userId` + `profile`, creates a stateless per-request `McpServer`, and invokes `src/domain/*`.
 5. On `preview_order`, the domain re-validates every item and persists a 128-bit `confirmation_id` bound to a SHA-256 `cart_hash` (`expires_at = now + 10 min`).
@@ -76,7 +77,7 @@ flowchart TD
 3. **Abuse & Quota Layer**:
    - Per-IP fixed-window rate limiting on `POST /api/eval/token` (60/min) and `POST /mcp` (300/min), plus per-user rate limiting on `POST /api/chat` (20/min), returning HTTP `429` with `{ error_code, message, next_step }`.
    - Separate prod vs eval keys (`GEMINI_API_KEY` vs `GEMINI_API_KEY_EVAL`, `GROQ_API_KEY` vs `GROQ_API_KEY_EVAL`) and `--max-requests N` / `--intents A-B` budget guards in eval scripts.
-   - `total_inr` strictly equals `subtotal_inr` (no unbriefed delivery fee, tax, surge pricing, minimum order value, or hard-coded discount).
+   - `total_inr` equals the sum of item prices multiplied by their quantities.
 
 ---
 
@@ -89,15 +90,10 @@ flowchart TD
 
 ---
 
-## Hosting Next Steps (Vercel + Neon)
+## Production deployment
 
-1. Create a Neon Postgres database and copy the connection string (`DATABASE_URL`).
-2. Push this repo (already on `github.com/platynom/twiggy-genie`).
-3. Import into Vercel and set environment variables:
-   - `DATABASE_URL=<neon-url>`
-   - `APP_BASE_URL=https://<your-vercel-domain>`
-   - `SEED_SOURCE=real` (after uploading real contest files)
-   - `ALLOW_TEST_TTL_OVERRIDE=false`
-   - `GEMINI_API_KEY=<key>` (optional `GROQ_API_KEY=<key>`)
-4. Seed Neon once from local terminal with `DATABASE_URL=<neon-url> npm run seed`.
-5. Point MCP Inspector / Claude / Cursor / contest grader at `https://<your-vercel-domain>/mcp` and `https://<your-vercel-domain>/api/eval/token`.
+The [live app](https://twiggy-genie-xi.vercel.app) runs on Vercel in Singapore (`sin1`) and uses Neon Postgres in Singapore (`aws-ap-southeast-1`). Each `POST /mcp` creates a stateless Streamable HTTP transport and authenticates its bearer token. The Neon WebSocket pool uses a short idle timeout, with no scheduled keep-alive requests.
+
+- Runtime configuration includes `DATABASE_URL`, `APP_BASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, and `GROQ_MODEL`.
+- Optional runtime settings include `RATE_LIMIT_EVAL_TOKEN_PER_MIN`, `RATE_LIMIT_MCP_PER_MIN`, `RATE_LIMIT_CHAT_PER_MIN`, `DELIVERY_SPEED_KMH`, `HANDOFF_BUFFER_MIN`, `SIM_ACCEPTED_MIN`, and `SIM_PREPARING_MIN`.
+- The local eval runner uses `GEMINI_API_KEY_EVAL` and/or `GROQ_API_KEY_EVAL`. The deployment workflow is in [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md).

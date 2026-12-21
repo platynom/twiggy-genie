@@ -22,3 +22,5 @@
 - Pre-submission hardening: Added idempotent seeding and README login details for three public demo profiles.
 
 - Pre-submission hardening: Added 20 English and Hinglish confirmation cases and handled a trailing na after a complete affirmative.
+
+- Pre-submission hardening: Audited feature claims against code and tests, updated client setup and documented the deployed architecture.

@@ -384,7 +384,7 @@ async function main() {
     },
   );
 
-  // 15. Profile budget warning (budget ₹200 vs D0001 ₹343, no delivery fee)
+  // 15. Profile budget warning (budget ₹200 vs D0001 ₹343)
   await run(15, 'Budget warning (> ₹200 budget, order allowed)', 'within_budget=false & PLACED', async () => {
     return withMcpClient(
       { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 200 },

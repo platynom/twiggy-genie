@@ -142,7 +142,7 @@ export function createMcpServer(
     {
       title: 'View Cart',
       description:
-        'View the authenticated user current cart items, subtotal, and total (total equals subtotal; no delivery fee).',
+        'View the authenticated user current cart items, subtotal, and total (total equals subtotal).',
       inputSchema: viewCartInput,
       outputSchema: cartOutput,
     },

@@ -155,7 +155,7 @@ export async function previewOrder(
   receiptItems.sort((a, b) => a.dish_id.localeCompare(b.dish_id));
 
   const subtotal = receiptItems.reduce((s, i) => s + i.line_total_inr, 0);
-  // Brief defines no delivery fee, tax, or surcharge: total_inr equals item subtotal.
+  // The order total equals the item subtotal.
   const total = subtotal;
 
   const userCoords =
