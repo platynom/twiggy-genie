@@ -14,16 +14,21 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   try {
     const db = await getDb();
-    const res = await db.execute(sql`SELECT COUNT(*)::int AS restaurant_count FROM restaurants`);
-    const rows = extractRows<{ restaurant_count?: number }>(res);
+    const res = await db.execute(sql`
+      SELECT (SELECT COUNT(*)::int FROM restaurants) AS restaurant_count,
+             (SELECT COUNT(*)::int FROM dishes) AS dish_count
+    `);
+    const rows = extractRows<{ restaurant_count?: number; dish_count?: number }>(res);
     return NextResponse.json({
       ok: true,
       db: process.env.DATABASE_URL ? 'neon' : 'pglite',
       restaurants: rows[0]?.restaurant_count ?? 0,
+      dishes: rows[0]?.dish_count ?? 0,
+      revision: process.env.APP_REVISION ?? process.env.VERCEL_GIT_COMMIT_SHA ?? null,
     });
-  } catch (err) {
+  } catch {
     return NextResponse.json(
-      { ok: false, error: err instanceof Error ? err.message : 'Database check failed' },
+      { ok: false, error: 'Database check failed' },
       { status: 500 },
     );
   }

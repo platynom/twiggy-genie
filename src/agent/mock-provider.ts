@@ -40,7 +40,7 @@ interface SearchRest {
   cuisines: string[];
   compliant_dishes_count: number;
   matching_dishes_count: number;
-  sample_dishes: Array<{ id: string; name: string; price_inr: number; spice_level: number; is_jain: boolean; rating: number; eta_minutes: number }>;
+  sample_dishes: Array<{ id: string; name: string; price_inr: number; spice_level: number; allergens: string[] | null; is_jain: boolean; rating: number; eta_minutes: number }>;
 }
 
 interface MockStepContext {
@@ -162,12 +162,14 @@ function handleGetMenuResult(ctx: MockStepContext, msg: string, lower: string, d
   return {
     kind: 'tool',
     tool: 'add_to_cart',
-    args: { dish_id: candidates[0].id, quantity: qty, replace_cart: true },
+    args: { dish_id: candidates[0].id, quantity: qty },
   };
 }
 
 function handleFirstStep(ctx: MockStepContext, msg: string, lower: string): MockAction {
   if (isExplicitAffirmative(msg)) {
+    const offer = ctx.state.pendingAlternative;
+    if (offer) return { kind: 'tool', tool: 'search_restaurants', args: offer.filters };
     return { kind: 'reply', text: 'There is no active preview. Ask to preview your cart before confirming.' };
   }
 
@@ -185,7 +187,7 @@ function handleFirstStep(ctx: MockStepContext, msg: string, lower: string): Mock
 
   if (/\busual\b/.test(lower) && ctx.state.usualSuggestion?.items[0]) {
     const first = ctx.state.usualSuggestion.items[0];
-    return { kind: 'tool', tool: 'add_to_cart', args: { dish_id: first.dish_id, quantity: first.quantity, replace_cart: true } };
+    return { kind: 'tool', tool: 'add_to_cart', args: { dish_id: first.dish_id, quantity: first.quantity } };
   }
 
   if (/\b(view cart|show cart|my cart|what'?s in my cart)\b/.test(lower)) return { kind: 'tool', tool: 'view_cart', args: {} };
@@ -225,7 +227,7 @@ function handleFirstStep(ctx: MockStepContext, msg: string, lower: string): Mock
   if (ctx.state.candidateDishes?.length) {
     const picked = ctx.state.candidateDishes.find((d) => lower.includes(d.name.toLowerCase()));
     if (picked) {
-      return { kind: 'tool', tool: 'add_to_cart', args: { dish_id: picked.id, quantity: qtyChange ?? 1, replace_cart: true } };
+      return { kind: 'tool', tool: 'add_to_cart', args: { dish_id: picked.id, quantity: qtyChange ?? 1 } };
     }
   }
 
@@ -294,9 +296,58 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
   if (last?.tool === 'get_menu') return handleGetMenuResult(ctx, msg, lower, last.data, last.isError);
 
   if (last?.tool === 'search_restaurants') {
-    const data = last.data as { restaurants: SearchRest[] };
+    const data = last.data as { restaurants?: SearchRest[]; city?: string };
+    const open = (data.restaurants ?? []).filter(r => r.is_open);
+    const original = ctx.stepResults.find(r => r.tool === 'search_restaurants');
+    const searchedAgain = original !== last;
+    const quantity = extractQuantity(msg) ?? 1;
+    const offered = ctx.state.pendingAlternative;
+    if (offered && isExplicitAffirmative(msg)) {
+      const match = open.some(r => r.sample_dishes.some(d =>
+        d.id === offered.dishId && d.price_inr * offered.quantity === offered.total &&
+        (!offered.jain || d.is_jain)));
+      return match
+        ? { kind: 'tool', tool: 'add_to_cart', args: { dish_id: offered.dishId, quantity: offered.quantity } }
+        : { kind: 'reply', text: 'That alternative is no longer available at the quoted price. I kept your cart unchanged.' };
+    }
+    const family = /\bbiryan(?:i|is)\b/i.test(msg) ? 'biryani' : undefined;
+    const restaurantRequest = /\bfrom\s+[^,]+\d+\b/.test(lower);
+    const bestAlternative = () => {
+      const first = handleFirstStep(ctx, msg, lower);
+      if (first.kind !== 'tool' || first.tool !== 'search_restaurants') return undefined;
+      // Only relax dish identity or restaurant identity. Carry price, city, spice and ETA forward.
+      const filters = { ...first.args, max_price: first.args.max_price ?? Math.floor(ctx.profile.defaultBudget / quantity) };
+      const relaxed: Record<string, unknown> = { ...filters };
+      delete relaxed.query;
+      if (family) relaxed.query = family;
+      return relaxed;
+    };
+    const eligibleForAlternative = (family || restaurantRequest) &&
+      // A turn-specific allergen restriction needs explicit ingredient interpretation.
+      !/\b(?:allerg\w*|without|no|free)\b/.test(lower);
+    if (searchedAgain && eligibleForAlternative) {
+      const filters = bestAlternative();
+      const jain = /\bjain\b/i.test(msg);
+      const candidate = open.flatMap(r => r.sample_dishes
+        .filter(d => (!family || d.name.toLowerCase().includes(family)) && (!jain || d.is_jain))
+        .map(d => ({ d, r })))
+        .sort((a, b) => b.d.rating - a.d.rating || a.d.price_inr - b.d.price_inr)[0];
+      if (candidate && filters) {
+        const { d, r } = candidate;
+        const total = d.price_inr * quantity;
+        return { kind: 'reply',
+          text: `I couldn't find the requested match in ${r.city}. I found ${quantity}× ${d.name} from ${r.name} for ₹${total}. Would you like me to add that and show a preview?`,
+          statePatch: { pendingAlternative: { dishId: d.id, quantity, total, filters, jain } },
+        };
+      }
+      return { kind: 'reply', text: `I couldn't find the requested match or a suitable alternative within your budget in ${data.city ?? ctx.profile.city}.` };
+    }
+    const tryAlternative = (): MockAction | undefined => {
+      const filters = eligibleForAlternative ? bestAlternative() : undefined;
+      return filters ? { kind: 'tool', tool: 'search_restaurants', args: filters } : undefined;
+    };
     if (!data.restaurants?.length) {
-      return {
+      return tryAlternative() ?? {
         kind: 'reply',
         text: `I couldn't find any restaurants matching your filters and profile (${ctx.profile.diet}${ctx.profile.allergens.length ? `, avoiding ${ctx.profile.allergens.join(', ')}` : ''}) in ${ctx.profile.city}.`,
       };
@@ -324,8 +375,8 @@ export function decideMockStep(ctx: MockStepContext): MockAction {
       (/\blight\b/.test(lower) ? a.spice_level - b.spice_level : 0) ||
       b.rating - a.rating || a.eta_minutes - b.eta_minutes || a.price_inr - b.price_inr,
     );
-    if (!choices.length || /\bfrom\s+[^,]+\d+\b/.test(lower)) {
-      return { kind: 'reply', text: 'I could not find that match at an open restaurant for your profile. Would you like another option?' };
+    if (!choices.length || restaurantRequest) {
+      return tryAlternative() ?? { kind: 'reply', text: 'I could not find that match at an open restaurant for your profile. Would you like another option?' };
     }
     return { kind: 'tool', tool: 'add_to_cart', args: { dish_id: choices[0].id, quantity: qty } };
   }

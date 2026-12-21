@@ -14,14 +14,19 @@ export function decideCartEdit(
   const quantity = extractQuantity(message);
   const resize = quantity !== null && /^(?:make it|change qty|set quantity|(?:do|teen|ek|\d+) kar do)\b/i.test(message.trim());
   const swap = /\b(?:swap|replace|switch)\b/i.test(message) && /\b(?:less spicy|milder|mild)\b/i.test(message);
-  if (!resize && !swap) return;
+  const removeOne = /^(?:actually\s+)?remove one[.!\s]*$/i.test(message.trim());
+  if (!resize && !swap && !removeOne) return;
   const last = results.at(-1);
   if (!last) return { kind: 'tool', tool: 'view_cart', args: {} };
   if (last.isError) {
     const error = last.data as { message?: string };
     return { kind: 'reply', text: error.message ?? 'I could not update your cart.' };
   }
-  if (last.tool === 'add_to_cart') return { kind: 'tool', tool: 'preview_order', args: {} };
+  if (last.tool === 'add_to_cart') {
+    return (last.data as CartView).items.length
+      ? { kind: 'tool', tool: 'preview_order', args: {} }
+      : { kind: 'reply', text: 'I removed the last portion. Your cart is empty.' };
+  }
 
   const cart = results[0].data as CartView;
   const reference = message.toLowerCase().match(/(?:swap|replace|switch)\s+(?:the\s+)?(.+?)\s+(?:for|with|to)\b/)?.[1];
@@ -32,6 +37,9 @@ export function decideCartEdit(
     return { kind: 'reply', text: cart.items.length ? 'Which dish in your cart should I change?' : 'Which dish would you like to order?' };
   }
   const line = lines[0];
+  if (removeOne) {
+    return { kind: 'tool', tool: 'add_to_cart', args: { dish_id: line.dish_id, quantity: line.quantity - 1, mode: 'set' } };
+  }
   if (resize) {
     return { kind: 'tool', tool: 'add_to_cart', args: { dish_id: line.dish_id, quantity, mode: 'set' } };
   }

@@ -102,7 +102,9 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
     state.previewTotalInr = null;
   }
   const clarificationAnswered = state.awaitingClarification === true;
-  const declining = /^(?:no|nope|nah|nahi|na|mat karo|ruko|stop|wait|don't order|do not order)[.!\s]*$/i.test(opts.userMessage.trim());
+  const declining = /^(?:no|nope|nah|no[, ]+wait|nahi|na|mat karo|ruko|stop|wait|don't order|do not order)[.!\s]*$/i.test(opts.userMessage.trim());
+  const pendingAlternative = isExplicitAffirmative(opts.userMessage) ? state.pendingAlternative : undefined;
+  delete state.pendingAlternative;
   const pending = state.pendingQuantity;
   delete state.pendingQuantity;
   const plannerMessage = clarificationAnswered && pending && !extractQuantity(opts.userMessage)
@@ -162,7 +164,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       } else if (useMock) {
         const mockAct = decideMockStep({
           userMessage: plannerMessage,
-          state,
+          state: { ...state, pendingAlternative },
           profile: opts.profile,
           stepResults,
         });

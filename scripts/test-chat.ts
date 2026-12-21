@@ -43,6 +43,16 @@ try {
     const res = await client.callTool('add_to_cart', { dish_id: 'D0001', quantity });
     assert.equal(res.isError, false);
   };
+  const unavailable = await turn('Order from Spice House 7, whatever they recommend');
+  assert(!unavailable.preview && !unavailable.ordered);
+  assert.match(unavailable.reply, /I found [\s\S]+Would you like/);
+  const accepted = await turn('yes');
+  assert(accepted.preview && !accepted.ordered && accepted.preview.total_inr <= 500);
+  const kept = await turn('No, wait.');
+  assert(!kept.ordered);
+  assert(!(await turn('yes')).ordered);
+  await turn('remove one');
+  assert.equal((await client.callTool('view_cart', {})).isError, false);
   await add(1);
   const resized = await turn('make it two');
   assert.equal(resized.preview?.total_inr, 686);
@@ -60,6 +70,7 @@ try {
   assert.equal(high.ordered, false);
   const first = await turn('yes');
   assert(!first.ordered && first.reply.includes('2401'));
+  assert(!(await turn('yes')).ordered);
   assert(!(await turn('yes, confirm ₹2400')).ordered);
   assert((await turn('yes, confirm ₹2401')).ordered);
   assert(!(await turn('yes')).ordered);

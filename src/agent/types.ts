@@ -12,6 +12,13 @@ export interface AgentMessage {
 export interface AgentSessionState {
   awaitingClarification?: boolean;
   pendingQuantity?: number;
+  pendingAlternative?: {
+    dishId: string;
+    quantity: number;
+    total: number;
+    filters: Record<string, unknown>;
+    jain: boolean;
+  };
   previewConfirmationId?: string | null;
   previewTotalInr?: number | null;
   previewRequiresHighValueAck?: boolean;

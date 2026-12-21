@@ -25,10 +25,10 @@ export function isExplicitAffirmative(message: string): boolean {
   return AFFIRMATIVE_PATTERN.test(trimmed);
 }
 
-function matchesPreviewAmount(message: string, totalInr: number): boolean {
+function matchesPreviewAmount(message: string, totalInr: number, required = false): boolean {
   if (!isExplicitAffirmative(message)) return false;
   const amounts = message.replace(/,/g, '').match(/\d+(?:\.\d+)?/g);
-  return !amounts || (amounts.length === 1 && Number(amounts[0]) === totalInr);
+  return amounts ? amounts.length === 1 && Number(amounts[0]) === totalInr : !required;
 }
 
 export interface PlaceOrderGateInput {
@@ -77,7 +77,7 @@ export function evaluatePlaceOrderGate(input: PlaceOrderGateInput): PlaceOrderGa
   if (input.requiresHighValueAck) {
     if (
       !input.highValueAskedInPriorTurn ||
-      !matchesPreviewAmount(input.latestUserMessage, input.highValueTotalInr)
+      !matchesPreviewAmount(input.latestUserMessage, input.highValueTotalInr, true)
     ) {
       return {
         allow: false,
