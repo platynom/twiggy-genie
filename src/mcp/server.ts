@@ -180,13 +180,17 @@ export function createMcpServer(
         'Atomically place an order using a valid, unused, unexpired confirmation_id from preview_order. ' +
         'Rejects if the cart changed after preview, the restaurant closed, the ID expired/was reused, or belongs to another user. ' +
         'If total > ₹2,000, MUST pass high_value_ack: true ONLY after explicit user confirmation of the amount. ' +
+        'Delivery address is always taken from the authenticated user profile and cannot be overridden via tool arguments. ' +
         'Example: { "confirmation_id": "abc123...", "high_value_ack": false }.',
       inputSchema: placeOrderInput,
       outputSchema: orderSummaryOutput,
     },
     async (args) => {
       try {
-        const result = await placeOrder(ctx, args);
+        const result = await placeOrder(ctx, {
+          confirmation_id: args.confirmation_id,
+          high_value_ack: args.high_value_ack,
+        });
         return okResult(result);
       } catch (err) {
         return errResult(err);

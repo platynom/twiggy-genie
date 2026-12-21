@@ -5,6 +5,7 @@ import { getDb } from '@/db/client';
 import { profiles, users } from '@/db/schema';
 import { normalizeAllergenList } from '@/domain/allergens';
 import { jsonError } from '@/domain/errors';
+import { getStaticCityCentroid } from '@/domain/eta';
 import {
   createApiToken,
   getCityCentroidFromDb,
@@ -69,7 +70,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const centroid = await getCityCentroidFromDb(db, matched.cityNormalized);
+    const centroid =
+      getStaticCityCentroid(matched.city) ??
+      (await getCityCentroidFromDb(db, matched.cityNormalized));
     const userId = `eval-${crypto.randomUUID()}`;
     const email = `${userId}@eval.twiggy.local`;
     const randomPasswordHash = await hashPassword(crypto.randomBytes(24).toString('hex'));

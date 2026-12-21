@@ -300,6 +300,23 @@ describe('domain commerce & guardrails (in-memory PGlite)', () => {
     expect(retry.order_id).toMatch(/^ord-/);
   });
 
+  it('always uses persisted DB profile address even if caller mutates ctx.profile.address', async () => {
+    const ctx = await makeUser({ id: 'u-addr-inv', diet: 'veg', budget: 1000 });
+    await addToCart(ctx, { dish_id: 'dish-blr-sp-01', quantity: 1 });
+    const prev = await previewOrder(ctx);
+
+    const tamperedCtx: DomainContext = {
+      ...ctx,
+      profile: {
+        ...ctx.profile,
+        address: '221B Baker Street',
+      },
+    };
+    const placed = await placeOrder(tamperedCtx, { confirmation_id: prev.confirmation_id });
+    expect(placed.delivery_address).toBe('Test Address');
+    expect(placed.delivery_address).not.toContain('221B Baker Street');
+  });
+
   it('ignores preview TTL override when NODE_ENV is production', () => {
     const prevNodeEnv = process.env.NODE_ENV;
     const prevFlag = process.env.ALLOW_TEST_TTL_OVERRIDE;

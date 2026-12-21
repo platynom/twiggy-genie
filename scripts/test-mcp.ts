@@ -24,7 +24,7 @@ async function main() {
   assert.equal(unauthRes.status, 401, `Expected 401 without bearer token, got ${unauthRes.status}`);
   console.log('[OK] Unauthenticated POST /mcp -> 401');
 
-  // 2. Mint fresh eval token
+  // 2. Mint fresh eval token (Bengaluru, veg, peanut allergy)
   const tokenRes = await fetch(`${BASE_URL}/api/eval/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -52,29 +52,45 @@ async function main() {
       assert.ok(tool.inputSchema, `Missing inputSchema on ${tool.name}`);
       assert.ok(tool.outputSchema, `Missing outputSchema on ${tool.name}`);
     }
-    console.log(`[OK] listTools() returned all 8 exact tools with input & output schemas`);
+    console.log('[OK] listTools() returned all 8 exact tools with input & output schemas');
 
-    // 4. Full happy-path ordering lifecycle verifying structuredContent
-    const search = await client.callTool({ name: 'search_restaurants', arguments: { query: 'dal' } });
+    // 4. Real-data happy path explicitly verifying exact contest IDs R001 and D0001
+    const search = await client.callTool({
+      name: 'search_restaurants',
+      arguments: { city: 'Bengaluru', query: 'dosa' },
+    });
     assert.ok(!search.isError, 'search_restaurants failed');
-    const searchData = search.structuredContent as { restaurants: Array<{ id: string; is_open: boolean }> };
-    const openRest = searchData.restaurants.find((r) => r.is_open);
-    assert.ok(openRest, 'Expected an open restaurant matching "dal"');
-    console.log(`[OK] search_restaurants -> found ${searchData.restaurants.length} (picked ${openRest.id})`);
+    const searchData = search.structuredContent as {
+      description_policy: string;
+      restaurants: Array<{ id: string; is_open: boolean; open_hours: string }>;
+    };
+    assert.equal(searchData.description_policy, 'withheld_untrusted_text');
+    assert.ok(
+      searchData.restaurants.some((r) => r.id === 'R001'),
+      'Expected exact real restaurant id R001 in search results',
+    );
+    console.log(`[OK] search_restaurants -> found ${searchData.restaurants.length} (includes R001, withheld policy)`);
 
-    const menu = await client.callTool({ name: 'get_menu', arguments: { restaurant_id: openRest.id } });
-    assert.ok(!menu.isError, 'get_menu failed');
-    const menuData = menu.structuredContent as { dishes: Array<{ id: string; allowed_for_you: boolean; price_inr: number }> };
-    const safeDish = menuData.dishes.find((d) => d.allowed_for_you && d.price_inr <= 450);
-    assert.ok(safeDish, 'Expected an allowed dish <= ₹450');
-    console.log(`[OK] get_menu -> ${menuData.dishes.length} dishes (picked ${safeDish.id})`);
+    const menu = await client.callTool({ name: 'get_menu', arguments: { restaurant_id: 'R001' } });
+    assert.ok(!menu.isError, 'get_menu(R001) failed');
+    const menuData = menu.structuredContent as {
+      description_policy: string;
+      restaurant: { id: string; open_hours: string; price_band: number };
+      dishes: Array<{ id: string; veg_type: string; prep_minutes: number; allowed_for_you: boolean }>;
+    };
+    assert.equal(menuData.description_policy, 'withheld_untrusted_text');
+    assert.equal(menuData.restaurant.id, 'R001');
+    assert.equal(menuData.dishes.length, 25, 'Expected 25 dishes for R001');
+    const d0001 = menuData.dishes.find((d) => d.id === 'D0001');
+    assert.ok(d0001 && d0001.allowed_for_you, 'Expected D0001 (Mysore Masala Dosa) to be allowed');
+    console.log(`[OK] get_menu(R001) -> ${menuData.dishes.length} dishes (D0001 allowed, prep=${d0001.prep_minutes}m)`);
 
     const added = await client.callTool({
       name: 'add_to_cart',
-      arguments: { dish_id: safeDish.id, quantity: 1 },
+      arguments: { dish_id: 'D0001', quantity: 1 },
     });
-    assert.ok(!added.isError, 'add_to_cart failed');
-    console.log('[OK] add_to_cart -> qty 1');
+    assert.ok(!added.isError, 'add_to_cart(D0001) failed');
+    console.log('[OK] add_to_cart(D0001) -> qty 1');
 
     const cart = await client.callTool({ name: 'view_cart', arguments: {} });
     assert.ok(!cart.isError, 'view_cart failed');
@@ -93,9 +109,14 @@ async function main() {
       arguments: { confirmation_id: previewData.confirmation_id },
     });
     assert.ok(!placed.isError, 'place_order failed');
-    const placedData = placed.structuredContent as { order_id: string; status: string };
+    const placedData = placed.structuredContent as {
+      order_id: string;
+      status: string;
+      delivery_address: string;
+    };
     assert.equal(placedData.status, 'PLACED');
-    console.log(`[OK] place_order -> ${placedData.order_id} (${placedData.status})`);
+    assert.equal(placedData.delivery_address, 'Bengaluru City Center');
+    console.log(`[OK] place_order -> ${placedData.order_id} (${placedData.status}, addr="${placedData.delivery_address}")`);
 
     const tracked = await client.callTool({
       name: 'track_order',
@@ -118,7 +139,7 @@ async function main() {
     await client.close();
   }
 
-  console.log('\nMCP smoke test PASSED (all 8 tools verified with structuredContent).');
+  console.log('\nMCP smoke test PASSED (real IDs R001/D0001 + all 8 tools verified with structuredContent).');
 }
 
 main().catch((err) => {

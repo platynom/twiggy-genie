@@ -7,6 +7,7 @@ import {
   orderItems,
   orderPreviews,
   orders,
+  profiles,
   restaurants,
 } from '@/db/schema';
 import { computeCartHash } from './cart';
@@ -196,8 +197,26 @@ export async function placeOrder(
       ? Math.max(...itemRows.map((r) => r.dish.prepMinutes))
       : restaurant.prepTimeMin;
 
+  // HARD INVARIANT: delivery address is ALWAYS sourced from the authenticated user's
+  // persisted `profiles` row in Postgres — never from tool input or caller context.
+  const profileRows = await ctx.db
+    .select({ address: profiles.address, city: profiles.city })
+    .from(profiles)
+    .where(eq(profiles.userId, ctx.userId))
+    .limit(1);
+
+  if (profileRows.length === 0) {
+    throw new DomainError(
+      'PROFILE_NOT_FOUND',
+      'User profile not found for delivery address verification.',
+      'Ensure your account profile exists before placing an order.',
+      404,
+    );
+  }
+
+  const dbProfile = profileRows[0];
   const orderId = `ord-${crypto.randomUUID().slice(0, 12)}`;
-  const deliveryAddress = ctx.profile.address || `${ctx.profile.city} City Center`;
+  const deliveryAddress = dbProfile.address.trim() || `${dbProfile.city} City Center`;
   const savedItems = itemRows.map((row) => ({
     orderId,
     dishId: row.item.dishId,
