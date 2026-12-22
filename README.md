@@ -41,6 +41,8 @@ India AI Open · Round 2 (AI Engineer · Build) — a single Next.js (App Router
 
 ## Quick Start
 
+Moving computers? Follow the [new-laptop setup guide](docs/NEW_LAPTOP.md) to restore the catalog, demo accounts and local app from GitHub.
+
 ### Prerequisites
 - Node.js `>= 22` (`node -v`)
 - `npm`
@@ -81,17 +83,17 @@ For isolated synthetic test fixtures instead: `npm run seed:synthetic` (`SEED_SO
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Configurable Gemini model ID (verified via `npm run check:llm`). |
 | `GROQ_API_KEY` | *(blank)* | Production/live-site Groq fallback API key. |
 | `GROQ_API_KEY_EVAL` | *(blank)* | Eval-only Groq API key (keep separate from `GROQ_API_KEY`). |
-| `GROQ_MODEL` | `llama-3.3-70b-versatile` | Configurable Groq model ID. |
+| `GROQ_MODEL` | `openai/gpt-oss-120b` | Configurable Groq model ID. |
 
-> **Production mock lockout**: The deterministic mock provider can **never** run when `NODE_ENV=production` (even if `GENIE_PROVIDER=mock` is set or keys are absent). Live chat fallback order is **Gemini → Groq → clear rate-limit user message** (`"Genie is temporarily rate-limited; please retry in a minute. Ordering through MCP clients is unaffected."`).
+> **Production mock lockout**: The deterministic mock provider can **never** run when `NODE_ENV=production` (even if `GENIE_PROVIDER=mock` is set or keys are absent). Live chat fallback order is **primary Gemini → optional alternate Gemini → optional Groq → availability message** (`"Genie is temporarily rate-limited; please retry in a minute. Ordering through MCP clients is unaffected."`).
 
 ### Eval Budget Guards
-Both eval harnesses accept request caps. Use the [eval-only setup](DEPLOY_CHECKLIST.md) to protect live-site quota.
+See the [Gemini request estimates and quota runbook](docs/GEMINI_CAPACITY.md) for full-suite and demo budgets. Configure provider-qualified routes and follow the [model verification matrix](docs/GEMINI_CAPACITY.md#model-routing-and-demo-qualification). Both eval harnesses check the request cap before every generation attempt, including fallback and retries. The examples below are ceilings and the first command selects 25 organizer intents. Use the [eval-only setup](DEPLOY_CHECKLIST.md) to protect live-site quota.
 ```bash
 npm run eval -- --provider live --max-requests 150 --intents 1-25
 npm run eval:external -- --provider live --max-requests 150
 ```
-If the cap or a daily quota error is hit, the script stops cleanly and writes partial results to `evals/results/*.json` with `stopped_early_reason` and `llm_requests_used`.
+If the cap or a daily quota error is hit, the script stops cleanly and writes partial results to `evals/results/*.json` with `stopped_early_reason`, `llm_requests_used` and per-provider/model `model_usage`. Live runs default to 12 RPM per model inside each process. Set `EVAL_MODEL_RPM` against verified project headroom and run the suites sequentially.
 
 ---
 
@@ -250,7 +252,7 @@ Pricing source (`src/agent/pricing.ts`): `gemini-3.5-flash-lite` standard paid t
 ## Troubleshooting
 
 ### Checking LLM Connectivity & Quota (`npm run check:llm`)
-`npm run check:llm` checks every configured prod and eval key (`GEMINI_API_KEY`, `GEMINI_API_KEY_EVAL`, `GROQ_API_KEY`, `GROQ_API_KEY_EVAL`), confirms the configured model ID exists and supports tool calling, and sends a tiny `ping_tool` probe.
+After authorizing model probes, `npm run check:llm -- --scope eval` checks the configured eval models. `--scope prod` checks production-scoped models. Without a scope it checks both. Each check reads model metadata and sends one tiny `ping_tool` generation when metadata permits it.
 
 Example **PASS** output (observed during Step 0):
 ```text

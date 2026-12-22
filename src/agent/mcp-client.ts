@@ -35,8 +35,13 @@ export class TwiggyMcpClient {
     private readonly bearerToken: string,
     private readonly baseUrl: string = process.env.APP_BASE_URL ?? 'http://localhost:3000',
     private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS,
+    private readonly turnSignal?: AbortSignal,
   ) {
     this.transport = new StreamableHTTPClientTransport(new URL(`${this.baseUrl}/mcp`), {
+      fetch: turnSignal ? (url, init) => fetch(url, {
+        ...init,
+        signal: init?.signal ? AbortSignal.any([init.signal, turnSignal]) : turnSignal,
+      }) : undefined,
       requestInit: {
         headers: {
           Authorization: `Bearer ${this.bearerToken}`,
@@ -64,9 +69,10 @@ export class TwiggyMcpClient {
     let lastError: unknown;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      this.turnSignal?.throwIfAborted();
       const start = Date.now();
       try {
-        const res = await this.client.callTool({ name, arguments: args }, undefined, { timeout: this.timeoutMs });
+        const res = await this.client.callTool({ name, arguments: args }, undefined, { timeout: this.timeoutMs, signal: this.turnSignal });
         const durationMs = Date.now() - start;
         const r = res as {
           isError?: boolean;
@@ -90,7 +96,7 @@ export class TwiggyMcpClient {
         };
       } catch (err) {
         lastError = err;
-        if (attempt < maxAttempts && isTransientError(err)) {
+        if (!this.turnSignal?.aborted && attempt < maxAttempts && isTransientError(err)) {
           await new Promise((resolve) => setTimeout(resolve, 250));
           continue;
         }

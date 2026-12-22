@@ -3,11 +3,13 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createGroq } from '@ai-sdk/groq';
 import { generateText, tool } from 'ai';
 import { z } from 'zod';
+import { getArgValue } from '../src/agent/eval-args';
 import { findClosestModel, isLikelyGroqToolModel } from '../src/agent/llm-check';
 import {
-  getGeminiModel,
-  getGroqModel,
-} from '../src/agent/providers';
+  getGeminiApiKey,
+  getConfiguredModelRoutes,
+  getGroqApiKey,
+} from '../src/agent/llm-keys';
 
 interface CheckOutcome {
   provider: string;
@@ -17,33 +19,15 @@ interface CheckOutcome {
 }
 
 async function checkGemini(apiKey: string, configuredModel: string): Promise<CheckOutcome> {
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
-  );
-  if (!res.ok) {
-    return {
-      provider: 'gemini',
-      configuredModel,
-      ok: false,
-      detail: `Model list API failed (HTTP ${res.status}): ${await res.text()}`,
-    };
-  }
-  const data = (await res.json()) as {
-    models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
-  };
-  const available = (data.models ?? [])
-    .filter((m) => m.supportedGenerationMethods?.includes('generateContent'))
-    .map((m) => (m.name ?? '').replace(/^models\//, ''))
-    .filter((n) => n.startsWith('gemini'));
-
-  if (!available.includes(configuredModel)) {
-    const closest = findClosestModel(configuredModel, available);
-    return {
-      provider: 'gemini',
-      configuredModel,
-      ok: false,
-      detail: `Configured model "${configuredModel}" not found. Closest available: "${closest ?? 'none'}" (${available.length} models listed).`,
-    };
+  const modelId = encodeURIComponent(configuredModel);
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelId}`, {
+    headers: { 'x-goog-api-key': apiKey },
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) return { provider: 'gemini', configuredModel, ok: false, detail: `Model metadata HTTP ${res.status}` };
+  const metadata = await res.json() as { supportedGenerationMethods?: string[] };
+  if (!metadata.supportedGenerationMethods?.includes('generateContent')) {
+    return { provider: 'gemini', configuredModel, ok: false, detail: 'Model metadata does not list generateContent.' };
   }
 
   const google = createGoogleGenerativeAI({ apiKey });
@@ -58,6 +42,8 @@ async function checkGemini(apiKey: string, configuredModel: string): Promise<Che
       }),
     },
     temperature: 0,
+    maxRetries: 0,
+    abortSignal: AbortSignal.timeout(15_000),
   });
   const latencyMs = Date.now() - start;
   const called = out.toolCalls?.[0]?.toolName === 'ping_tool';
@@ -73,6 +59,7 @@ async function checkGemini(apiKey: string, configuredModel: string): Promise<Che
 
 async function checkGroq(apiKey: string, configuredModel: string): Promise<CheckOutcome> {
   const res = await fetch('https://api.groq.com/openai/v1/models', {
+    signal: AbortSignal.timeout(10_000),
     headers: { Authorization: `Bearer ${apiKey}` },
   });
   if (!res.ok) {
@@ -80,16 +67,16 @@ async function checkGroq(apiKey: string, configuredModel: string): Promise<Check
       provider: 'groq',
       configuredModel,
       ok: false,
-      detail: `Model list API failed (HTTP ${res.status}): ${await res.text()}`,
+      detail: `Model list API failed (HTTP ${res.status})`,
     };
   }
   const data = (await res.json()) as { data?: Array<{ id?: string }> };
   const available = (data.data ?? [])
     .map((m) => m.id ?? '')
-    .filter((id) => id && isLikelyGroqToolModel(id));
+    .filter(Boolean);
 
   if (!available.includes(configuredModel)) {
-    const closest = findClosestModel(configuredModel, available);
+    const closest = findClosestModel(configuredModel, available.filter(isLikelyGroqToolModel));
     return {
       provider: 'groq',
       configuredModel,
@@ -110,6 +97,8 @@ async function checkGroq(apiKey: string, configuredModel: string): Promise<Check
       }),
     },
     temperature: 0,
+    maxRetries: 0,
+    abortSignal: AbortSignal.timeout(15_000),
   });
   const latencyMs = Date.now() - start;
   const called = out.toolCalls?.[0]?.toolName === 'ping_tool';
@@ -124,40 +113,40 @@ async function checkGroq(apiKey: string, configuredModel: string): Promise<Check
 }
 
 async function main() {
-  const geminiProd = process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_GENERATIVE_AI_API_KEY?.trim() || undefined;
-  const geminiEval = process.env.GEMINI_API_KEY_EVAL?.trim() || undefined;
-  const groqProd = process.env.GROQ_API_KEY?.trim() || undefined;
-  const groqEval = process.env.GROQ_API_KEY_EVAL?.trim() || undefined;
-
-  if (!geminiProd && !geminiEval && !groqProd && !groqEval) {
-    console.log(
-      '[check:llm] No LLM API keys configured (GEMINI_API_KEY[_EVAL] / GROQ_API_KEY[_EVAL] absent). ' +
-        `Configured defaults: GEMINI_MODEL=${getGeminiModel()}, GROQ_MODEL=${getGroqModel()}. ` +
-        'Add keys to .env.local and re-run `npm run check:llm` to verify live tool calling.',
-    );
-    return;
+  const args = process.argv.slice(2);
+  const filter = getArgValue(args, '--scope');
+  const modelFilter = getArgValue(args, '--model');
+  const requested = (flag: string) => args.some(arg => arg === flag || arg.startsWith(`${flag}=`));
+  if (requested('--scope') && !filter) throw new Error('Expected --scope prod or --scope eval.');
+  if (requested('--model') && (!modelFilter?.trim() || modelFilter.startsWith('--'))) {
+    throw new Error('Expected a model ID after --model.');
   }
-
+  if (filter && filter !== 'prod' && filter !== 'eval') throw new Error('Expected --scope prod or --scope eval.');
+  if (modelFilter && !filter) throw new Error('--model requires an explicit --scope.');
   const results: CheckOutcome[] = [];
-  if (geminiProd) {
-    const r = await checkGemini(geminiProd, getGeminiModel());
-    results.push({ ...r, provider: 'gemini (prod)' });
+  const check = async (provider: string, model: string, probe: () => Promise<CheckOutcome>) => {
+    try {
+      results.push({ ...await probe(), provider });
+    } catch (err) {
+      const status = (err as { statusCode?: number } | null)?.statusCode;
+      results.push({ provider, configuredModel: model, ok: false,
+        detail: typeof status === 'number' ? `Probe failed (HTTP ${status})` : 'Probe failed or timed out.' });
+    }
+  };
+  for (const scope of ['prod', 'eval'] as const) {
+    if (filter && filter !== scope) continue;
+    for (const route of getConfiguredModelRoutes(scope)) {
+      if (modelFilter && modelFilter !== route.model) continue;
+      const key = route.provider === 'gemini' ? getGeminiApiKey(scope) : getGroqApiKey(scope);
+      if (!key) continue;
+      const probe = route.provider === 'gemini' ? checkGemini : checkGroq;
+      await check(`${route.provider} (${scope})`, route.model, () => probe(key, route.model));
+    }
   }
-  if (geminiEval) {
-    const r = await checkGemini(geminiEval, getGeminiModel());
-    results.push({ ...r, provider: 'gemini (eval)' });
-  } else if (geminiProd) {
-    console.warn(
-      '[check:llm] Note: GEMINI_API_KEY_EVAL is not set. Use a separate key from a DIFFERENT Google Cloud project for evals so evals never drain live-site quota.',
-    );
-  }
-  if (groqProd) {
-    const r = await checkGroq(groqProd, getGroqModel());
-    results.push({ ...r, provider: 'groq (prod)' });
-  }
-  if (groqEval) {
-    const r = await checkGroq(groqEval, getGroqModel());
-    results.push({ ...r, provider: 'groq (eval)' });
+  if (!results.length) {
+    console.log('No configured models for the requested scope.');
+    process.exitCode = 1;
+    return;
   }
 
   console.log('\n| Provider | Model | Status | Detail |');

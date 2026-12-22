@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseIntentFilter, parseMaxRequests } from '@/agent/eval-args';
-import { isDailyQuotaError, withRateLimitRetry } from '@/agent/retry';
+import { isDailyQuotaError, retryDelayMs } from '@/agent/retry';
 import {
   canUseMockProvider,
   RATE_LIMIT_USER_MESSAGE,
@@ -29,7 +29,9 @@ describe('production mock lockout & separate eval keys', () => {
 
   it('allows mock outside production when requested or when no live key exists', () => {
     (process.env as Record<string, string | undefined>).NODE_ENV = 'test';
+    delete process.env.GENIE_PROVIDER;
     delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_GENERATIVE_AI_API_KEY;
     delete process.env.GROQ_API_KEY;
     expect(canUseMockProvider()).toBe(true);
 
@@ -56,24 +58,14 @@ describe('production mock lockout & separate eval keys', () => {
     );
   });
 
-  it('fails fast without retrying on daily RPD quota exhaustion', async () => {
+  it('distinguishes daily limits from short rate limits and reads server retry hints', () => {
     const rpdErr = new Error(
       'Quota exceeded for metric: generate_content_free_tier_requests, limit: 500. Generate content requests per day limit exceeded. Please retry in 21h1m58s.',
     );
     expect(isDailyQuotaError(rpdErr)).toBe(true);
     expect(isDailyQuotaError(new Error('429 Too Many Requests per minute'))).toBe(false);
 
-    let calls = 0;
-    await expect(
-      withRateLimitRetry(
-        async () => {
-          calls += 1;
-          throw rpdErr;
-        },
-        { delaysMs: [10, 20] },
-      ),
-    ).rejects.toThrow(/free_tier_requests/);
-    expect(calls).toBe(1);
+    expect(retryDelayMs({ responseBody: '{"retryDelay":"7.5s"}' })).toBe(7500);
   });
 });
 

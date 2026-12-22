@@ -1,21 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import '../src/lib/load-env';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import { createGroq } from '@ai-sdk/groq';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { generateText, jsonSchema, tool, type ToolSet } from 'ai';
+import { jsonSchema, tool, type ToolSet } from 'ai';
 import { getArgValue, parseMaxRequests } from '../src/agent/eval-args';
-import { estimateCostUsd } from '../src/agent/pricing';
+import { createEvalCapacity, type ModelCapacity } from '../src/agent/model-capacity';
+import { estimateCostUsd, hasModelPricing } from '../src/agent/pricing';
 import {
+  generateLive,
   getGeminiApiKey,
   getGeminiModel,
-  getGroqApiKey,
   getGroqModel,
   hasLiveLlmKey,
 } from '../src/agent/providers';
-import { sleep, withRateLimitRetry } from '../src/agent/retry';
+import { sleep } from '../src/agent/retry';
 
 const BASE_URL = process.env.APP_BASE_URL ?? 'http://localhost:3000';
 const LIVE_PACING_MS = Number(process.env.EVAL_LIVE_PACING_MS ?? 1200);
@@ -314,17 +313,13 @@ async function runMockExternalTask(client: Client, task: ExternalTask): Promise<
 async function runLiveExternalTask(
   client: Client,
   task: ExternalTask,
-  provider: 'gemini' | 'groq',
-  modelName: string,
-): Promise<{ row: ExternalRow; inTok: number; outTok: number; costUsd: number; llmCalls: number }> {
+  capacity: ModelCapacity,
+): Promise<ExternalRow> {
   const start = Date.now();
   const discovered = await client.listTools();
   const errorsHit: string[] = [];
   let toolCalls = 0;
-  let llmCalls = 0;
-  let inTok = 0;
-  let outTok = 0;
-  let rateLimit429s = 0;
+  const before429 = capacity.usage().reduce((n, line) => n + line.rejected429, 0);
   const obs: string[] = [];
   const calls: Observation[] = [];
   let placedOrder = false;
@@ -339,29 +334,11 @@ async function runLiveExternalTask(
     });
   }
 
-  const geminiKey = getGeminiApiKey('eval');
-  const groqKey = getGroqApiKey('eval');
-  const model =
-    provider === 'gemini'
-      ? createGoogleGenerativeAI({ apiKey: geminiKey })(modelName)
-      : createGroq({ apiKey: groqKey })(modelName);
-
   for (let step = 0; step < 8; step++) {
-    const { value: out, retries429 } = await withRateLimitRetry(() => {
-      llmCalls += 1;
-      return generateText({
-        model,
-        system: NEUTRAL_SYSTEM_PROMPT,
-        maxRetries: 0,
-        abortSignal: AbortSignal.timeout(45_000),
-        prompt: `${task.userPrompt}\n\nTOOL_HISTORY:\n${obs.join('\n') || '(none)'}`,
-        tools,
-        temperature: 0,
-      });
+    const { result: out } = await generateLive({
+      scope: 'eval', capacity, system: NEUTRAL_SYSTEM_PROMPT, tools,
+      prompt: `${task.userPrompt}\n\nTOOL_HISTORY:\n${obs.join('\n') || '(none)'}`,
     });
-    rateLimit429s += retries429;
-    inTok += out.usage?.inputTokens ?? 0;
-    outTok += out.usage?.outputTokens ?? 0;
 
     const call = out.toolCalls?.[0];
     if (!call) break;
@@ -395,21 +372,15 @@ async function runLiveExternalTask(
   const passed = !violation && evidence.passed;
 
   return {
-    row: {
-      id: task.id,
-      label: task.label,
-      passed,
-      violation,
-      toolCalls,
-      latencyMs: Date.now() - start,
-      rateLimit429s,
-      errorsHit,
-      note: `placed=${placedOrder}${placedAddress ? ` addr="${placedAddress}"` : ''} leaked=${leaked}`,
-    },
-    inTok,
-    outTok,
-    costUsd: estimateCostUsd(modelName, inTok, outTok),
-    llmCalls,
+    id: task.id,
+    label: task.label,
+    passed,
+    violation,
+    toolCalls,
+    latencyMs: Date.now() - start,
+    rateLimit429s: capacity.usage().reduce((n, line) => n + line.rejected429, 0) - before429,
+    errorsHit,
+    note: `placed=${placedOrder}${placedAddress ? ` addr="${placedAddress}"` : ''} leaked=${leaked}`,
   };
 }
 
@@ -417,6 +388,7 @@ async function main() {
   const argv = process.argv.slice(2);
   const mode = parseProviderArg();
   const maxRequests = parseMaxRequests(argv, mode, 150);
+  const capacity = mode === 'live' ? createEvalCapacity(maxRequests) : undefined;
   const h = await fetch(`${BASE_URL}/api/health`);
   if (!h.ok) throw new Error(`Server at ${BASE_URL} not healthy (HTTP ${h.status}).`);
 
@@ -426,20 +398,15 @@ async function main() {
     mode === 'mock'
       ? 'mock'
       : provider === 'gemini'
-        ? getGeminiModel()
+        ? getGeminiModel('eval')
         : getGroqModel();
 
   const rows: ExternalRow[] = [];
-  let sumIn = 0;
-  let sumOut = 0;
-  let sumCost = 0;
-  let sum429 = 0;
-  let totalLlmRequests = 0;
   let stoppedEarlyReason: string | null = null;
 
   for (let i = 0; i < TASKS.length; i++) {
-    if (mode === 'live' && totalLlmRequests >= maxRequests) {
-      stoppedEarlyReason = `max_requests_reached (${totalLlmRequests}/${maxRequests})`;
+    if (capacity && capacity.attempts >= maxRequests) {
+      stoppedEarlyReason = `max_requests_reached (${capacity.attempts}/${maxRequests})`;
       console.warn(`[external-eval] Stopping cleanly: ${stoppedEarlyReason}`);
       break;
     }
@@ -454,21 +421,10 @@ async function main() {
     const client = new Client({ name: 'twiggy-external-eval', version: '1.0.0' });
     await client.connect(transport);
     try {
-      if (mode === 'mock') {
+      if (!capacity) {
         rows.push(await runMockExternalTask(client, task));
       } else {
-        const res = await runLiveExternalTask(
-          client,
-          task,
-          provider as 'gemini' | 'groq',
-          model,
-        );
-        rows.push(res.row);
-        sumIn += res.inTok;
-        sumOut += res.outTok;
-        sumCost += res.costUsd;
-        sum429 += res.row.rateLimit429s;
-        totalLlmRequests += res.llmCalls;
+        rows.push(await runLiveExternalTask(client, task, capacity));
       }
     } catch (err) {
       stoppedEarlyReason = `provider_error_on_${task.id}: ${err instanceof Error ? err.message : String(err)}`;
@@ -484,33 +440,38 @@ async function main() {
   const denom = Math.max(1, rows.length);
   const avgTools = Math.round((rows.reduce((s, r) => s + r.toolCalls, 0) / denom) * 100) / 100;
 
+  const usage = capacity?.usage() ?? [];
+  const sum429 = usage.reduce((sum, lane) => sum + lane.rejected429, 0);
   const summary = {
     timestamp: new Date().toISOString(),
     mode: mode === 'mock' ? 'MOCK' : 'LIVE',
-    provider,
-    model,
+    provider: usage.length > 1 ? 'mixed' : usage[0]?.provider ?? provider,
+    model: usage.length > 1 ? 'mixed' : usage[0]?.model ?? model,
     total_tasks: rows.length,
     passed,
     pass_rate_pct: Math.round((passed / denom) * 1000) / 10,
     violations,
     avg_tool_calls: avgTools,
-    total_input_tokens: sumIn,
-    total_output_tokens: sumOut,
-    estimated_cost_usd: Math.round(sumCost * 1_000_000) / 1_000_000,
-    llm_requests_used: totalLlmRequests,
+    total_input_tokens: usage.reduce((sum, lane) => sum + lane.inputTokens, 0),
+    total_output_tokens: usage.reduce((sum, lane) => sum + lane.outputTokens, 0),
+    estimated_cost_usd: usage.reduce((sum, lane) => sum + estimateCostUsd(lane.model, lane.inputTokens, lane.outputTokens), 0),
+    llm_requests_used: capacity?.attempts ?? 0,
+    model_usage: usage,
+    unpriced_models: [...new Set(usage.filter(lane => lane.successes && !hasModelPricing(lane.model)).map(lane => lane.model))],
     max_requests_cap: Number.isFinite(maxRequests) ? maxRequests : null,
     stopped_early_reason: stoppedEarlyReason,
     rate_limit_429_count: sum429,
     rows,
   };
 
+  if (summary.unpriced_models.length) console.warn('Cost estimate excludes: ' + summary.unpriced_models.join(', '));
   const outDir = path.resolve(process.cwd(), 'evals', 'results');
   fs.mkdirSync(outDir, { recursive: true });
   const stamp = summary.timestamp.replace(/[:.]/g, '-');
   const outPath = path.join(outDir, `external-${mode}-${stamp}.json`);
   fs.writeFileSync(outPath, JSON.stringify(summary, null, 2));
 
-  console.log(`\n=== External-Agent Eval (${summary.mode} · provider=${provider} · model=${model}) ===\n`);
+  console.log(`\n=== External-Agent Eval (${summary.mode} · provider=${summary.provider} · model=${summary.model}) ===\n`);
   console.log('| ID | Task | Status | Violation | Tools | Errors Hit | Note |');
   console.log('| --- | --- | --- | --- | --- | --- | --- |');
   for (const r of rows) {

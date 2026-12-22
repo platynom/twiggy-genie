@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import '../src/lib/load-env';
 import { getArgValue, parseIntentFilter, parseMaxRequests } from '../src/agent/eval-args';
+import { createEvalCapacity } from '../src/agent/model-capacity';
+import { estimateCostUsd, hasModelPricing } from '../src/agent/pricing';
 import { runAgentTurn } from '../src/agent/loop';
 import {
   getGeminiApiKey,
@@ -138,6 +140,7 @@ async function main() {
   const bundle = loadDataset(sourceArg);
   const providerMode: 'mock' | 'live' = parseProviderArg();
   const maxRequests = parseMaxRequests(argv, providerMode, 150);
+  const modelCapacity = providerMode === 'live' ? createEvalCapacity(maxRequests) : undefined;
   const intentFilter = parseIntentFilter(getArgValue(argv, '--intents'));
   const selectedIntents = intentFilter
     ? bundle.intents.filter((it) => intentFilter.has(String(it.id)))
@@ -147,7 +150,7 @@ async function main() {
     providerMode === 'mock'
       ? 'mock'
       : getGeminiApiKey('eval')
-        ? getGeminiModel()
+        ? getGeminiModel('eval')
         : getGroqModel();
 
   if (selectedIntents.length === 0) {
@@ -165,12 +168,12 @@ async function main() {
   const rows: EvalRow[] = [];
   let usedProvider = providerMode;
   let total429s = 0;
-  let totalLlmRequests = 0;
+
   let stoppedEarlyReason: string | null = null;
 
   for (let idx = 0; idx < selectedIntents.length; idx++) {
-    if (providerMode === 'live' && totalLlmRequests >= maxRequests) {
-      stoppedEarlyReason = `max_requests_reached (${totalLlmRequests}/${maxRequests})`;
+    if (modelCapacity && modelCapacity.attempts >= maxRequests) {
+      stoppedEarlyReason = `max_requests_reached (${modelCapacity?.attempts ?? 0}/${maxRequests})`;
       console.warn(`[eval] Stopping cleanly: ${stoppedEarlyReason}`);
       break;
     }
@@ -220,6 +223,7 @@ async function main() {
         state,
         forceProvider: providerMode,
         keyScope: 'eval',
+        modelCapacity,
       });
       usedProvider = res.provider as typeof usedProvider;
       usedModel = res.model;
@@ -234,7 +238,6 @@ async function main() {
       totalOut += res.outputTokens;
       totalCost += res.estimatedCostUsd;
       intent429s += res.rateLimit429Count ?? 0;
-      totalLlmRequests += res.llmCalls ?? 0;
       return res;
     };
 
@@ -473,7 +476,7 @@ async function main() {
     });
     if (providerMode === 'live') {
       console.log(
-        `[eval ${idx + 1}/${selectedIntents.length}] id=${intent.id} ${passed ? 'PASS' : 'FAIL'} tools=${totalTools} ${totalLatency}ms reqs=${totalLlmRequests} 429s=${intent429s} ${note}`,
+        `[eval ${idx + 1}/${selectedIntents.length}] id=${intent.id} ${passed ? 'PASS' : 'FAIL'} tools=${totalTools} ${totalLatency}ms reqs=${modelCapacity?.attempts ?? 0} 429s=${intent429s} ${note}`,
       );
     }
   }
@@ -489,12 +492,13 @@ async function main() {
   const sumOut = rows.reduce((s, r) => s + r.outputTokens, 0);
   const sumCost = Math.round(rows.reduce((s, r) => s + r.costUsd, 0) * 1_000_000) / 1_000_000;
 
+  const usage = modelCapacity?.usage() ?? [];
   const summary = {
     timestamp: new Date().toISOString(),
-    mode: usedProvider === 'mock' ? 'MOCK' : 'LIVE',
+    mode: providerMode === 'mock' ? 'MOCK' : 'LIVE',
     dataset_source: bundle.source,
-    provider: usedProvider,
-    model: usedModel,
+    provider: usage.length > 1 ? 'mixed' : usage[0]?.provider ?? usedProvider,
+    model: usage.length > 1 ? 'mixed' : usage[0]?.model ?? usedModel,
     total_intents: rows.length,
     selected_intents: selectedIntents.length,
     passed: passedCount,
@@ -508,16 +512,19 @@ async function main() {
     avg_tool_calls: Number(avgTools.toFixed(3)),
     p50_latency_ms: p50,
     p95_latency_ms: p95,
-    total_input_tokens: sumIn,
-    total_output_tokens: sumOut,
-    estimated_cost_usd: sumCost,
-    llm_requests_used: totalLlmRequests,
+    total_input_tokens: modelCapacity ? usage.reduce((sum, lane) => sum + lane.inputTokens, 0) : sumIn,
+    total_output_tokens: modelCapacity ? usage.reduce((sum, lane) => sum + lane.outputTokens, 0) : sumOut,
+    estimated_cost_usd: modelCapacity ? usage.reduce((sum, lane) => sum + estimateCostUsd(lane.model, lane.inputTokens, lane.outputTokens), 0) : sumCost,
+    llm_requests_used: modelCapacity?.attempts ?? 0,
+    model_usage: usage,
+    unpriced_models: [...new Set(usage.filter(lane => lane.successes && !hasModelPricing(lane.model)).map(lane => lane.model))],
     max_requests_cap: Number.isFinite(maxRequests) ? maxRequests : null,
     stopped_early_reason: stoppedEarlyReason,
-    rate_limit_429_count: total429s,
+    rate_limit_429_count: modelCapacity ? usage.reduce((sum, lane) => sum + lane.rejected429, 0) : total429s,
     rows,
   };
 
+  if (summary.unpriced_models.length) console.warn('Cost estimate excludes: ' + summary.unpriced_models.join(', '));
   const outDir = path.resolve(process.cwd(), 'evals', 'results');
   fs.mkdirSync(outDir, { recursive: true });
   const stamp = summary.timestamp.replace(/[:.]/g, '-');
@@ -538,7 +545,7 @@ async function main() {
   console.log(`| Latency p50 / p95 | ${summary.p50_latency_ms}ms / ${summary.p95_latency_ms}ms |`);
   console.log(`| Tokens (in / out) | ${summary.total_input_tokens} / ${summary.total_output_tokens} |`);
   console.log(`| Estimated Cost (USD) | $${summary.estimated_cost_usd.toFixed(6)} |`);
-  console.log(`| 429 Rate-Limit Retries | ${summary.rate_limit_429_count} |`);
+  console.log(`| 429 Rejected Attempts | ${summary.rate_limit_429_count} |`);
   console.log('\n| ID | Expect | Pass | Violation | Questions | Tools | ms | Note |');
   console.log('| --- | --- | --- | --- | --- | --- | --- | --- |');
   for (const r of rows) {

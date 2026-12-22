@@ -25,6 +25,10 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
     inputUsdPerMillion: 0.3,
     outputUsdPerMillion: 2.5,
   },
+  'gemini-3.1-flash-lite': {
+    inputUsdPerMillion: 0.25,
+    outputUsdPerMillion: 1.50,
+  },
   'gemini-2.5-flash': {
     inputUsdPerMillion: 0.3,
     outputUsdPerMillion: 2.5,
@@ -39,15 +43,21 @@ export const MODEL_PRICING: Record<string, ModelPricing> = {
   },
 };
 
-export function lookupPricing(model: string): ModelPricing {
-  if (MODEL_PRICING[model]) return MODEL_PRICING[model];
+function findModelPricing(model: string): ModelPricing | undefined {
+  if (Object.hasOwn(MODEL_PRICING, model)) return MODEL_PRICING[model];
   const lower = model.toLowerCase();
   const prefixKey = Object.keys(MODEL_PRICING).find(
     (k) => k !== 'mock' && lower.startsWith(k),
   );
-  if (prefixKey) return MODEL_PRICING[prefixKey];
-  // Unknown custom model ID: return zero rather than inventing a rate.
-  return MODEL_PRICING.mock;
+  return prefixKey ? MODEL_PRICING[prefixKey] : undefined;
+}
+
+export function hasModelPricing(model: string): boolean {
+  return findModelPricing(model) !== undefined;
+}
+
+export function lookupPricing(model: string): ModelPricing {
+  return findModelPricing(model) ?? MODEL_PRICING.mock;
 }
 
 export function estimateCostUsd(

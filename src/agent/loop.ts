@@ -9,9 +9,11 @@ import { decideMockStep } from './mock-provider';
 import { extractQuantity, formatPreviewReply, type PreviewReplyInput } from './mock-parsers';
 import { decideCartEdit } from './cart-edit';
 import { evaluatePlaceOrderGate, isExplicitAffirmative } from './policy';
+import type { ModelCapacity } from './model-capacity';
 import { estimateCostUsd } from './pricing';
 import {
   canUseMockProvider,
+  createProductionCapacity,
   getGeminiApiKey,
   getGeminiModel,
   getGroqModel,
@@ -42,6 +44,7 @@ export interface RunAgentTurnOptions {
   state: AgentSessionState;
   forceProvider?: 'mock' | 'live';
   keyScope?: LlmKeyScope;
+  modelCapacity?: ModelCapacity;
   onEvent?: (event: AgentEvent) => void;
 }
 
@@ -117,7 +120,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   const scope: LlmKeyScope = opts.keyScope ?? 'prod';
   const useMock = canUseMockProvider({ forceProvider: opts.forceProvider, scope });
 
-  const mcp = new TwiggyMcpClient(opts.bearerToken, opts.baseUrl);
+  const capacity = opts.modelCapacity ?? (scope === 'prod' && !useMock ? createProductionCapacity() : undefined);
+  const turnDeadline = scope === 'prod' ? startMs + 48_000 : undefined;
+  const mcp = new TwiggyMcpClient(opts.bearerToken, opts.baseUrl, undefined,
+    turnDeadline ? AbortSignal.timeout(Math.max(1, turnDeadline - Date.now())) : undefined);
 
   let provider = useMock
     ? 'mock'
@@ -127,10 +133,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   let model = useMock
     ? 'mock'
     : getGeminiApiKey(scope)
-      ? getGeminiModel()
+      ? getGeminiModel(scope)
       : getGroqModel();
   let inputTokens = 0;
   let outputTokens = 0;
+  let estimatedCostUsd = 0;
   let rateLimit429Count = 0;
   let llmCalls = 0;
   let finalReply = '';
@@ -184,6 +191,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             userMessage: plannerMessage,
             toolObservations: stepResults,
             keyScope: scope,
+            capacity,
+            deadline: scope === 'prod' ? startMs + 36_000 : undefined,
             clarificationAnswered,
           });
         } catch (err) {
@@ -206,6 +215,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         model = llmRes.model;
         inputTokens += llmRes.inputTokens;
         outputTokens += llmRes.outputTokens;
+        estimatedCostUsd += estimateCostUsd(llmRes.model, llmRes.inputTokens, llmRes.outputTokens);
         rateLimit429Count += llmRes.rateLimit429Count;
         llmCalls += llmRes.llmCalls;
         if (llmRes.toolCall) {
@@ -377,7 +387,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   }
 
   const latencyMs = Date.now() - startMs;
-  const estimatedCostUsd = estimateCostUsd(model, inputTokens, outputTokens);
+  const modelUsage = scope === 'prod' ? capacity?.usage() : undefined;
 
   const result: AgentTurnResult = {
     clarifyingQuestions,
@@ -395,12 +405,13 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
     preview: lastPreview,
     order: lastOrder,
     gateBlocked,
-    rateLimit429Count,
-    llmCalls,
+    rateLimit429Count: modelUsage?.reduce((n, line) => n + line.rejected429, 0) ?? rateLimit429Count,
+    llmCalls: modelUsage ? capacity?.attempts : llmCalls,
   };
 
   opts.onEvent?.({
     type: 'done',
+    modelUsage,
     reply: finalReply,
     provider,
     model,

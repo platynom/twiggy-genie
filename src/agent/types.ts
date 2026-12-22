@@ -4,6 +4,8 @@
  * Called by: src/agent/*, src/app/api/chat/route.ts.
  */
 
+import type { ModelUsage } from './model-capacity';
+
 export interface AgentMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -69,6 +71,7 @@ export type AgentEvent =
   | { type: 'order_placed'; order: unknown }
   | {
       type: 'done';
+      modelUsage?: ModelUsage[];
       reply: string;
       provider: string;
       model: string;

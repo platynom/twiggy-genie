@@ -14,6 +14,10 @@ If Vercel returns a GitHub login connection error, complete the account connecti
 
 ## 2. Configure the live fallback
 
+Before deployment, review the local routing changes and select a fallback with verified tool calling and available quota. For a verified alternate Gemini model on the existing production project, set `GEMINI_FALLBACK_MODEL=gemini-3.1-flash-lite` in the deployment environment. For a Groq fallback, use the settings below. The alternate Gemini setting is optional. For several models, configure `LLM_MODEL_ROUTES` in preferred order after each selected model passes its probe. See the [model matrix](docs/GEMINI_CAPACITY.md#model-routing-and-demo-qualification).
+
+To conserve quota, use one targeted fallback probe before enabling that route. With the chosen model configured in an approved local credential environment, run `npm run check:llm -- --scope prod --model gemini-3.1-flash-lite` for Gemini, or select the configured Groq model ID. The probe reads model metadata and makes one generation with SDK retries disabled. Keep the existing MCP Inspector demo available if a provider is rate-limited.
+
 If using Groq as the fallback, enter its production key and model ID from `.env.example` at the prompts. See the [Vercel environment CLI guide](https://vercel.com/docs/cli/env). Use `npx vercel env update <NAME> --environment production` for entries that already exist.
 
 ```powershell
@@ -62,6 +66,8 @@ Expected health response includes `db: neon`, `restaurants: 120`, `dishes: 3000`
 
 ## 6. Refresh live evals with eval-only keys
 
+Use the [capacity runbook](docs/GEMINI_CAPACITY.md) to confirm model headroom and select full-suite caps. The configured Gemini alternate is opt-in and can be verified independently before use.
+
 Start a fresh PowerShell session. Use separate eval credentials, with Gemini eval in a separate Google Cloud project. Set one or both keys at the masked prompts. Both harnesses now read only eval-scoped credentials. A missing eval key stops a live run.
 
 ```powershell
@@ -72,9 +78,9 @@ if ([string]::IsNullOrWhiteSpace($env:GEMINI_API_KEY_EVAL)) { $env:GEMINI_API_KE
 if ([string]::IsNullOrWhiteSpace($env:GROQ_API_KEY_EVAL)) { $env:GROQ_API_KEY_EVAL = ' ' }
 if ($env:GEMINI_API_KEY_EVAL -eq ' ' -and $env:GROQ_API_KEY_EVAL -eq ' ') { throw 'Supply at least one eval-only key.' }
 
-npm run eval:external -- --provider live
+npm run eval:external -- --provider live --max-requests 90
 if ($LASTEXITCODE) { throw 'External eval reported a violation or command failure.' }
-npm run eval -- --provider live --max-requests 150
+npm run eval -- --provider live --max-requests 230
 if ($LASTEXITCODE) { throw 'Genie eval reported a violation or command failure.' }
 ```
 
