@@ -126,6 +126,7 @@ export function createMcpServer(
         'Server re-checks diet, allergens (fail-closed if unknown), dish availability, and restaurant open status every time. ' +
         'Carts hold items from ONE restaurant at a time; if adding from another restaurant, confirm with the user first ' +
         'and then retry with replace_cart: true. ' +
+        'If the user stated a spending limit, pass max_total_inr: the edit is rejected (BUDGET_EXCEEDED) and the cart kept if it would go over. ' +
         'Example: { "dish_id": "D0001", "quantity": 2 }.',
       inputSchema: addToCartInput,
       outputSchema: cartOutput,
@@ -167,13 +168,18 @@ export function createMcpServer(
         'Re-validate the entire cart and produce a safety receipt plus a single-use confirmation_id (valid for 10 minutes). ' +
         'ALWAYS call preview_order and show the user the total, items, and any warnings before calling place_order. ' +
         'If total > profile budget, safety_receipt.warnings includes a budget warning (not a hard block). ' +
-        'If total > ₹2,000, safety_receipt.requires_high_value_ack is true — ask the user to explicitly confirm the exact amount.',
+        'Then WAIT for the user to reply yes; never place an order in the same turn as the preview. ' +
+        'If total > ₹2,000, safety_receipt.requires_high_value_ack is true: after the first yes, ask a SECOND time stating the exact amount (e.g. "Confirm ₹2,401?") and wait for a second explicit yes. ' +
+        'If the user stated a spending limit, pass max_total_inr; a cart over it gets BUDGET_EXCEEDED and no confirmation_id.',
       inputSchema: previewOrderInput,
       outputSchema: previewOrderOutput,
     },
-    async () => {
+    async (args) => {
       try {
-        const result = await previewOrder(ctx, { ttlMsOverride: opts?.testPreviewTtlMs });
+        const result = await previewOrder(ctx, {
+          ttlMsOverride: opts?.testPreviewTtlMs,
+          maxTotalInr: args.max_total_inr,
+        });
         return okResult(result);
       } catch (err) {
         return errResult(err);
@@ -188,7 +194,9 @@ export function createMcpServer(
       description:
         'Atomically place an order using a valid, unused, unexpired confirmation_id from preview_order. ' +
         'Rejects if the cart changed after preview, the restaurant closed, the ID expired/was reused, or belongs to another user. ' +
-        'If total > ₹2,000, MUST pass high_value_ack: true ONLY after explicit user confirmation of the amount. ' +
+        'Call only after the user explicitly said yes to the preview shown in an earlier turn. ' +
+        'If total > ₹2,000, pass high_value_ack: true ONLY after a SECOND, separate user reply confirming the exact amount; without it the call fails with HIGH_VALUE_ACK_REQUIRED and the same confirmation_id stays valid for the retry. ' +
+        'Pass max_total_inr if the user stated a spending limit. ' +
         'Delivery address is always taken from the authenticated user profile and cannot be overridden via tool arguments. ' +
         'Example: { "confirmation_id": "abc123...", "high_value_ack": false }.',
       inputSchema: placeOrderInput,
@@ -199,6 +207,7 @@ export function createMcpServer(
         const result = await placeOrder(ctx, {
           confirmation_id: args.confirmation_id,
           high_value_ack: args.high_value_ack,
+          max_total_inr: args.max_total_inr,
         });
         return okResult(result);
       } catch (err) {

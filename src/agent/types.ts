@@ -12,6 +12,8 @@ export interface AgentMessage {
 }
 
 export interface AgentSessionState {
+  /** User-stated spending cap for the current task; sent as max_total_inr. Cleared after an order. */
+  spendCapInr?: number | null;
   awaitingClarification?: boolean;
   pendingQuantity?: number;
   pendingAlternative?: {

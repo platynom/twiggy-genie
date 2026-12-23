@@ -78,6 +78,23 @@ try {
   await turn('preview order');
   await add(2);
   assert(!(await turn('yes')).ordered);
+  // C2: an explicit total cap is enforced before the cart changes, and persists.
+  await add(1);
+  const capped = await turn('make it two but keep the entire order under 400 rupees');
+  assert(!capped.preview && !capped.ordered, 'over-cap edit must not produce a confirmable preview');
+  assert.match(capped.reply, /₹400/);
+  let cart = (await client.callTool('view_cart', {})).data as { items: Array<{ quantity: number }>; total_inr: number };
+  assert.equal(cart.items.length, 1);
+  assert.equal(cart.items[0].quantity, 1);
+  assert.equal(cart.total_inr, 343);
+  assert(!(await turn('yes')).ordered, 'yes after a rejected over-cap edit must not order');
+  const inherited = await turn('make it two');
+  assert(!inherited.preview, 'the ₹400 cap stays active on a follow-up edit');
+  cart = (await client.callTool('view_cart', {})).data as typeof cart;
+  assert.equal(cart.total_inr, 343);
+  await turn('raise my limit to 700');
+  const raised = await turn('make it two');
+  assert.equal(raised.preview?.total_inr, 686);
   console.log('Chat SSE and shared MCP cart checks passed.');
 } finally {
   await client.close();

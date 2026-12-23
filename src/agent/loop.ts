@@ -9,6 +9,7 @@ import { decideMockStep } from './mock-provider';
 import { extractQuantity, formatPreviewReply, type PreviewReplyInput } from './mock-parsers';
 import { decideCartEdit } from './cart-edit';
 import { evaluatePlaceOrderGate, isExplicitAffirmative } from './policy';
+import { CAP_AWARE_TOOLS, parseSpendCap } from './spend-cap';
 import type { ModelCapacity } from './model-capacity';
 import { estimateCostUsd } from './pricing';
 import {
@@ -104,6 +105,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
     state.previewRequiresHighValueAck = false;
     state.previewTotalInr = null;
   }
+  // A stated limit stays active until the user changes it or an order completes the task.
+  const capUpdate = parseSpendCap(opts.userMessage);
+  if (capUpdate.kind === 'set') state.spendCapInr = capUpdate.maxTotalInr;
+  if (capUpdate.kind === 'clear') state.spendCapInr = null;
   const clarificationAnswered = state.awaitingClarification === true;
   const declining = /^(?:no|nope|nah|no[, ]+wait|nahi|na|mat karo|ruko|stop|wait|don't order|do not order)[.!\s]*$/i.test(opts.userMessage.trim());
   const pendingAlternative = isExplicitAffirmative(opts.userMessage) ? state.pendingAlternative : undefined;
@@ -284,6 +289,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         }
       }
 
+      // Code-level spending cap: the server rejects any edit, preview or order above it.
+      if (state.spendCapInr && CAP_AWARE_TOOLS.has(decisionTool)) {
+        decisionArgs = { ...decisionArgs, max_total_inr: state.spendCapInr };
+      }
+
       opts.onEvent?.({ type: 'tool_start', step, tool: decisionTool, args: decisionArgs });
       const res = await mcp.callTool(decisionTool, decisionArgs);
 
@@ -300,6 +310,21 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       stepResults.push({ tool: decisionTool, isError: res.isError, data: res.data });
       if (CLARIFICATION_ACTIONS.has(decisionTool)) state.awaitingClarification = false;
       opts.onEvent?.({ type: 'tool_result', entry });
+
+      // Over the stated limit: the cart was left unchanged, approval is retired, ask ONE question.
+      if (res.isError && (res.data as { error_code?: string })?.error_code === 'BUDGET_EXCEEDED') {
+        const error = res.data as { message?: string };
+        finalReply =
+          `${error.message ?? 'That would go over your spending limit.'} ` +
+          `Should I keep the cart as it is, look for a cheaper option, or raise your ₹${state.spendCapInr ?? ''} limit?`;
+        state.previewConfirmationId = null;
+        state.previewShownInPriorTurn = false;
+        state.highValueAskedInPriorTurn = false;
+        state.awaitingClarification = true;
+        clarifyingQuestions = Math.max(clarifyingQuestions, 1);
+        opts.onEvent?.({ type: 'text_delta', text: finalReply });
+        break;
+      }
 
       // Checkout results are rendered directly from MCP. The model never
       // needs to reconstruct an opaque ID from conversational history.
@@ -364,6 +389,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           state.highValueAskedInPriorTurn = false;
           state.lastAddedDishId = null;
           state.awaitingClarification = false;
+          state.spendCapInr = null;
           finalReply = `Order **${o.order_id}** placed with ${o.restaurant_name} for **₹${o.total_inr}**. ETA ~${o.eta_minutes} min.`;
           opts.onEvent?.({ type: 'text_delta', text: finalReply });
           break;

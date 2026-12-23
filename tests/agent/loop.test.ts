@@ -80,3 +80,39 @@ it('uses the shown ID only after a second confirmation at the right amount', asy
   expect(call).toHaveBeenCalledExactlyOnceWith('place_order', { confirmation_id: 'shown', high_value_ack: true });
   expect(confirmed.state.previewShownInPriorTurn).toBe(false);
 });
+
+it('injects the stated cap into a live model tool call and asks once when the server rejects it', async () => {
+  // Simulated live model output: it ignores the limit and tries to add two portions.
+  vi.mocked(runLiveLlmStep).mockResolvedValueOnce({
+    ...provider, toolCall: { tool: 'add_to_cart', args: { dish_id: 'D0005', quantity: 2 } },
+  });
+  const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue({
+    isError: true,
+    data: {
+      error_code: 'BUDGET_EXCEEDED',
+      message: "This change would make the order total ₹520, over the user's limit of ₹400. Nothing was changed.",
+    },
+    rawText: '', durationMs: 0,
+  });
+  const result = await runAgentTurn({
+    ...base, userMessage: 'two upma please, keep it under 400', state: { previewConfirmationId: 'old', previewShownInPriorTurn: true },
+  });
+  expect(call).toHaveBeenCalledExactlyOnceWith('add_to_cart', { dish_id: 'D0005', quantity: 2, max_total_inr: 400 });
+  expect(result.state.spendCapInr).toBe(400);
+  expect(result.state.previewConfirmationId).toBeNull();
+  expect(result.preview).toBeUndefined();
+  expect(result.reply).toMatch(/₹400/);
+  expect(result.clarifyingQuestions).toBe(1);
+});
+
+it('keeps an inherited cap on later turns and clears it after an order', async () => {
+  vi.mocked(runLiveLlmStep).mockResolvedValueOnce({ ...provider, toolCall: { tool: 'preview_order', args: {} } });
+  const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue({
+    isError: false,
+    data: { confirmation_id: 'c1', total_inr: 343, items: [], safety_receipt: { requires_high_value_ack: false, warnings: [] } },
+    rawText: '', durationMs: 0,
+  });
+  const turn = await runAgentTurn({ ...base, userMessage: 'preview it', state: { spendCapInr: 400 } });
+  expect(call).toHaveBeenCalledWith('preview_order', { max_total_inr: 400 });
+  expect(turn.state.spendCapInr).toBe(400);
+});

@@ -15,7 +15,7 @@ import {
   orders,
   restaurants,
 } from '@/db/schema';
-import { computeCartHash, withCartTransaction } from './cart';
+import { assertWithinSpendCap, computeCartHash, withCartTransaction } from './cart';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
@@ -29,6 +29,8 @@ export type { OrderSummary } from './order-summary';
 interface PlaceOrderInput {
   confirmation_id: string;
   high_value_ack?: boolean;
+  /** Optional user-stated spending cap; checked before the confirmation id is consumed. */
+  max_total_inr?: number;
 }
 
 export async function placeOrder(
@@ -75,6 +77,8 @@ async function placeFromLockedCart(ctx: DomainContext, input: PlaceOrderInput): 
       409,
     );
   }
+  // Like the high-value check, this runs before the id is consumed so it stays usable.
+  assertWithinSpendCap(pre.totalInr, input.max_total_inr, 'Placing this order');
   if (pre.requiresHighValueAck && input.high_value_ack !== true) {
     throw new DomainError(
       'HIGH_VALUE_ACK_REQUIRED',

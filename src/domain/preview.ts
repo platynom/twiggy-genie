@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { cartItems, carts, dishes, orderPreviews, restaurants } from '@/db/schema';
-import { computeCartHash, withCartTransaction } from './cart';
+import { assertWithinSpendCap, computeCartHash, withCartTransaction } from './cart';
 import { DomainError } from './errors';
 import { calculateEtaMinutes, getStaticCityCentroid, isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
@@ -58,12 +58,15 @@ export function resolvePreviewTtlMs(overrideMs?: number): number {
 
 export async function previewOrder(
   ctx: DomainContext,
-  opts?: { ttlMsOverride?: number },
+  opts?: { ttlMsOverride?: number; maxTotalInr?: number },
 ): Promise<PreviewOrderResponse> {
   return withCartTransaction(ctx, (locked) => createPreview(locked, opts));
 }
 
-async function createPreview(ctx: DomainContext, opts?: { ttlMsOverride?: number }): Promise<PreviewOrderResponse> {
+async function createPreview(
+  ctx: DomainContext,
+  opts?: { ttlMsOverride?: number; maxTotalInr?: number },
+): Promise<PreviewOrderResponse> {
   const now = getNow(ctx);
 
   const cartRows = await ctx.db
@@ -175,6 +178,9 @@ async function createPreview(ctx: DomainContext, opts?: { ttlMsOverride?: number
     { lat: restaurant.lat, lng: restaurant.lng },
     userCoords,
   );
+
+  // A user-stated cap is a hard limit: no confirmation id is issued for a cart over it.
+  assertWithinSpendCap(total, opts?.maxTotalInr, 'This cart');
 
   const withinBudget = total <= ctx.profile.defaultBudget;
   const over2000 = total > HIGH_VALUE_ORDER_THRESHOLD_INR;

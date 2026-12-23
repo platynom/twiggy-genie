@@ -124,13 +124,33 @@ export interface AddToCartInput {
   replace_dish_id?: string;
   /** When 'set', quantity replaces the current item qty (0 removes). Defaults to 'set'. */
   mode?: 'set' | 'increment';
+  /** Optional user-stated spending cap. The edit is rolled back if the resulting total would exceed it. */
+  max_total_inr?: number;
+}
+
+/** Throws BUDGET_EXCEEDED when a user-stated cap is set and the total is over it. */
+export function assertWithinSpendCap(totalInr: number, maxTotalInr: number | undefined, what: string): void {
+  if (maxTotalInr === undefined || maxTotalInr === null) return;
+  if (totalInr > maxTotalInr) {
+    throw new DomainError(
+      'BUDGET_EXCEEDED',
+      `${what} would make the order total ₹${totalInr}, over the user's limit of ₹${maxTotalInr}. Nothing was changed.`,
+      `Tell the user the total and their ₹${maxTotalInr} limit, and ask whether to pick a cheaper dish, reduce the quantity, or raise the limit. Do not change the cart until they answer.`,
+      422,
+    );
+  }
 }
 
 export async function addToCart(
   ctx: DomainContext,
   input: AddToCartInput,
 ): Promise<CartView> {
-  return withCartTransaction(ctx, (locked) => updateCart(locked, input));
+  return withCartTransaction(ctx, async (locked) => {
+    const cart = await updateCart(locked, input);
+    // Throwing inside the transaction rolls the edit back, so the cart is preserved.
+    assertWithinSpendCap(cart.total_inr, input.max_total_inr, 'This change');
+    return cart;
+  });
 }
 
 async function updateCart(ctx: DomainContext, input: AddToCartInput): Promise<CartView> {
@@ -278,8 +298,17 @@ async function updateCart(ctx: DomainContext, input: AddToCartInput): Promise<Ca
 
   const nextQty =
     input.mode === 'increment' && existingItem.length > 0
-      ? Math.min(50, existingItem[0].quantity + input.quantity)
+      ? existingItem[0].quantity + input.quantity
       : input.quantity;
+  if (nextQty > 50) {
+    // Report the limit instead of silently clamping, so the agent never overstates the quantity.
+    throw new DomainError(
+      'QUANTITY_LIMIT',
+      `That would make ${nextQty} × "${dish.name}"; the maximum is 50 per dish (currently ${existingItem[0]?.quantity ?? 0}).`,
+      'Tell the user the 50-per-dish limit and ask for a quantity of 50 or fewer.',
+      400,
+    );
+  }
 
   await ctx.db
     .insert(cartItems)

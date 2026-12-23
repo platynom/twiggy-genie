@@ -137,11 +137,14 @@ export const addToCartInput = {
   replace_dish_id: z.string().min(1).optional().describe('Swap this existing cart line for dish_id atomically. Keeps other lines.'),
   replace_cart: z.boolean().optional().describe('Set true ONLY after user confirms clearing an existing cart from a different restaurant.'),
   mode: z.enum(['set', 'increment']).optional().describe('"set" (default) replaces the item quantity; "increment" adds to the existing quantity.'),
+  max_total_inr: z.number().positive().optional().describe('Optional. If the user stated a spending limit (e.g. "under ₹400"), pass it here; the edit is rejected and the cart left unchanged with BUDGET_EXCEEDED instead of going over it.'),
 };
 
 export const viewCartInput = {};
 
-export const previewOrderInput = {};
+export const previewOrderInput = {
+  max_total_inr: z.number().positive().optional().describe('Optional. If the user stated a spending limit (e.g. "under ₹400"), pass it here; no confirmation_id is issued (BUDGET_EXCEEDED) with BUDGET_EXCEEDED instead of going over it.'),
+};
 
 export const previewOrderOutput = {
   confirmation_id: z.string(),
@@ -204,7 +207,8 @@ export const orderSummaryOutput = {
 
 export const placeOrderInput = {
   confirmation_id: z.string().min(1).describe('Unused, unexpired confirmation_id returned by preview_order for the exact current cart.'),
-  high_value_ack: z.boolean().optional().describe('Required to be true when safety_receipt.requires_high_value_ack is true (order total > ₹2,000), ONLY after the user explicitly confirms the amount.'),
+  high_value_ack: z.boolean().optional().describe('Required when safety_receipt.requires_high_value_ack is true (total > ₹2,000). Set true ONLY after TWO separate user replies: a first "yes" to the preview, then a second reply that confirms the exact ₹ amount after you ask again. Exactly ₹2,000 needs only the ordinary yes.'),
+  max_total_inr: z.number().positive().optional().describe('Optional. If the user stated a spending limit (e.g. "under ₹400"), pass it here; the call fails with BUDGET_EXCEEDED instead of going over it.'),
 };
 
 export const trackOrderInput = {
