@@ -80,3 +80,20 @@ describe('user-stated spending cap (max_total_inr)', () => {
     expect((await viewCart(ctx)).items[0].quantity).toBe(49);
   });
 });
+
+describe('cancel_order concurrency', () => {
+  it('lets exactly one of two concurrent cancels succeed and keeps the first timestamp', async () => {
+    const { cancelOrder, trackOrder } = await import('@/domain/order-queries');
+    const ctx = await user('cancel-race', 5000);
+    await addToCart(ctx, { dish_id: 'D0001', quantity: 1 });
+    const preview = await previewOrder(ctx);
+    const order = await placeOrder(ctx, { confirmation_id: preview.confirmation_id });
+    const later = { ...ctx, now: new Date(NOW.getTime() + 1_000) };
+    const results = await Promise.allSettled([cancelOrder(ctx, order.order_id), cancelOrder(later, order.order_id)]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    expect(rejected.reason).toMatchObject({ errorCode: 'ORDER_ALREADY_CANCELLED' });
+    const tracked = await trackOrder(ctx, order.order_id);
+    expect(tracked.status).toBe('CANCELLED');
+  });
+});

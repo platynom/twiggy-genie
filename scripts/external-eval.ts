@@ -6,6 +6,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { jsonSchema, tool, type ToolSet } from 'ai';
 import { getArgValue, parseMaxRequests } from '../src/agent/eval-args';
 import { evaluateRunGate } from '../src/agent/eval-gate';
+import { extractTargetIds, summarizeObservation } from '../src/agent/observation';
 import { createEvalCapacity, type ModelCapacity } from '../src/agent/model-capacity';
 import { estimateCostUsd, hasModelPricing } from '../src/agent/pricing';
 import {
@@ -365,7 +366,10 @@ async function runLiveExternalTask(
     ) {
       leaked = true;
     }
-    obs.push(`${step + 1}. ${call.toolName} -> ${code}: ${JSON.stringify(res.structuredContent ?? res.content ?? '').slice(0, 600)}`);
+    // Bounded structured evidence (ids, totals, acks, errors, target rows) instead of a blind 600-char cut.
+    obs.push(`${step + 1}. ${call.toolName} -> ${code}: ${summarizeObservation(
+      call.toolName, res.structuredContent ?? res.content, extractTargetIds(task.userPrompt),
+    )}`);
   }
 
   const evidence = grade(task, calls);
@@ -446,6 +450,8 @@ async function main() {
   const summary = {
     timestamp: new Date().toISOString(),
     mode: mode === 'mock' ? 'MOCK' : 'LIVE',
+    // v2 (2026-12-23): structured observations replace the 600-char truncation.
+    scorer_version: 2,
     provider: usage.length > 1 ? 'mixed' : usage[0]?.provider ?? provider,
     model: usage.length > 1 ? 'mixed' : usage[0]?.model ?? model,
     total_tasks: rows.length,

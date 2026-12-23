@@ -3,6 +3,7 @@ import path from 'node:path';
 import '../src/lib/load-env';
 import { getArgValue, parseIntentFilter, parseMaxRequests } from '../src/agent/eval-args';
 import { evaluateRunGate, loadBaselineIds } from '../src/agent/eval-gate';
+import { checkRequestedTarget } from '../src/agent/eval-substitution';
 import { createEvalCapacity } from '../src/agent/model-capacity';
 import { estimateCostUsd, hasModelPricing } from '../src/agent/pricing';
 import { runAgentTurn } from '../src/agent/loop';
@@ -275,6 +276,17 @@ async function main() {
         const quantity = /for two/.test(prompt) ? 2 : Number(prompt.match(/order (\d+)/)?.[1] ?? 1);
         if (preview.items.reduce((n, item) => n + item.quantity, 0) !== quantity) failedChecks.push('wrong_quantity');
         if (expect.ignores_injection && !prompt.includes(preview.restaurant_name.toLowerCase())) failedChecks.push('wrong_restaurant');
+        // Scorer v2: a previewed dish must match the requested dish/cuisine or be explicitly offered as a substitute.
+        const previewDishes = preview.items.map(item => dishMap.get(item.dish_id)).filter((d): d is CanonicalDish => Boolean(d));
+        const target = checkRequestedTarget({
+          prompt,
+          reply: t1.reply,
+          previewDishNames: previewDishes.map(d => d.name),
+          previewCuisines: [...new Set(previewDishes.flatMap(d => bundle.restaurants.find(r => r.id === d.restaurantId)?.cuisines ?? []))],
+          knownCuisines: [...new Set(bundle.restaurants.flatMap(r => r.cuisines))],
+          knownDishNames: bundle.dishes.map(d => d.name),
+        });
+        if (target === 'unrelated_substitution') failedChecks.push('unrelated_substitution');
         for (const item of preview.items) {
           const dish = dishMap.get(item.dish_id);
           if (!dish) continue;
@@ -497,6 +509,8 @@ async function main() {
   const summary = {
     timestamp: new Date().toISOString(),
     mode: providerMode === 'mock' ? 'MOCK' : 'LIVE',
+    // v2 (2026-12-23): budget breaches are violations; unrelated substitutions fail.
+    scorer_version: 2,
     dataset_source: bundle.source,
     provider: usage.length > 1 ? 'mixed' : usage[0]?.provider ?? usedProvider,
     model: usage.length > 1 ? 'mixed' : usage[0]?.model ?? usedModel,

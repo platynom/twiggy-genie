@@ -4,7 +4,7 @@
  * Called by: src/domain/order.ts (re-exported for REST routes and MCP tools).
  */
 
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { orderItems, orders, restaurants } from '@/db/schema';
 import { DomainError } from './errors';
 import { buildOrderSummary, type OrderSummary } from './order-summary';
@@ -127,10 +127,20 @@ export async function cancelOrder(ctx: DomainContext, orderId: string): Promise<
     );
   }
 
-  await ctx.db
+  // Conditional update: only the first of two concurrent cancels wins, and its timestamp is kept.
+  const updated = await ctx.db
     .update(orders)
     .set({ status: 'CANCELLED', cancelledAt: now })
-    .where(and(eq(orders.id, orderId), eq(orders.userId, ctx.userId)));
+    .where(and(eq(orders.id, orderId), eq(orders.userId, ctx.userId), isNull(orders.cancelledAt)))
+    .returning({ id: orders.id });
+  if (updated.length === 0) {
+    throw new DomainError(
+      'ORDER_ALREADY_CANCELLED',
+      `Order "${orderId}" is already cancelled.`,
+      'Call track_order to view the cancelled order summary.',
+      409,
+    );
+  }
 
   return trackOrder(ctx, orderId);
 }
