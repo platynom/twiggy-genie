@@ -56,20 +56,8 @@ jobs:
           RATE_LIMIT_CHAT_PER_MIN: '5000'
           APP_BASE_URL: 'http://localhost:3000'
         run: |
-          npm run dev > /tmp/next-dev.log 2>&1 &
-          SERVER_PID=$!
-          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
-
-          for i in $(seq 1 60); do
-            if curl -sf http://localhost:3000/api/health > /dev/null; then
-              echo "Server ready."
-              break
-            fi
-            sleep 1
-          done
-
-          curl -sf http://localhost:3000/api/health
-          echo ""
+          scripts/ci/server.sh start /tmp/next-dev.log '"restaurants":120' '"groups":true'
+          trap "scripts/ci/server.sh stop" EXIT
           npm run test:mcp
           npm run test:chat
           # 23 Dec features: cross-client continuity, meal planner, shared-link groups.
@@ -95,12 +83,8 @@ jobs:
           FEATURE_PLANNER: '0'
           FEATURE_GROUPS: '0'
         run: |
-          npm run dev > /tmp/next-dev-off.log 2>&1 &
-          SERVER_PID=$!
-          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
-          for i in $(seq 1 60); do curl -sf http://localhost:3000/api/health > /dev/null && break; sleep 1; done
-          curl -sf http://localhost:3000/api/flags
-          echo ""
+          scripts/ci/server.sh start /tmp/next-dev-off.log '"restaurants":120' '{"cartSync":false,"whyThis":false,"assistantSaw":false,"planner":false,"groups":false}'
+          trap "scripts/ci/server.sh stop" EXIT
           npm run test:mcp
           npm run test:chat
           npm run redteam
@@ -117,10 +101,6 @@ jobs:
           APP_BASE_URL: 'http://localhost:3000'
         run: |
           npm run seed:synthetic
-          npm run dev > /tmp/next-dev-synth.log 2>&1 &
-          SERVER_PID=$!
-          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
-          for i in $(seq 1 60); do curl -sf http://localhost:3000/api/health > /dev/null && break; sleep 1; done
-          curl -sf http://localhost:3000/api/health
-          echo ""
-          npm run eval:synthetic -- --provider mock --require-complete
+          scripts/ci/server.sh start /tmp/next-dev-synth.log '"restaurants":12,'
+          trap "scripts/ci/server.sh stop" EXIT
+          npm run eval:synthetic -- --provider mock --require-complete --baseline evals/baselines/synthetic-mock-pass-ids.json
