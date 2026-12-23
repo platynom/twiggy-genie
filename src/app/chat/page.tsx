@@ -20,6 +20,7 @@ import type {
   UntrustedDescriptionView,
   UsualSuggestionView,
 } from '@/components/chat/types';
+import { useCartSync } from '@/components/chat/useCartSync';
 import { useVoice } from '@/components/chat/useVoice';
 
 export default function ChatPage() {
@@ -41,6 +42,10 @@ export default function ChatPage() {
   const [expandedTrace, setExpandedTrace] = useState<Record<string, boolean>>({});
   const [untrustedDesc, setUntrustedDesc] = useState<UntrustedDescriptionView | null>(null);
   const [profileLabel, setProfileLabel] = useState('');
+  const [flags, setFlags] = useState<Record<string, boolean>>({});
+  const [syncNotice, setSyncNotice] = useState('');
+  const [offline, setOffline] = useState(false);
+  const watchedOrderRef = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<EventSource | null>(null);
   const voice = useVoice((transcript) =>
@@ -69,7 +74,12 @@ export default function ChatPage() {
         }`,
       );
     }
-    if (cRes.ok) setCart((await cRes.json()) as CartView);
+    if (cRes.ok) {
+      const body = (await cRes.json()) as CartView & { cart_version?: string };
+      setCart(body);
+      // Our own refresh (mount or after a Genie turn) is not an "elsewhere" change.
+      if (body.cart_version) cartSync.current?.acknowledge(body.cart_version);
+    }
     if (oRes.ok) {
       const oj = (await oRes.json()) as { orders: OrderSummaryView[] };
       setOrders(oj.orders ?? []);
@@ -80,7 +90,44 @@ export default function ChatPage() {
     }
   }
 
+  // Cross-client continuity: the same server cart may be edited from Claude, Cursor or another tab.
+  const cartSync = useCartSync({
+    enabled: flags.cartSync === true,
+    paused: sending,
+    onOnlineChange: (online) => setOffline(!online),
+    onUnauthorized: () => router.push('/login'),
+    onChange: (snapshot, origin) => {
+      const next = snapshot.body as CartView;
+      const hadItems = (cart?.items.length ?? 0) > 0;
+      setCart(next);
+      if (origin !== 'external') return;
+      // A preview or approval shown here no longer matches the cart: retire it. Never carry a
+      // "yes" across clients; Genie needs a fresh visible preview before it accepts one.
+      setAgentState((prev) => ({
+        ...prev,
+        previewConfirmationId: null,
+        previewShownInPriorTurn: false,
+        previewRequiresHighValueAck: false,
+        highValueAskedInPriorTurn: false,
+        previewTotalInr: null,
+        pendingAlternative: undefined,
+      }));
+      setSyncNotice('Cart updated elsewhere. Any earlier preview here was cleared.');
+      if (hadItems && next.items.length === 0) void refreshOrdersAfterExternalCheckout();
+    },
+  });
+
+  async function refreshOrdersAfterExternalCheckout() {
+    const res = await fetch('/api/orders');
+    if (!res.ok) return;
+    const { orders: list } = (await res.json()) as { orders: OrderSummaryView[] };
+    setOrders(list ?? []);
+    const active = (list ?? []).find((o) => !['DELIVERED', 'CANCELLED'].includes(o.status));
+    if (active && watchedOrderRef.current !== active.order_id) subscribeOrderStream(active.order_id);
+  }
+
   useEffect(() => {
+    void fetch('/api/flags').then(async (r) => (r.ok ? setFlags(await r.json()) : undefined)).catch(() => undefined);
     void refreshSidebars();
     return () => streamRef.current?.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -91,6 +138,8 @@ export default function ChatPage() {
   }, [messages]);
 
   function subscribeOrderStream(orderId: string) {
+    if (watchedOrderRef.current === orderId && streamRef.current?.readyState !== EventSource.CLOSED) return;
+    watchedOrderRef.current = orderId;
     streamRef.current?.close();
     const es = new EventSource(`/api/orders/${orderId}/stream`);
     streamRef.current = es;
@@ -154,6 +203,7 @@ export default function ChatPage() {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
     setSending(true);
+    setSyncNotice('');
     setAgentState({}); // Hide the previous approval action, including on a failed request.
     setInput('');
 
@@ -297,6 +347,12 @@ export default function ChatPage() {
               </button>
             </div>
           </div>
+
+          {(syncNotice || offline) && (
+            <div role="status" aria-live="polite" className="border-b border-sky-500/30 bg-sky-950/40 px-4 py-1.5 text-xs text-sky-200">
+              {offline ? 'Offline. Showing the last confirmed cart; it will refresh when you reconnect.' : syncNotice}
+            </div>
+          )}
 
           <MessageFeed
             messages={messages}

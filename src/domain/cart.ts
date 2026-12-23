@@ -44,6 +44,15 @@ export function computeCartHash(
   return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
 }
 
+/**
+ * Opaque version of a cart (restaurant + lines + prices). Equal carts give equal versions,
+ * so a client can poll cheaply with If-None-Match. REST only; not part of the MCP output.
+ */
+export function cartVersion(cart: CartView): string {
+  const lines = cart.items.map((i) => ({ dishId: i.dish_id, quantity: i.quantity, unitPriceInr: i.unit_price_inr }));
+  return `${cart.restaurant_id ?? 'empty'}.${computeCartHash(lines).slice(0, 16)}`;
+}
+
 export async function viewCart(ctx: DomainContext): Promise<CartView> {
   const cartRows = await ctx.db
     .select({ cart: carts, restaurant: restaurants })

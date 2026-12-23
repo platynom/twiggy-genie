@@ -61,3 +61,23 @@ Audited `src/` for any commerce rules not specified in the contest brief or `dat
 - **Retained operational safety caps (safe for grader tests)**:
   - Cart item quantity cap `1..50` (`src/domain/cart.ts`, `src/mcp/schemas.ts`): prevents integer/DB abuse; 5× higher than the largest contest intent (`10 paneer biryanis`).
   - Per-IP / per-user rate limits (`eval/token` 60/min, `/mcp` 300/min, `/api/chat` 20/min; configurable via env): protects the live deployment and LLM quota without blocking normal test runs.
+
+## 7. Spending caps are inclusive
+
+"Under ₹400", "within ₹400" and "max ₹400" all mean total ≤ ₹400: a ₹400 cart is allowed, ₹401 is
+rejected with `BUDGET_EXCEEDED`. Reason: users say "under" loosely for "not more than", and a
+strict reading would refuse exact-price matches that the user would accept. The cap is checked by
+the server on `add_to_cart`, `preview_order` and `place_order` (optional `max_total_inr`), not only
+by the model. Tests: `tests/domain/spend-cap-domain.test.ts`, `tests/agent/spend-cap.test.ts`.
+
+## 8. Cross-client cart continuity by conditional polling
+
+One server cart per account is already shared by every MCP client and the web app. The chat page
+re-reads `GET /api/cart` with `If-None-Match` every 4.5 s while the tab is visible (304 when
+unchanged), re-checks immediately on focus, reconnect and visibility, backs off to 30 s on errors,
+discards out-of-order responses and pauses while a Genie turn is running. Considered and rejected:
+WebSockets/SSE for carts (needs a long-lived connection per tab on serverless and a change bus we
+do not have; polling at this rate is cheap and survives cold starts) and a third-party realtime
+service (new hosted dependency). When the cart changes elsewhere, any preview or approval shown in
+the page is retired client-side; independently, the server rejects a stale confirmation by cart
+hash (`CART_MODIFIED`), so safety does not depend on the client noticing. Switch: `FEATURE_CART_SYNC`.

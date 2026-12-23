@@ -58,6 +58,7 @@ export default function ConnectPage() {
   const [mintedToken, setMintedToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [cartSyncOn, setCartSyncOn] = useState(false);
 
   async function refreshTokens() {
     const res = await fetch('/api/tokens');
@@ -76,6 +77,7 @@ export default function ConnectPage() {
     let active = true;
     (async () => {
       if (typeof window !== 'undefined') setOrigin(window.location.origin);
+      void fetch('/api/flags').then(async (r) => r.ok && setCartSyncOn(((await r.json()) as { cartSync?: boolean }).cartSync === true)).catch(() => undefined);
       const res = await fetch('/api/tokens');
       if (!active) return;
       if (res.status === 401) {
@@ -239,6 +241,26 @@ Request headers:
             )}
           </div>
         </section>
+
+        {cartSyncOn && (
+          <section className="rounded-xl border border-sky-800/60 bg-sky-950/30 p-6" aria-labelledby="continuity-heading">
+            <h2 id="continuity-heading" className="text-sm font-semibold text-white">Try your cart in another assistant</h2>
+            <p className="mt-1 text-xs text-slate-300">
+              One server cart per account. Connect Claude or Cursor to <code className="text-amber-300">{mcpUrl}</code> with a token
+              from above (it goes only in your client&apos;s config, never in a prompt), add a dish there, then open the chat page:
+              the cart appears within a few seconds. A change made elsewhere clears any earlier preview here, so a fresh
+              preview is always needed before ordering.
+            </p>
+            <CopyBlock
+              title="Starter prompt (paste into your assistant)"
+              subtitle="Contains no token or link secrets."
+              code={'Using Twiggy, find a vegetarian dosa under ₹400, add one to my cart, and show me the cart. Do not place the order.'}
+            />
+            <a href="/chat" className="mt-3 inline-block rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-sky-400">
+              Open my cart
+            </a>
+          </section>
+        )}
 
         <section className="grid gap-4 md:grid-cols-2">
           <CopyBlock

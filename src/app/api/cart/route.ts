@@ -6,7 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';
-import { clearCart, viewCart } from '@/domain/cart';
+import { cartVersion, clearCart, viewCart } from '@/domain/cart';
 import { DomainError, jsonError } from '@/domain/errors';
 import { requireAuth } from '@/lib/auth';
 
@@ -26,7 +26,12 @@ export async function GET(req: NextRequest) {
     }
     const db = await getDb();
     const result = await viewCart({ db, userId: auth.user.id, profile: auth.profile });
-    return NextResponse.json(result);
+    // Conditional read for cross-client sync: unchanged carts answer 304 with no body.
+    const version = cartVersion(result);
+    const etag = `"${version}"`;
+    const headers = { ETag: etag, 'Cache-Control': 'private, no-cache' };
+    if (req.headers.get('if-none-match') === etag) return new NextResponse(null, { status: 304, headers });
+    return NextResponse.json({ ...result, cart_version: version }, { headers });
   } catch (err) {
     return jsonError(err);
   }
