@@ -16,6 +16,8 @@ import type {
   ChatMsg,
   OrderSummaryView,
   SafetyReceipt,
+  PreviewEvidence,
+  AssistantSawStep,
   TraceEntry,
   UntrustedDescriptionView,
   UsualSuggestionView,
@@ -255,7 +257,10 @@ export default function ChatPage() {
             entry?: TraceEntry;
             text?: string;
             cart?: CartView;
-            preview?: { safety_receipt?: SafetyReceipt };
+            preview?: { safety_receipt?: SafetyReceipt; restaurant_id?: string };
+            evidence?: PreviewEvidence | null;
+            assistant_saw?: AssistantSawStep[] | null;
+            withheld_description_flags?: Array<{ id: string; flags: string[] }>;
             order?: OrderSummaryView;
             reply?: string;
             provider?: string;
@@ -272,7 +277,10 @@ export default function ChatPage() {
             setCart(payload.cart);
           } else if (payload.type === 'preview_shown' && payload.preview?.safety_receipt) {
             const receipt = payload.preview.safety_receipt;
-            setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, receipt } : m)));
+            const evidence = payload.evidence ?? null;
+            const assistantSaw = payload.assistant_saw ?? null;
+            const withheldFlags = payload.withheld_description_flags ?? [];
+            setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, receipt, evidence, assistantSaw, withheldFlags } : m)));
           } else if (payload.type === 'order_placed' && payload.order?.order_id) {
             subscribeOrderStream(payload.order.order_id);
           } else if (payload.type === 'text_delta' && payload.text) {
@@ -358,6 +366,7 @@ export default function ChatPage() {
             messages={messages}
             expandedTrace={expandedTrace}
             onToggleTrace={(id) => setExpandedTrace((prev) => ({ ...prev, [id]: !prev[id] }))}
+            onShowRestaurantText={(id) => void loadUntrustedDescription(id)}
             endRef={endRef}
           />
 

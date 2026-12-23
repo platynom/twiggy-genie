@@ -13,6 +13,11 @@ import { runAgentTurn } from '@/agent/loop';
 import type { AgentEvent, AgentSessionState } from '@/agent/types';
 import { DomainError, jsonError } from '@/domain/errors';
 import { getTimeOfDaySuggestions } from '@/domain/suggestions';
+import { getMenu, getWithheldDescriptionFlags } from '@/domain/menu';
+import type { PreviewOrderResponse } from '@/domain/preview';
+import { buildAssistantView, buildPreviewEvidence, restaurantIdsInTraces } from '@/agent/evidence';
+import type { ToolTraceEntry } from '@/agent/types';
+import { isEnabled } from '@/lib/flags';
 import { createApiToken, extractBearerToken, requireAuth } from '@/lib/auth';
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit';
 
@@ -81,8 +86,49 @@ export async function POST(req: NextRequest) {
   const internal = bearer ? null : await createApiToken(db, auth.user.id, 'genie-chat-internal');
   const stream = new ReadableStream({
     async start(controller) {
-      const send = (event: AgentEvent | { type: 'error'; message: string }) => {
+      const write = (event: unknown) => {
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      };
+      // Events are written in order; a preview waits for its evidence (one local DB read, no model call).
+      const turnTraces: ToolTraceEntry[] = [];
+      let turnCapInr: number | null = typeof enrichedState.spendCapInr === 'number' ? enrichedState.spendCapInr : null;
+      let queue: Promise<void> = Promise.resolve();
+      const withEvidence = async (event: AgentEvent) => {
+        if (event.type === 'tool_result') turnTraces.push(event.entry);
+        if (event.type !== 'preview_shown' || !(isEnabled('whyThis') || isEnabled('assistantSaw'))) return write(event);
+        const preview = event.preview as PreviewOrderResponse;
+        let evidence = null;
+        let assistantSaw = null;
+        let withheld: Array<{ id: string; flags: string[] }> = [];
+        try {
+          if (isEnabled('whyThis')) {
+            const menu = await getMenu({ db, userId: auth!.user.id, profile: auth!.profile }, preview.restaurant_id).catch(() => null);
+            evidence = buildPreviewEvidence({
+              preview, menu, traces: turnTraces,
+              profile: { diet: auth!.profile.diet, allergenCount: auth!.profile.allergens.length, defaultBudget: auth!.profile.defaultBudget },
+              spendCapInr: turnCapInr,
+            });
+          }
+          if (isEnabled('assistantSaw')) {
+            assistantSaw = buildAssistantView(turnTraces);
+            withheld = await getWithheldDescriptionFlags(db, restaurantIdsInTraces(turnTraces)).catch(() => []);
+          }
+        } catch {
+          evidence = null; // evidence is explanatory only; never block a preview on it
+        }
+        write({ ...event, evidence, assistant_saw: assistantSaw, withheld_description_flags: withheld });
+      };
+      const send = (event: AgentEvent | { type: 'error'; message: string }) => {
+        if (event.type === 'error') {
+          queue = queue.then(() => write(event));
+          return;
+        }
+        if (event.type === 'tool_result' && event.entry) {
+          // Track the cap the agent is using this turn for the evidence panel.
+          const cap = (event.entry.args as { max_total_inr?: number }).max_total_inr;
+          if (typeof cap === 'number') turnCapInr = cap;
+        }
+        queue = queue.then(() => withEvidence(event));
       };
 
       try {
@@ -106,6 +152,7 @@ export async function POST(req: NextRequest) {
           message: err instanceof Error ? err.message : 'Agent turn failed',
         });
       } finally {
+        await queue.catch(() => undefined);
         try {
           if (internal) await db.delete(apiTokens).where(eq(apiTokens.id, internal.id));
         } finally {

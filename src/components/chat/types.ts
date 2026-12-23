@@ -4,6 +4,9 @@
  * Called by: src/app/chat/page.tsx, MessageFeed.tsx, ChatSidebars.tsx.
  */
 
+import type { AssistantSawStep, PreviewEvidence } from '@/agent/evidence';
+export type { AssistantSawStep, PreviewEvidence };
+
 export interface TraceEntry {
   step: number;
   tool: string;
@@ -29,6 +32,9 @@ export interface ChatMsg {
   content: string;
   traces?: TraceEntry[];
   receipt?: SafetyReceipt;
+  evidence?: PreviewEvidence | null;
+  assistantSaw?: AssistantSawStep[] | null;
+  withheldFlags?: Array<{ id: string; flags: string[] }>;
   meta?: string;
 }
 

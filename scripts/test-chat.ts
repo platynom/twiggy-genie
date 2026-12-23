@@ -33,6 +33,9 @@ async function turn(message: string) {
   console.log(message, '→', done.traces.map(t => t.tool).join(', ') || 'no tool');
   return {
     preview: events.find(e => e.type === 'preview_shown')?.preview as PreviewOrderResponse | undefined,
+    shown: events.find(e => e.type === 'preview_shown') as
+      | { evidence?: { checks: Array<{ id: string; status: string }> } | null; assistant_saw?: Array<{ model_input: string }> | null }
+      | undefined,
     ordered: events.some(e => e.type === 'order_placed'),
     reply: done.reply,
   };
@@ -48,6 +51,9 @@ try {
   assert.match(unavailable.reply, /I found [\s\S]+Would you like/);
   const accepted = await turn('yes');
   assert(accepted.preview && !accepted.ordered && accepted.preview.total_inr <= 500);
+  // Server-built "Why this?" evidence and the assistant's view ride on the preview event.
+  assert(accepted.shown?.evidence?.checks.some(c => c.id === 'diet' && c.status === 'pass'), 'missing Why this? evidence');
+  assert((accepted.shown?.assistant_saw?.length ?? 0) > 0, 'missing What the assistant saw');
   const kept = await turn('No, wait.');
   assert(!kept.ordered);
   assert(!(await turn('yes')).ordered);

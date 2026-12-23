@@ -7,16 +7,18 @@
  */
 
 import type { RefObject } from 'react';
+import { AssistantSawPanel, WhyThisPanel } from './PreviewPanels';
 import { TOOL_LABELS, type ChatMsg } from './types';
 
 interface MessageFeedProps {
   messages: ChatMsg[];
   expandedTrace: Record<string, boolean>;
   onToggleTrace: (msgId: string) => void;
+  onShowRestaurantText: (restaurantId: string) => void;
   endRef: RefObject<HTMLDivElement | null>;
 }
 
-export function MessageFeed({ messages, expandedTrace, onToggleTrace, endRef }: MessageFeedProps) {
+export function MessageFeed({ messages, expandedTrace, onToggleTrace, onShowRestaurantText, endRef }: MessageFeedProps) {
   return (
     <div className="flex-1 space-y-4 overflow-y-auto p-4">
       {messages.map((m) => (
@@ -58,6 +60,11 @@ export function MessageFeed({ messages, expandedTrace, onToggleTrace, endRef }: 
                 </span>
               )}
             </div>
+          )}
+
+          {m.evidence && <WhyThisPanel evidence={m.evidence} />}
+          {m.assistantSaw && m.assistantSaw.length > 0 && (
+            <AssistantSawPanel steps={m.assistantSaw} withheld={m.withheldFlags ?? []} onShowRestaurantText={onShowRestaurantText} />
           )}
 
           {m.traces && m.traces.length > 0 && (

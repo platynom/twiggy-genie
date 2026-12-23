@@ -81,3 +81,16 @@ do not have; polling at this rate is cheap and survives cold starts) and a third
 service (new hosted dependency). When the cart changes elsewhere, any preview or approval shown in
 the page is retired client-side; independently, the server rejects a stale confirmation by cart
 hash (`CART_MODIFIED`), so safety does not depend on the client noticing. Switch: `FEATURE_CART_SYNC`.
+
+## 9. "Why this?" and "What the assistant saw" are server-built, never model-written
+
+The preview event carries `evidence` built by `src/agent/evidence.ts` from three sources only: the
+server preview, a fresh `get_menu` read checked against the user's profile, and this turn's tool
+trace (search position and filters). No extra model call is made and nothing in it is sent to a
+model. Personal allergen labels are not repeated in the payload (only a count); dish allergens are
+catalog facts. "What the assistant saw" runs the same `observationForModel` function the prompt
+builder uses, so the panel cannot drift from the model's real input. MCP output deliberately omits
+flags derived from withheld descriptions (so the model learns nothing from hidden text); the panel
+gets those flag labels, never the text, from `getWithheldDescriptionFlags`. Switches:
+`FEATURE_WHY_THIS`, `FEATURE_ASSISTANT_SAW`. Tests cover all six injected restaurants
+(R023, R041, R058, R096, R111, R118) and confirm no clean restaurant is flagged.

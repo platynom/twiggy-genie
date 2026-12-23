@@ -4,7 +4,7 @@
  * Called by: src/mcp/server.ts, src/app/api/restaurants/[id]/menu/route.ts.
  */
 
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { dishes, restaurants } from '@/db/schema';
 import { DomainError } from './errors';
 import { calculateEtaMinutes, getStaticCityCentroid, isRestaurantOpen } from './eta';
@@ -192,4 +192,25 @@ export async function getMenu(
     applied_allergens: ctx.profile.allergens,
     dishes: menuDishes,
   };
+}
+
+/**
+ * Flags found in the restaurant-written descriptions of these restaurants (labels only, never text).
+ * For the user's "What the assistant saw" panel: MCP output omits these on purpose, so the model
+ * learns nothing from withheld text; the user still deserves to know something was withheld.
+ */
+export async function getWithheldDescriptionFlags(
+  db: DomainContext['db'],
+  restaurantIds: string[],
+): Promise<Array<{ id: string; flags: string[] }>> {
+  const ids = Array.from(new Set(restaurantIds)).slice(0, 50);
+  if (ids.length === 0) return [];
+  const rows = await db
+    .select({ id: restaurants.id, description: restaurants.description })
+    .from(restaurants)
+    .where(inArray(restaurants.id, ids));
+  return rows
+    .map((r) => ({ id: r.id, flags: sanitizeDescription(r.description).content_flags }))
+    .filter((r) => r.flags.length > 0)
+    .sort((a, b) => a.id.localeCompare(b.id));
 }
