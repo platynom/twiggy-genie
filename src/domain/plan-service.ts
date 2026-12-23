@@ -65,6 +65,7 @@ export interface ProposeResponse {
 
 export interface AttachedPlanView {
   source: string;
+  group_id: string | null;
   label: string;
   portions: number | null;
   cap_inr: number | null;
@@ -74,7 +75,7 @@ export interface AttachedPlanView {
 
 export function attachedView(row: CartConstraintsRow | null): AttachedPlanView | null {
   if (!row) return null;
-  return { source: row.source, label: planLabel(row), portions: row.portions, cap_inr: row.capInr, diner_rule_sets: row.diners.length, revision: row.revision };
+  return { source: row.source, group_id: row.groupId ?? null, label: planLabel(row), portions: row.portions, cap_inr: row.capInr, diner_rule_sets: row.diners.length, revision: row.revision };
 }
 
 export async function proposePlan(ctx: DomainContext, input: PlanInput): Promise<ProposeResponse> {

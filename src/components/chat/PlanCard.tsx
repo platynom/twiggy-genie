@@ -6,6 +6,7 @@
  *      places an order. Totals shown here are display only; the server re-checks everything.
  * Called by: src/app/chat/page.tsx (remounted with a new key when chat supplies a new request).
  */
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type { CartView } from './types';
 
@@ -67,13 +68,14 @@ function ProposalView({ p, label, selected, onSelect }: { p: Proposal; label: st
   );
 }
 
-export function PlanCard({ initial, proposal: incoming, currentCart, onClose, onApplied, onNotice }: {
+export function PlanCard({ initial, proposal: incoming, currentCart, onClose, onApplied, onNotice, groupsEnabled = false }: {
   initial: PlanFormValue;
   proposal: ProposeResponse | null;
   currentCart: CartView | null;
   onClose: () => void;
   onApplied: (result: ApplyResult) => void;
   onNotice: (text: string) => void;
+  groupsEnabled?: boolean;
 }) {
   const [form, setForm] = useState<PlanFormValue>(initial);
   const [avoidText, setAvoidText] = useState(initial.extra_diners.flatMap((d) => d.allergens).join(', '));
@@ -82,6 +84,7 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
 
 
   const dietCount = (diet: Diet) => form.extra_diners.filter((d) => d.diet === diet && d.allergens.length === 0).length;
@@ -140,6 +143,25 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
       onApplied(body as ApplyResult);
       onNotice(`Web action: meal plan applied to your cart (₹${(body as ApplyResult).cart.total_inr}, ${chosen.portions} portions). No order was placed. Say "preview order" when you're ready.`);
       onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  }
+
+  async function startGroup() {
+    if (!proposal || !chosen) return;
+    setBusy(true); setError(null);
+    try {
+      const res = await fetch('/api/groups', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          planned_portions: chosen.portions, cap_inr: proposal.request.cap_inr, city: proposal.city, cuisine: proposal.request.cuisine ?? null,
+          restaurant_id: chosen.restaurant_id, reserved_diners: proposal.request.extra_diners, seed_lines: chosen.lines.map((l) => ({ dish_id: l.dish_id, quantity: l.quantity })),
+        }),
+      });
+      const body = (await res.json()) as { id?: string; message?: string };
+      if (!res.ok || !body.id) throw new Error(body.message ?? `HTTP ${res.status}`);
+      router.push(`/groups/${body.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally { setBusy(false); }
@@ -211,9 +233,16 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
           {options.map((o) => <ProposalView key={o.key} p={o.p} label={o.key} selected={choice === o.key} onSelect={() => { setChoice(o.key); setReview(false); }} />)}
 
           {chosen && !review && (
-            <button type="button" onClick={() => setReview(true)} className="rounded-lg border border-amber-400 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-950/40">
-              Review cart changes
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => setReview(true)} className="rounded-lg border border-amber-400 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-950/40">
+                Review cart changes
+              </button>
+              {groupsEnabled && (
+                <button type="button" disabled={busy} onClick={() => void startGroup()} className="rounded-lg border border-sky-400 px-3 py-1.5 text-sky-200 hover:bg-sky-950/40 disabled:opacity-60" title="Friends join with a link and add their own restrictions and requests">
+                  Start a group with this plan
+                </button>
+              )}
+            </div>
           )}
           {chosen && review && (
             <div className="rounded-lg border border-slate-700 bg-slate-900/70 p-2.5" aria-label="Cart changes">

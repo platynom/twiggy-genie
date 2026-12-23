@@ -18,6 +18,7 @@ import {
 import { assertWithinSpendCap, computeCartHash, withCartTransaction } from './cart';
 import { assertCartMeetsConstraints, clearCartConstraints, constraintDigest, loadCartConstraints } from './cart-constraints';
 import { DomainError } from './errors';
+import { assertGroupCartStillValid, markGroupOrdered } from './groups';
 import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
 import { buildOrderSummary, type OrderSummary } from './order-summary';
@@ -189,6 +190,7 @@ async function placeFromLockedCart(ctx: DomainContext, input: PlaceOrderInput): 
     );
   }
   await assertCartMeetsConstraints(ctx, constraints);
+  if (constraints?.source === 'group') await assertGroupCartStillValid(ctx, constraints);
 
   const maxPrepMin =
     itemRows.length > 0
@@ -248,6 +250,7 @@ async function placeFromLockedCart(ctx: DomainContext, input: PlaceOrderInput): 
   await ctx.db.insert(orderItems).values(savedItems);
   await ctx.db.delete(carts).where(eq(carts.userId, ctx.userId));
   // The plan is fulfilled by this order; later carts start unrestricted (beyond the profile).
+  if (constraints?.source === 'group' && constraints.groupId) await markGroupOrdered(ctx.db, constraints.groupId, orderId, now);
   if (constraints) await clearCartConstraints(ctx);
 
   return buildOrderSummary({

@@ -7,7 +7,7 @@
 import { inArray, notInArray, sql } from 'drizzle-orm';
 import { loadDataset } from '../data/adapter';
 import { createDb, type AppDb } from './client';
-import { carts, dishes, orderPreviews, orders, restaurants } from './schema';
+import { carts, dishes, groupContributions, groups, orderPreviews, orders, restaurants } from './schema';
 import type { DatasetBundle } from '../data/types';
 
 export async function seedDatabase(db: AppDb, bundle: DatasetBundle): Promise<{
@@ -28,6 +28,10 @@ export async function seedDatabase(db: AppDb, bundle: DatasetBundle): Promise<{
       await db.delete(orders).where(inArray(orders.restaurantId, staleIds));
       await db.delete(orderPreviews).where(inArray(orderPreviews.restaurantId, staleIds));
       await db.delete(carts).where(inArray(carts.restaurantId, staleIds));
+      // Group drafts that point at stale (non-bundle) rows go with them.
+      const staleDishes = db.select({ id: dishes.id }).from(dishes).where(inArray(dishes.restaurantId, staleIds));
+      await db.delete(groupContributions).where(inArray(groupContributions.dishId, staleDishes));
+      await db.delete(groups).where(inArray(groups.restaurantId, staleIds));
       await db.delete(restaurants).where(inArray(restaurants.id, staleIds));
     }
   }

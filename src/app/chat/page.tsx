@@ -53,7 +53,7 @@ export default function ChatPage() {
   const [planInitial, setPlanInitial] = useState<PlanFormValue>({ portions: null, cap_inr: null, extra_diners: [] });
   const [planProposal, setPlanProposal] = useState<ProposeResponse | null>(null);
   const [planKey, setPlanKey] = useState(0);
-  const [attachedPlan, setAttachedPlan] = useState<{ label: string; source: string } | null>(null);
+  const [attachedPlan, setAttachedPlan] = useState<{ label: string; source: string; group_id?: string | null } | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<EventSource | null>(null);
   const voice = useVoice((transcript) =>
@@ -89,7 +89,7 @@ export default function ChatPage() {
       if (body.cart_version) cartSync.current?.acknowledge(body.cart_version);
     }
     void fetch('/api/plan/attached').then(async (r) => {
-      if (r.ok) setAttachedPlan(((await r.json()) as { attached_plan: { label: string; source: string } | null }).attached_plan);
+      if (r.ok) setAttachedPlan(((await r.json()) as { attached_plan: { label: string; source: string; group_id: string | null } | null }).attached_plan);
     }).catch(() => undefined);
     if (oRes.ok) {
       const oj = (await oRes.json()) as { orders: OrderSummaryView[] };
@@ -418,7 +418,14 @@ export default function ChatPage() {
 
           {attachedPlan && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-950/20 px-4 py-1.5 text-xs text-amber-100">
-              <span>Cart follows a {attachedPlan.label}: every dish must suit every diner{attachedPlan.label.includes('cap') ? ' and fit the cap' : ''}.</span>
+              <span>
+                {attachedPlan.source === 'group'
+                  ? 'Your cart holds an imported group order. It is locked until you reopen or abandon the group; preview and confirm it here as usual.'
+                  : `Cart follows a ${attachedPlan.label}: every dish must suit every diner${attachedPlan.label.includes('cap') ? ' and fit the cap' : ''}.`}
+              </span>
+              {attachedPlan.source === 'group' && attachedPlan.group_id && (
+                <a href={`/groups/${attachedPlan.group_id}`} className="rounded border border-amber-400/60 px-2 py-0.5 hover:bg-amber-900/40">Open group</a>
+              )}
               {attachedPlan.source === 'plan' && (
                 <button type="button" onClick={() => void leaveAttachedPlan()} className="rounded border border-amber-400/60 px-2 py-0.5 hover:bg-amber-900/40">Leave plan</button>
               )}
@@ -459,6 +466,7 @@ export default function ChatPage() {
               onClose={() => setPlanOpen(false)}
               onApplied={onPlanApplied}
               onNotice={addStatus}
+              groupsEnabled={flags.groups === true}
             />
           )}
 

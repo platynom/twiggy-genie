@@ -48,6 +48,17 @@ export function planLabel(row: CartConstraintsRow): string {
   return row.source === 'group' ? `group order (${who})` : `meal plan (${who}${row.capInr !== null ? `, ₹${row.capInr} cap` : ''})`;
 }
 
+/** An imported group cart is frozen against ordinary edits from any client (REST or MCP). */
+export function assertGroupCartUnlocked(row: CartConstraintsRow | null): void {
+  if (row?.source !== 'group') return;
+  throw new DomainError(
+    'GROUP_CART_LOCKED',
+    'This cart holds an imported group order and is locked against edits.',
+    'Tell the user this is a group order: preview_order can review it as is. To change it, the host reopens the group on the Twiggy web page; to drop it, the host abandons the group there.',
+    409,
+  );
+}
+
 /** Throws when the dish does not suit every diner in the attached plan. */
 export function assertDishMeetsConstraints(row: CartConstraintsRow | null, dish: DishFacts): void {
   if (!row) return;

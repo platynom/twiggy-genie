@@ -119,3 +119,41 @@ by add_to_cart, preview_order and place_order for every client, using existing e
 preview stores a constraint digest; attaching, changing or leaving a plan invalidates earlier
 previews (`CART_MODIFIED`). A successful order removes the plan. Switch: `FEATURE_PLANNER` (the
 constraint checks and "Leave plan" keep working when it is off).
+
+## 11. Shared-link group orders: a separate draft, imported into the host's own cart
+
+The group is a draft (`groups`, `group_members`, `group_contributions`, `group_invites`; additive
+migration 0004). It never owns a cart or an order: carts, cart_items and orders keep their one-user
+ownership. Requests are proposals; identical dishes are summed deterministically with attribution;
+every conflict (a dish that does not suit someone, an unavailable dish, a closed restaurant, over the
+budget, over 50 per dish) is listed and must be resolved explicitly (the guest removes it or the host
+declines it, which stays visible). Nothing is dropped silently. Rules that apply: each joined member's
+CURRENT saved profile (the minimum) plus stricter meal-only extras, plus the rules the host stated
+for people who have not joined (carried over from the plan; only the host can clear them, explicitly).
+
+Writes take the group row FOR UPDATE and require the caller's expected revision (`GROUP_CHANGED`
+with the latest view otherwise). Material edits bump the revision, which resets everyone's
+readiness. The host approves ("freeze") a revision only when every guest is ready for it and nothing
+conflicts, then imports it with one `withCartTransaction` (lock order host profile → group row;
+nothing locks the other way). Import is idempotent (a repeat returns `already_applied`) and
+all-or-nothing (a failing line rolls back the old-cart replacement too; tested with a DB trigger).
+The imported cart is locked against ordinary edits from every client (`GROUP_CART_LOCKED`, with a
+next_step for external assistants). Preview and checkout re-read the group, every member's current
+restrictions and current prices: a reopened/expired/changed group, a stricter profile, a membership
+change or a price change makes the old approval unusable (`CART_MODIFIED`). Checkout itself is the
+normal Genie preview + separate yes (second amount question above ₹2,000). Ready/approve/import never
+count as a yes. On success the group becomes "ordered"; guests see only "Order placed".
+
+Invites: a random 192-bit secret, stored as SHA-256, returned once inside the link's `#fragment` (never
+sent to servers or logs). The join page swaps it for a 30-minute httpOnly cookie scoped to
+`/api/groups`, removes it from the address bar, and survives a login/sign-up round trip
+(`?next=` accepts only a fixed list of same-site paths). Opening a link joins nobody: joining is an
+explicit action with consent to apply the guest's saved restrictions. Others see aliases, readiness
+and "has restrictions", never labels, emails, addresses, tokens or order history; the host's alias
+defaults to "Host", not the account name.
+
+Live updates: visible-tab conditional polling (ETag over the whole view, so profile-driven conflict
+changes show too), not SSE. The existing SSE stream is per-order and short-lived; a per-group stream
+on serverless would hold one function open per viewer and still need a change feed we do not have.
+Switch: `FEATURE_GROUPS` turns off creating, inviting and joining; viewing, importing a frozen draft,
+reopening and abandoning keep working, and every cart check stays in force (tested).

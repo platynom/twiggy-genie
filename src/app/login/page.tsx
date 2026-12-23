@@ -10,6 +10,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { NavBar } from '@/components/NavBar';
+import { safeNextPath } from '@/lib/safe-next';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -33,7 +34,7 @@ export default function LoginPage() {
         setError(data.message ?? 'Login failed');
         return;
       }
-      router.push('/chat');
+      router.push(safeNextPath(window.location.search));
       router.refresh();
     } finally {
       setLoading(false);

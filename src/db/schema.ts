@@ -193,6 +193,81 @@ export const cartConstraints = pgTable('cart_constraints', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+/**
+ * Shared-link group order drafts. The group never owns a cart or an order: the host imports a
+ * frozen revision into the host's own cart (with group cart_constraints) and checks out as usual.
+ * Status: open -> frozen -> applied -> ordered; reopen goes back to open; abandoned/expired end it.
+ */
+export const groups = pgTable(
+  'groups',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('open'),
+    city: text('city').notNull(),
+    restaurantId: text('restaurant_id').references(() => restaurants.id),
+    plannedPortions: integer('planned_portions').notNull(),
+    /** Rules the host stated for people who have not joined (e.g. "one Jain, one peanut allergy"). */
+    reservedDiners: jsonb('reserved_diners').$type<Array<{ diet: string; allergens: string[] }>>().notNull().default([]),
+    capInr: integer('cap_inr'),
+    cuisine: text('cuisine'),
+    revision: integer('revision').notNull().default(1),
+    frozenRevision: integer('frozen_revision'),
+    appliedRevision: integer('applied_revision'),
+    orderId: text('order_id'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('groups_owner_idx').on(t.ownerId)],
+);
+
+export const groupMembers = pgTable(
+  'group_members',
+  {
+    id: text('id').primaryKey(),
+    groupId: text('group_id').notNull().references(() => groups.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(), // 'host' | 'guest'
+    alias: text('alias').notNull(),
+    /** Meal-specific rules ON TOP of the member's saved profile (never looser). */
+    extraDiet: text('extra_diet'),
+    extraAllergens: jsonb('extra_allergens').$type<string[]>().notNull().default([]),
+    readyRevision: integer('ready_revision'),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('group_members_group_user_idx').on(t.groupId, t.userId)],
+);
+
+export const groupContributions = pgTable(
+  'group_contributions',
+  {
+    id: text('id').primaryKey(),
+    groupId: text('group_id').notNull().references(() => groups.id, { onDelete: 'cascade' }),
+    memberId: text('member_id').notNull().references(() => groupMembers.id, { onDelete: 'cascade' }),
+    dishId: text('dish_id').notNull().references(() => dishes.id),
+    quantity: integer('quantity').notNull(),
+    /** 'active' or 'declined' (declined by the host, still visible to everyone). */
+    status: text('status').notNull().default('active'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('group_contributions_member_dish_idx').on(t.memberId, t.dishId)],
+);
+
+export const groupInvites = pgTable(
+  'group_invites',
+  {
+    id: text('id').primaryKey(),
+    groupId: text('group_id').notNull().references(() => groups.id, { onDelete: 'cascade' }),
+    /** SHA-256 of the invite secret; the secret itself is never stored. */
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('group_invites_token_idx').on(t.tokenHash)],
+);
+
 export const orders = pgTable(
   'orders',
   {
