@@ -13,6 +13,8 @@
     "db:generate": "drizzle-kit generate",
     "seed": "tsx src/db/seed.ts",
     "seed:demo": "tsx src/db/seed-demo.ts",
+    "db:migrate": "tsx scripts/db-migrate.ts",
+    "db:verify": "tsx scripts/db-verify.ts",
     "seed:synthetic": "tsx src/db/seed.ts --source=synthetic",
     "redteam": "tsx scripts/redteam.ts",
     "test:chat": "tsx scripts/test-chat.ts",

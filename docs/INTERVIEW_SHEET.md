@@ -56,8 +56,8 @@ instruction-like text; tests prove none of it reaches the model. Tests: `tests/a
 Code: redeploy the previous revision; migrations 0003/0004 are additive, so old code runs on the new
 schema. Feature: `FEATURE_*=0`; carts that already carry plan/group rules keep every check and can be
 left/abandoned. Data: an import that fails on any line rolls back entirely, including the old-cart
-replacement (tested with an injected DB trigger). Neon is migrated by `npm run seed` before deploy,
-never at runtime; `/api/health` reports `schema` and `release:check` fails if it lags.
+replacement (tested with an injected DB trigger). Neon is migrated by the migration-only `npm run db:migrate` before deploy
+(atomic per file), never at runtime; `/api/health` reports `schema` and `release:check` fails if it lags.
 
 **One honest trade-off per feature.**
 - Continuity: polling every 4.5 s instead of push. Cheap (304s, ~0 bytes idle) and serverless-safe, but up to ~4.5 s behind.

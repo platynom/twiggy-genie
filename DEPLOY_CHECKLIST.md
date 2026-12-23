@@ -27,7 +27,9 @@ npx vercel env add GROQ_MODEL --environment production --type config
 
 ## 3. Deploy the submission revision
 
-> **This release adds two additive migrations (`0003_cart_constraints`, `0004_groups`). Run step 4 FIRST.**
+> **This release adds two additive migrations (`0003_cart_constraints`, `0004_groups`). Apply them FIRST,**
+> **with the migration-only command and a backup, following [docs/MIGRATION_RUNBOOK.md](docs/MIGRATION_RUNBOOK.md).**
+> (`npm run seed:demo` in step 4 also migrates, but it resets demo profiles; use it only for that.)
 > Neon production never migrates at runtime. If the new code runs before the migration, every
 > `add_to_cart` fails because it reads `cart_constraints`. The migrations only add tables and one
 > nullable column, so the currently deployed code keeps working on the migrated database.
@@ -75,7 +77,7 @@ Expected health response includes `db: neon`, `restaurants: 120`, `dishes: 3000`
 
 - **Code:** redeploy the previous revision (`npx vercel deploy --prod` from that checkout, or promote the previous deployment in Vercel). Migrations 0003/0004 are additive; older code ignores the new tables and column, so no database rollback is needed.
 - **One feature:** set `FEATURE_CART_SYNC`, `FEATURE_WHY_THIS`, `FEATURE_ASSISTANT_SAW`, `FEATURE_PLANNER` or `FEATURE_GROUPS` to `0` in Vercel and redeploy. Carts that already carry plan or group rules keep every check, and their owners can still leave the plan or abandon the group.
-- **Never** drop the new tables on production while any cart carries plan or group rules.
+- **Never** drop the new tables on production while any cart carries plan or group rules. Rolling the code back to a build older than `a97f5c7` stops enforcing those rules: follow the checks in [MIGRATION_RUNBOOK §2](docs/MIGRATION_RUNBOOK.md#2-roll-back-safely) first.
 
 ## 6. Refresh live evals with eval-only keys
 

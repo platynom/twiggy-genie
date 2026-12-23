@@ -164,7 +164,7 @@ draft, reopen and abandon keep working.
 The [live app](https://twiggy-genie-xi.vercel.app) runs on Vercel in Singapore (`sin1`) and uses Neon Postgres in Singapore (`aws-ap-southeast-1`). Each `POST /mcp` creates a stateless Streamable HTTP transport and authenticates its bearer token. The Neon WebSocket pool uses a short idle timeout, with no scheduled keep-alive requests.
 
 - Runtime configuration includes `DATABASE_URL`, `APP_BASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, and `GROQ_MODEL`.
-- **Migrations are not applied at runtime on Neon in production.** Run `npm run seed` against Neon (it applies pending migrations, then upserts the catalog) **before** deploying code that needs them; `/api/health` reports `schema` and `npm run release:check` fails if it lags.
+- **Migrations are not applied at runtime on Neon in production.** Run the migration-only `npm run db:migrate` against Neon **before** deploying code that needs them ([runbook](docs/MIGRATION_RUNBOOK.md)); `/api/health` reports `schema` and `npm run release:check` fails if it lags.
 - Optional runtime settings include `FEATURE_*` switches, `RATE_LIMIT_PLAN_PER_MIN`, `RATE_LIMIT_EVAL_TOKEN_PER_MIN`, `RATE_LIMIT_MCP_PER_MIN`, `RATE_LIMIT_CHAT_PER_MIN`, `DELIVERY_SPEED_KMH`, `HANDOFF_BUFFER_MIN`, `SIM_ACCEPTED_MIN`, and `SIM_PREPARING_MIN`.
 - The local eval runner uses `GEMINI_API_KEY_EVAL` and/or `GROQ_API_KEY_EVAL`. The deployment workflow is in [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md).
 
