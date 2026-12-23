@@ -8,7 +8,7 @@
  * the same guard as add_to_cart). One restaurant per plan. One catalog portion per diner is an
  * explicit, editable assumption, not a nutrition claim.
  *
- * Search scope: plans of one dish (all portions) or two different dishes with an even split
+ * Search scope: plans of one dish (all portions) or two different base dishes with an even split
  * (odd counts: the extra portion is tried on each dish). This scope always contains the
  * cheapest-eligible-dish plan, so if nothing fits, the lower bound
  * `portions × cheapest eligible price` > cap proves no plan of that many portions exists at all.
@@ -16,6 +16,7 @@
  * Objective (lexicographic; never "maximise spend"; a ranking rule, not a claim of optimality):
  *   1. more lines matching the requested dish words (only when the user named some)
  *   2. no dessert-like items (meal suitability by a documented name list; the catalog has no category)
+ *   2b. (groups only) stay at the group's current restaurant when a valid plan exists there
  *   3. variety: two different base dishes before one ("Jeera Rice" and "Jeera Rice (Large)" are one)
  *   4. higher portion-weighted dish rating
  *   5. shorter ETA (slowest dish's prep + travel, same formula as preview_order)
@@ -64,6 +65,8 @@ export interface PlanRequest {
   maxSpice?: number | null;
   maxEtaMinutes?: number | null;
   query?: string | null;
+  /** Groups: prefer plans at this restaurant (guests' requests are there). */
+  preferRestaurantId?: string | null;
 }
 
 export interface PlanLine { dish_id: string; name: string; quantity: number; unit_price_inr: number; line_total_inr: number; dessert_like: boolean }
@@ -101,7 +104,7 @@ export interface PlanResult {
 
 const DESSERT_LIKE = /\b(gulab jamun|rasmalai|brownie|custard|chikki|kulfi|kheer|halwa|jalebi|ladoo|laddu|barfi|payasam|ice ?cream|cake|pastry|mousse|falooda|lassi|shake|juice|coffee|tea|soda)\b/i;
 export const SHARED_MEAL_POLICY = 'Every dish must suit every diner; one restaurant; one catalog portion per diner (editable).';
-export const SEARCH_SCOPE = 'All open restaurants in the city; plans of one dish, or two dishes split evenly.';
+export const SEARCH_SCOPE = 'All open restaurants in the city; plans of one dish, or two different dishes split evenly.';
 
 /** "Jeera Rice (Large)" -> "jeera rice": size/combo variants are the same dish for variety. */
 export function baseDishName(name: string): string {
@@ -132,13 +135,14 @@ function matchesQuery(d: PlannerDish, tokens: string[]): boolean {
 
 interface Candidate { r: PlannerRestaurant; lines: Array<{ d: PlannerDish; q: number }>; total: number; eta: number; key: number[]; ids: string }
 
-function buildCandidate(r: PlannerRestaurant, lines: Array<{ d: PlannerDish; q: number }>, tokens: string[]): Candidate {
+function buildCandidate(r: PlannerRestaurant, lines: Array<{ d: PlannerDish; q: number }>, tokens: string[], prefer: string | null = null): Candidate {
   const total = lines.reduce((s, l) => s + l.d.priceInr * l.q, 0);
   const eta = Math.max(...lines.map((l) => l.d.prepMinutes)) + r.travelMinutes;
   const ratingSum = lines.reduce((s, l) => s + l.q * Math.round(l.d.rating * 10), 0);
   const key = [
     -lines.filter((l) => matchesQuery(l.d, tokens)).length,
     lines.some((l) => isDessertLike(l.d.name)) ? 1 : 0,
+    prefer && r.id !== prefer ? 1 : 0,
     -new Set(lines.map((l) => baseDishName(l.d.name))).size,
     -ratingSum,
     eta,
@@ -218,6 +222,7 @@ export function planMeal(req: PlanRequest, catalog: PlannerRestaurant[], cityLab
   }
 
   const tokens = queryTokens(req.query);
+  const prefer = req.preferRestaurantId ?? null;
   const P = req.portions;
   const cap = req.capInr;
   const feasible: Candidate[] = [];
@@ -229,17 +234,19 @@ export function planMeal(req: PlanRequest, catalog: PlannerRestaurant[], cityLab
   };
 
   for (const [r, ds] of eligible) {
-    for (const d of ds) consider(buildCandidate(r, [{ d, q: P }], tokens));
+    for (const d of ds) consider(buildCandidate(r, [{ d, q: P }], tokens, prefer));
     if (P < 2) continue;
     const hi = Math.ceil(P / 2);
     const lo = P - hi;
     for (let i = 0; i < ds.length; i += 1) {
       for (let j = i + 1; j < ds.length; j += 1) {
+        // Size variants of one dish ("Jeera Rice" + "Jeera Rice (Large)") are not two choices.
+        if (baseDishName(ds[i].name) === baseDishName(ds[j].name)) continue;
         // Prune: the cheaper orientation is a lower bound for this pair.
         const minPair = Math.min(ds[i].priceInr * hi + ds[j].priceInr * lo, ds[i].priceInr * lo + ds[j].priceInr * hi);
         if (cap !== null && minPair > cap) { stats.candidates_evaluated += 1; continue; }
-        consider(buildCandidate(r, [{ d: ds[i], q: hi }, { d: ds[j], q: lo }], tokens));
-        if (hi !== lo) consider(buildCandidate(r, [{ d: ds[i], q: lo }, { d: ds[j], q: hi }], tokens));
+        consider(buildCandidate(r, [{ d: ds[i], q: hi }, { d: ds[j], q: lo }], tokens, prefer));
+        if (hi !== lo) consider(buildCandidate(r, [{ d: ds[i], q: lo }, { d: ds[j], q: hi }], tokens, prefer));
       }
     }
   }

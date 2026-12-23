@@ -101,8 +101,10 @@ gets those flag labels, never the text, from `getWithheldDescriptionFlags`. Swit
 diner (the add_to_cart guard is run per diner, so egg/meat is never assumed fine because one diner
 allows it); one restaurant; one catalog portion per diner as an editable assumption. Scope: all
 open restaurants in the city, plans of one dish or two different dishes split evenly. Objective
-(lexicographic): requested-dish matches → no dessert-like items → two different base dishes →
-portion-weighted rating → ETA → total → ids. It does not maximise spend and is not claimed optimal.
+(lexicographic): requested-dish matches → no dessert-like items → (groups only) stay at the group's
+current restaurant → two different base dishes → portion-weighted rating → ETA → total → ids. Size
+variants ("Jeera Rice (Large)") are one dish: never paired, never counted as variety; alternatives
+are never less meal-like than the suggestion. It does not maximise spend and is not claimed optimal.
 The catalog has no dish category, so "dessert-like" is a documented name list and every plan is
 labelled a portion plan. The scope always contains the cheapest single-dish plan, so "won't fit"
 is a proof (portions × cheapest eligible price > cap), reported with the exact gap.
@@ -151,6 +153,11 @@ sent to servers or logs). The join page swaps it for a 30-minute httpOnly cookie
 explicit action with consent to apply the guest's saved restrictions. Others see aliases, readiness
 and "has restrictions", never labels, emails, addresses, tokens or order history; the host's alias
 defaults to "Host", not the account name.
+
+Re-planning: when a new restriction knocks dishes out, the host can ask for a plan over the group's
+current combined rules (`suggestForGroup`, dishes only, preferring the current restaurant) and adopt
+it. Adopting replaces only the host's own requests after server re-validation; guests' requests at
+an old restaurant become visible conflicts.
 
 Live updates: visible-tab conditional polling (ETag over the whole view, so profile-driven conflict
 changes show too), not SSE. The existing SSE stream is per-order and short-lived; a per-group stream

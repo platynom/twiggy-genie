@@ -27,6 +27,11 @@ npx vercel env add GROQ_MODEL --environment production --type config
 
 ## 3. Deploy the submission revision
 
+> **This release adds two additive migrations (`0003_cart_constraints`, `0004_groups`). Run step 4 FIRST.**
+> Neon production never migrates at runtime. If the new code runs before the migration, every
+> `add_to_cart` fails because it reads `cart_constraints`. The migrations only add tables and one
+> nullable column, so the currently deployed code keeps working on the migrated database.
+
 Use a clean checkout at the final `main` revision. Confirm that Vercel assigns the production alias to this deployment.
 
 ```powershell
@@ -64,7 +69,13 @@ npm run release:check -- --url $env:APP_BASE_URL --sha (git rev-parse HEAD)
 if ($LASTEXITCODE) { throw 'Production is not running the intended revision.' }
 ```
 
-Expected health response includes `db: neon`, `restaurants: 120`, `dishes: 3000` and the intended commit in `revision`. The manual CLI deploy supplies `APP_REVISION`; Git-connected deployments can use the [Vercel Git commit variable](https://vercel.com/docs/environment-variables/system-environment-variables#vercel_git_commit_sha). Expect eight tools in the smoke test, 25 passes with one intentional production TTL skip in red-team (26 scenarios), and `Release check PASSED`: the revision matches, the catalog is 120/3000, the `tree-nuts` normaliser and the `max_total_inr` field are live. The 23 Dec fixes add no database migration.
+Expected health response includes `db: neon`, `restaurants: 120`, `dishes: 3000`, the intended commit in `revision` and `schema: 0004_groups.sql`. The manual CLI deploy supplies `APP_REVISION`; Git-connected deployments can use the [Vercel Git commit variable](https://vercel.com/docs/environment-variables/system-environment-variables#vercel_git_commit_sha). Expect eight tools in the smoke test, 25 passes with one intentional production TTL skip in red-team (26 scenarios), and `Release check PASSED`: the revision matches, the catalog is 120/3000, the schema matches the newest file in `drizzle/`, the `tree-nuts` normaliser and the `max_total_inr` field are live, and an ordinary D0001 preview returns ₹343 on a fresh eval user (no order is placed).
+
+### Rollback
+
+- **Code:** redeploy the previous revision (`npx vercel deploy --prod` from that checkout, or promote the previous deployment in Vercel). Migrations 0003/0004 are additive; older code ignores the new tables and column, so no database rollback is needed.
+- **One feature:** set `FEATURE_CART_SYNC`, `FEATURE_WHY_THIS`, `FEATURE_ASSISTANT_SAW`, `FEATURE_PLANNER` or `FEATURE_GROUPS` to `0` in Vercel and redeploy. Carts that already carry plan or group rules keep every check, and their owners can still leave the plan or abandon the group.
+- **Never** drop the new tables on production while any cart carries plan or group rules.
 
 ## 6. Refresh live evals with eval-only keys
 

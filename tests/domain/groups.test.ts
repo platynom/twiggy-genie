@@ -6,7 +6,7 @@ import { cartConstraints, groupInvites, orders, profiles, users } from '@/db/sch
 import { seedDatabase } from '@/db/seed';
 import { addToCart, cartVersion, clearCart, viewCart } from '@/domain/cart';
 import {
-  abandonGroup, applyGroupToCart, createGroup, createInvite, getGroupView, groupAction, inspectInvite, joinGroup, revokeInvites,
+  abandonGroup, applyGroupToCart, createGroup, createInvite, getGroupView, groupAction, inspectInvite, joinGroup, revokeInvites, suggestForGroup,
 } from '@/domain/groups';
 import { placeOrder } from '@/domain/order';
 import { previewOrder } from '@/domain/preview';
@@ -244,6 +244,29 @@ describe('group drafts', () => {
     v = (await groupAction(host, id, v.revision, { action: 'settings', clear_reserved_rules: true }))!;
     expect(v.reserved_rules.count).toBe(0);
     expect(v.menu.find((d) => d.dish_id === notJain!.dish_id)!.suits_everyone).toBe(true);
+  });
+
+  it('the host can re-plan for everyone after a new restriction; a restaurant switch leaves guests\' old requests as visible conflicts', async () => {
+    const host = await user('g15-host');
+    const guest = await user('g15-guest');
+    const { id } = await createGroup(host, { planned_portions: 4, cap_inr: 1000, restaurant_id: 'R049', seed_lines: SEED,
+      reserved_diners: [{ diet: 'jain', allergens: [] }, { diet: 'nonveg', allergens: ['peanut'] }] });
+    await joinGroup(guest, (await createInvite(host, id, await rev(host, id))).token, { alias: 'G', use_profile_restrictions: true });
+    await groupAction(guest, id, await rev(guest, id), { action: 'contribute', dish_id: 'D1201', quantity: 1 });
+    await groupAction(guest, id, await rev(guest, id), { action: 'set_extras', extra_diet: null, extra_allergens: ['dairy'] });
+    await expect(suggestForGroup(guest, id)).rejects.toMatchObject({ errorCode: 'HOST_ONLY' });
+    const s = await suggestForGroup(host, id);
+    expect(s.ok).toBe(true);
+    const lines = s.primary!.lines;
+    const v0 = await getGroupView(host, id);
+    const after = (await groupAction(host, id, v0.revision, { action: 'adopt_plan', restaurant_id: s.primary!.restaurant_id, lines: lines.map((l) => ({ dish_id: l.dish_id, quantity: l.quantity })) }))!;
+    // The host's own requests are the plan; nothing in it conflicts with anyone.
+    for (const c of after.contributions.filter((c) => c.is_yours)) expect(c.conflicts).toEqual([]);
+    expect(after.restaurant!.id).toBe(s.primary!.restaurant_id);
+    const guestReq = after.contributions.find((c) => !c.is_yours)!;
+    if (s.primary!.restaurant_id !== 'R049') expect(guestReq.conflicts.join()).toContain("not on this restaurant's menu");
+    // A tampered plan is re-validated and refused.
+    await expect(groupAction(host, id, after.revision, { action: 'adopt_plan', restaurant_id: 'R049', lines: [{ dish_id: 'D1206', quantity: 4 }] })).rejects.toMatchObject({ errorCode: 'PLAN_INVALID' });
   });
 
   it('reopening keeps the cart locked and blocks checkout until re-applied', async () => {

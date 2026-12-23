@@ -29,7 +29,7 @@ function CopyBlock({ title, subtitle, code }: { title: string; subtitle: string;
   }
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+    <div className="min-w-0 rounded-xl border border-slate-800 bg-slate-900/70 p-5">
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-white">{title}</h3>

@@ -38,7 +38,7 @@ function bruteForce(req: PlanRequest, catalog: PlannerRestaurant[], maxDishes: n
       if (chosen.length) {
         const splits = (k: number, left: number): number[][] => (k === 1 ? [[left]] : Array.from({ length: left - k + 1 }, (_, x) => x + 1).flatMap((q) => splits(k - 1, left - q).map((rest) => [q, ...rest])));
         for (const qs of splits(chosen.length, req.portions)) {
-          if (scopeOnly && chosen.length === 2 && Math.abs(qs[0] - qs[1]) > 1) continue;
+          if (scopeOnly && chosen.length === 2 && (Math.abs(qs[0] - qs[1]) > 1 || baseDishName(chosen[0].name) === baseDishName(chosen[1].name))) continue;
           const lines = chosen.map((d, i) => ({ d, q: qs[i] }));
           out.push({ r, lines, total: lines.reduce((s, l) => s + l.d.priceInr * l.q, 0) });
         }
@@ -52,7 +52,7 @@ function bruteForce(req: PlanRequest, catalog: PlannerRestaurant[], maxDishes: n
 }
 function objectiveKey(c: { r: PlannerRestaurant; lines: Array<{ d: PlannerDish; q: number }>; total: number }) {
   const eta = Math.max(...c.lines.map((l) => l.d.prepMinutes)) + c.r.travelMinutes;
-  return [c.lines.some((l) => isDessertLike(l.d.name)) ? 1 : 0, -new Set(c.lines.map((l) => baseDishName(l.d.name))).size,
+  return [c.lines.some((l) => isDessertLike(l.d.name)) ? 1 : 0, 0, -new Set(c.lines.map((l) => baseDishName(l.d.name))).size,
     -c.lines.reduce((s, l) => s + l.q * Math.round(l.d.rating * 10), 0), eta, c.total];
 }
 const cmp = (a: number[], b: number[]) => { for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return a[i] - b[i]; return 0; };
@@ -170,6 +170,16 @@ describe('planner edge cases', () => {
     const tight = planMeal({ portions: 4, capInr: 300, diners: veg }, cat, 'T');
     expect(tight.primary!.meal_suitability).toBe('contains_dessert_like_items');
     expect(tight.primary!.reasons.join(' ')).toContain('dessert-like');
+  });
+
+  it('groups prefer their current restaurant when a valid plan exists there', () => {
+    const a = rest([dish('D1', { rating: 3.0 })], { id: 'R100' });
+    const b = rest([dish('D2', { rating: 4.9 })], { id: 'R200' });
+    expect(planMeal({ portions: 2, capInr: null, diners: veg }, [a, b], 'T').primary!.restaurant_id).toBe('R200');
+    expect(planMeal({ portions: 2, capInr: null, diners: veg, preferRestaurantId: 'R100' }, [a, b], 'T').primary!.restaurant_id).toBe('R100');
+    // Not at the cost of meal suitability: a main elsewhere beats a dessert here.
+    const c = rest([dish('D3', { name: 'Gulab Jamun' })], { id: 'R300' });
+    expect(planMeal({ portions: 2, capInr: null, diners: veg, preferRestaurantId: 'R300' }, [c, b], 'T').primary!.restaurant_id).toBe('R200');
   });
 
   it('does not count size variants of one dish as variety', () => {

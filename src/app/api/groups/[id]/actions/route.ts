@@ -21,6 +21,7 @@ const action = z.discriminatedUnion('action', [
   z.object({ action: z.literal('leave') }),
   z.object({ action: z.enum(['decline', 'restore']), contribution_id: z.string().min(4).max(40) }),
   z.object({ action: z.literal('settings'), cap_inr: z.number().int().min(1).max(1_000_000).nullable().optional(), planned_portions: z.number().int().min(1).max(MAX_PORTIONS).optional(), clear_reserved_rules: z.boolean().optional() }),
+  z.object({ action: z.literal('adopt_plan'), restaurant_id: z.string().regex(/^R\d{3,4}$/), lines: z.array(z.object({ dish_id: z.string().regex(/^D\d{4,5}$/), quantity: z.number().int().min(1).max(50) })).min(1).max(10) }),
   z.object({ action: z.literal('freeze') }),
   z.object({ action: z.literal('reopen') }),
 ]);

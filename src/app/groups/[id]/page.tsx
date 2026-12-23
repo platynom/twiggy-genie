@@ -33,6 +33,8 @@ export default function GroupPage() {
   const [cart, setCart] = useState<Cart | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<string>('');
+  type Suggestion = { ok: boolean; primary: { restaurant_id: string; restaurant_name: string; total_inr: number; eta_minutes: number; lines: Array<{ dish_id: string; name: string; quantity: number; line_total_inr: number }> } | null; infeasible: { message: string } | null };
+  const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
   const sync = useRef<CartSyncController | null>(null);
   const ownChanges = useRef(0); // polls that just reflect our own action are not "updated by someone else"
 
@@ -247,6 +249,32 @@ export default function GroupPage() {
                   <p className="mt-1 text-slate-500">Links expire in 24 hours. Opening one doesn&apos;t join anyone: guests sign in and choose to join.</p>
                 </div>
               )}
+              {open && (
+                <div>
+                  <button type="button" disabled={busy} onClick={async () => {
+                    setSuggestion(null);
+                    const res = await fetch(`/api/groups/${id}/suggest`, { cache: 'no-store' });
+                    const b = (await res.json()) as Suggestion & { message?: string };
+                    if (!res.ok) setError(b.message ?? 'Could not plan.'); else setSuggestion(b);
+                  }} className="rounded border border-sky-400 px-2 py-1 text-sky-200">Suggest a plan that suits everyone</button>
+                  {suggestion && (
+                    <div className="mt-1 rounded border border-slate-700 p-2" aria-label="Suggested plan">
+                      {suggestion.primary ? (
+                        <>
+                          <p className="font-semibold text-slate-200">{suggestion.primary.restaurant_name}: ₹{suggestion.primary.total_inr} · ETA ~{suggestion.primary.eta_minutes} min</p>
+                          <ul>{suggestion.primary.lines.map((l) => <li key={l.dish_id}>{l.quantity}× {l.name} <span className="text-slate-500">{l.dish_id}</span> (₹{l.line_total_inr})</li>)}</ul>
+                          {suggestion.primary.restaurant_id !== view.restaurant?.id && <p className="text-amber-200">This switches the restaurant from {view.restaurant?.name}. Guests&apos; requests there will show as conflicts until removed.</p>}
+                          <button type="button" disabled={busy} onClick={() => {
+                            const p = suggestion.primary!;
+                            if (p.restaurant_id !== view.restaurant?.id && !window.confirm(`Switch the group to ${p.restaurant_name}?`)) return;
+                            void act({ action: 'adopt_plan', restaurant_id: p.restaurant_id, lines: p.lines.map((l) => ({ dish_id: l.dish_id, quantity: l.quantity })) }).then((r) => r && setSuggestion(null));
+                          }} className="mt-1 rounded bg-sky-500 px-2 py-1 font-semibold text-slate-950">Use this plan (replaces your own requests)</button>
+                        </>
+                      ) : <p className="text-red-200">{suggestion.infeasible?.message} Nothing was changed.</p>}
+                    </div>
+                  )}
+                </div>
+              )}
               {open && view.reserved_rules.count > 0 && (
                 <button type="button" disabled={busy} onClick={() => { if (window.confirm('Remove the restrictions you stated for people who have not joined? Do this only if those people joined or are not coming.')) void act({ action: 'settings', clear_reserved_rules: true }); }}
                   className="text-slate-400 hover:text-amber-200">Clear host-stated rules for unjoined spots</button>
@@ -262,18 +290,20 @@ export default function GroupPage() {
               {view.status === 'frozen' && (
                 <div>
                   {!reviewing ? (
-                    <button type="button" onClick={() => { setReviewing(true); void loadCart(); }} className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950">Review import into my cart</button>
+                    <button type="button" onClick={() => { setCart(null); setReviewing(true); void loadCart(); }} className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950">Review import into my cart</button>
                   ) : (
                     <div className="space-y-1" aria-label="Import review">
                       <p className="font-semibold text-slate-200">Your cart now</p>
-                      {cart?.items.length ? <ul>{cart.items.map((i) => <li key={i.dish_id}>{i.quantity}× {i.dish_name} (₹{i.line_total_inr})</li>)}</ul> : <p className="text-slate-500">Empty</p>}
+                      {!cart ? <p className="text-slate-500">Loading your cart…</p>
+                        : cart.items.length ? <ul>{cart.items.map((i) => <li key={i.dish_id}>{i.quantity}× {i.dish_name} (₹{i.line_total_inr})</li>)}<li className="text-slate-400">{cart.restaurant_name} · ₹{cart.total_inr}</li></ul>
+                        : <p className="text-slate-500">Empty</p>}
                       <p className="font-semibold text-slate-200">Becomes</p>
                       <ul>{view.lines.map((l) => <li key={l.dish_id}>{l.quantity}× {l.name} (₹{l.line_total_inr})</li>)}<li>Total ₹{view.total_inr}</li></ul>
                       <p className="text-slate-400">The cart is then locked to this version. This does not place an order: preview and confirm in chat.</p>
                       <button type="button" disabled={busy || !cart} onClick={async () => {
                         const r = (await act({ expected_cart_version: cart!.cart_version, ...(cart!.items.length ? { on_conflict: 'replace' } : {}) }, `/api/groups/${id}/apply`)) as { cart?: Cart } | null;
                         if (r?.cart) { setReviewing(false); setNotice(`Web action: group order imported into your cart (₹${r.cart.total_inr}). No order was placed. Open chat and say "preview order".`); }
-                      }} className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50">{cart?.items.length ? 'Replace my cart with this' : 'Apply to my cart'}</button>
+                      }} className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50">{!cart ? 'Loading…' : cart.items.length ? 'Replace my cart with this' : 'Apply to my cart'}</button>
                       <button type="button" onClick={() => setReviewing(false)} className="ml-2 text-slate-400">Keep my cart</button>
                     </div>
                   )}

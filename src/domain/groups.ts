@@ -20,7 +20,8 @@ import { cartVersion, viewCart, withCartTransaction, type CartView } from './car
 import { loadCartConstraints, setCartConstraints, clearCartConstraints, type CartConstraintsRow, type Diet, type DinerRule } from './cart-constraints';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
-import { MAX_LINE_QTY, MAX_PORTIONS, suitsEveryDiner, type PlannerDish } from './planner';
+import { MAX_LINE_QTY, MAX_PORTIONS, planMeal, suitsEveryDiner, validatePlanLines, type PlannerDish, type PlanResult } from './planner';
+import { loadPlanningCatalog } from './planner-catalog';
 import { sanitizeDisplayName } from './sanitizer';
 import { getNow, type DomainContext } from './types';
 
@@ -299,6 +300,7 @@ export type MemberAction =
   | { action: 'leave' }
   | { action: 'decline' | 'restore'; contribution_id: string }
   | { action: 'settings'; cap_inr?: number | null; planned_portions?: number; clear_reserved_rules?: boolean }
+  | { action: 'adopt_plan'; restaurant_id: string; lines: Array<{ dish_id: string; quantity: number }> }
   | { action: 'freeze' }
   | { action: 'reopen' };
 
@@ -356,6 +358,20 @@ export async function groupAction(ctx: DomainContext, groupId: string, expectedR
           ...(a.clear_reserved_rules ? { reservedDiners: [] } : {}), // explicit host decision, visible to all
         });
       }
+      case 'adopt_plan': {
+        // Host replaces only the host's own requests with a plan re-validated against everyone's
+        // CURRENT rules. Guests' requests stay; any at the old restaurant become visible conflicts.
+        requireHost(G, ctx.userId); requireOpen(G, now);
+        const catalog = await loadPlanningCatalog({ ...ctx, db, now }, G.city);
+        const portions = a.lines.reduce((n, l) => n + l.quantity, 0);
+        const check = validatePlanLines({ portions, capInr: G.capInr, diners: groupRules(g) }, catalog, a.restaurant_id, a.lines);
+        if (!check.ok) throw new DomainError('PLAN_INVALID', `That plan no longer fits the group: ${check.problems.join(' ')}`, 'Ask for a new suggestion.', 409);
+        await db.delete(groupContributions).where(eq(groupContributions.memberId, me.id));
+        for (const l of a.lines) {
+          await db.insert(groupContributions).values({ id: newId('con'), groupId: G.id, memberId: me.id, dishId: l.dish_id, quantity: l.quantity, status: 'active', updatedAt: now });
+        }
+        return bump(db, G, now, { restaurantId: a.restaurant_id });
+      }
       case 'freeze': {
         requireHost(G, ctx.userId); requireOpen(G, now);
         const blockers = freezeBlockers(g, computeProposal(g, now), now);
@@ -371,6 +387,18 @@ export async function groupAction(ctx: DomainContext, groupId: string, expectedR
     }
   });
   return a.action === 'leave' ? null : getGroupView(ctx, groupId); // a guest who left can no longer see the group
+}
+
+/**
+ * Host-only: run the deterministic planner over the group's CURRENT combined rules (joined members'
+ * profiles + meal extras + host-stated reserved rules). Only dishes come back, never anyone's rules.
+ */
+export async function suggestForGroup(ctx: DomainContext, groupId: string): Promise<PlanResult> {
+  const g = await loadGroup(ctx.db, groupId, false);
+  if (!g || !g.members.some((m) => m.userId === ctx.userId)) throw notFound();
+  requireHost(g.group, ctx.userId);
+  const catalog = await loadPlanningCatalog(ctx, g.group.city);
+  return planMeal({ portions: g.group.plannedPortions, capInr: g.group.capInr, diners: groupRules(g), cuisine: g.group.cuisine, preferRestaurantId: g.group.restaurantId }, catalog, g.group.city);
 }
 
 // ---------- Invites ----------
