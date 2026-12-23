@@ -16,6 +16,7 @@ import {
   restaurants,
 } from '@/db/schema';
 import { assertWithinSpendCap, computeCartHash, withCartTransaction } from './cart';
+import { assertCartMeetsConstraints, clearCartConstraints, constraintDigest, loadCartConstraints } from './cart-constraints';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
@@ -176,6 +177,19 @@ async function placeFromLockedCart(ctx: DomainContext, input: PlaceOrderInput): 
     }
   }
 
+  // A plan attached, changed or left after the preview means the user approved something else.
+  const constraints = await loadCartConstraints(ctx.db, ctx.userId);
+  const currentDigest = constraints ? constraintDigest(constraints) : null;
+  if (currentDigest !== (pre.constraintDigest ?? null)) {
+    throw new DomainError(
+      'CART_MODIFIED',
+      'The meal plan attached to this cart changed after preview_order was called.',
+      'Call preview_order again to review the cart under the current plan and receive a new confirmation_id.',
+      409,
+    );
+  }
+  await assertCartMeetsConstraints(ctx, constraints);
+
   const maxPrepMin =
     itemRows.length > 0
       ? Math.max(...itemRows.map((r) => r.dish.prepMinutes))
@@ -233,6 +247,8 @@ async function placeFromLockedCart(ctx: DomainContext, input: PlaceOrderInput): 
 
   await ctx.db.insert(orderItems).values(savedItems);
   await ctx.db.delete(carts).where(eq(carts.userId, ctx.userId));
+  // The plan is fulfilled by this order; later carts start unrestricted (beyond the profile).
+  if (constraints) await clearCartConstraints(ctx);
 
   return buildOrderSummary({
     orderId,

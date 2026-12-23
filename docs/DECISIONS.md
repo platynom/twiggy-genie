@@ -94,3 +94,28 @@ flags derived from withheld descriptions (so the model learns nothing from hidde
 gets those flag labels, never the text, from `getWithheldDescriptionFlags`. Switches:
 `FEATURE_WHY_THIS`, `FEATURE_ASSISTANT_SAW`. Tests cover all six injected restaurants
 (R023, R041, R058, R096, R111, R118) and confirm no clean restaurant is flagged.
+
+## 10. Meal planner: deterministic, read-only, applied as one web action
+
+`src/domain/planner.ts` is pure and deterministic. Shared-meal policy: every dish must suit every
+diner (the add_to_cart guard is run per diner, so egg/meat is never assumed fine because one diner
+allows it); one restaurant; one catalog portion per diner as an editable assumption. Scope: all
+open restaurants in the city, plans of one dish or two different dishes split evenly. Objective
+(lexicographic): requested-dish matches → no dessert-like items → two different base dishes →
+portion-weighted rating → ETA → total → ids. It does not maximise spend and is not claimed optimal.
+The catalog has no dish category, so "dessert-like" is a documented name list and every plan is
+labelled a portion plan. The scope always contains the cheapest single-dish plan, so "won't fit"
+is a proof (portions × cheapest eligible price > cap), reported with the exact gap.
+Tests: 150 generated menus checked against an independent brute-force enumerator (and, for
+"proven" failures, against every split of up to three dishes); the brief's R049 fixture;
+real-catalog timing (6–23 ms per city on a 2-vCPU container; no CI threshold).
+
+Planning never writes. `POST /api/plan/apply` (a web action, not an MCP tool) re-derives the
+diners from the current profile, re-reads the catalog, re-validates the exact lines, refuses a
+stale review (`CART_CHANGED`) and asks before touching a non-empty cart (`CART_CONFLICT`), then
+writes all lines and the plan constraints in one `withCartTransaction` (all-or-nothing). It never
+inserts orders. The attached constraints (`cart_constraints`, additive migration 0003) are enforced
+by add_to_cart, preview_order and place_order for every client, using existing error codes. Each
+preview stores a constraint digest; attaching, changing or leaving a plan invalidates earlier
+previews (`CART_MODIFIED`). A successful order removes the plan. Switch: `FEATURE_PLANNER` (the
+constraint checks and "Leave plan" keep working when it is off).

@@ -22,6 +22,7 @@ import type {
   UntrustedDescriptionView,
   UsualSuggestionView,
 } from '@/components/chat/types';
+import { PlanCard, type ApplyResult, type PlanFormValue, type ProposeResponse } from '@/components/chat/PlanCard';
 import { useCartSync } from '@/components/chat/useCartSync';
 import { useVoice } from '@/components/chat/useVoice';
 
@@ -48,6 +49,11 @@ export default function ChatPage() {
   const [syncNotice, setSyncNotice] = useState('');
   const [offline, setOffline] = useState(false);
   const watchedOrderRef = useRef<string | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planInitial, setPlanInitial] = useState<PlanFormValue>({ portions: null, cap_inr: null, extra_diners: [] });
+  const [planProposal, setPlanProposal] = useState<ProposeResponse | null>(null);
+  const [planKey, setPlanKey] = useState(0);
+  const [attachedPlan, setAttachedPlan] = useState<{ label: string; source: string } | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<EventSource | null>(null);
   const voice = useVoice((transcript) =>
@@ -82,6 +88,9 @@ export default function ChatPage() {
       // Our own refresh (mount or after a Genie turn) is not an "elsewhere" change.
       if (body.cart_version) cartSync.current?.acknowledge(body.cart_version);
     }
+    void fetch('/api/plan/attached').then(async (r) => {
+      if (r.ok) setAttachedPlan(((await r.json()) as { attached_plan: { label: string; source: string } | null }).attached_plan);
+    }).catch(() => undefined);
     if (oRes.ok) {
       const oj = (await oRes.json()) as { orders: OrderSummaryView[] };
       setOrders(oj.orders ?? []);
@@ -118,6 +127,34 @@ export default function ChatPage() {
       if (hadItems && next.items.length === 0) void refreshOrdersAfterExternalCheckout();
     },
   });
+
+  function retirePreview() {
+    setAgentState((prev) => ({
+      ...prev, previewConfirmationId: null, previewShownInPriorTurn: false, previewRequiresHighValueAck: false,
+      highValueAskedInPriorTurn: false, previewTotalInr: null, pendingAlternative: undefined,
+    }));
+  }
+
+  function addStatus(content: string) {
+    setMessages((prev) => [...prev, { id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, role: 'status', content }]);
+  }
+
+  function onPlanApplied(result: ApplyResult) {
+    setCart(result.cart);
+    cartSync.current?.acknowledge(result.cart_version);
+    setAttachedPlan({ label: result.attached_plan.label, source: 'plan' });
+    setPlanProposal(null);
+    retirePreview(); // any earlier preview is for a different cart
+  }
+
+  async function leaveAttachedPlan() {
+    const res = await fetch('/api/plan/attached', { method: 'DELETE' });
+    const body = (await res.json().catch(() => ({}))) as { message?: string; next_step?: string };
+    if (!res.ok) { addStatus(`Could not leave the plan: ${[body.message, body.next_step].filter(Boolean).join(' ')}`); return; }
+    setAttachedPlan(null);
+    retirePreview();
+    addStatus('Web action: left the meal plan. Your cart is unchanged; its plan restrictions are removed, so any earlier preview must be redone.');
+  }
 
   async function refreshOrdersAfterExternalCheckout() {
     const res = await fetch('/api/orders');
@@ -261,6 +298,8 @@ export default function ChatPage() {
             evidence?: PreviewEvidence | null;
             assistant_saw?: AssistantSawStep[] | null;
             withheld_description_flags?: Array<{ id: string; flags: string[] }>;
+            proposal?: ProposeResponse;
+            prefill?: PlanFormValue;
             order?: OrderSummaryView;
             reply?: string;
             provider?: string;
@@ -281,6 +320,16 @@ export default function ChatPage() {
             const assistantSaw = payload.assistant_saw ?? null;
             const withheldFlags = payload.withheld_description_flags ?? [];
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, receipt, evidence, assistantSaw, withheldFlags } : m)));
+          } else if (payload.type === 'plan_proposed' && payload.proposal) {
+            setPlanInitial({ ...payload.proposal.request });
+            setPlanProposal(payload.proposal);
+            setPlanKey((k) => k + 1);
+            setPlanOpen(true);
+          } else if (payload.type === 'plan_form' && payload.prefill) {
+            setPlanInitial(payload.prefill);
+            setPlanProposal(null);
+            setPlanKey((k) => k + 1);
+            setPlanOpen(true);
           } else if (payload.type === 'order_placed' && payload.order?.order_id) {
             subscribeOrderStream(payload.order.order_id);
           } else if (payload.type === 'text_delta' && payload.text) {
@@ -339,6 +388,11 @@ export default function ChatPage() {
               <p className="text-xs text-amber-300">{profileLabel || 'Loading profile...'}</p>
             </div>
             <div className="flex flex-wrap gap-1.5 text-xs">
+              {flags.planner && (
+                <button type="button" onClick={() => { setPlanProposal(null); setPlanKey((k) => k + 1); setPlanOpen(true); }} className="rounded-full border border-sky-500/50 bg-sky-950/40 px-2.5 py-1 text-sky-200 hover:border-sky-300">
+                  Plan a meal
+                </button>
+              )}
               {usual && usual.is_open && (
                 <button type="button" onClick={() => void sendMessage('Order my usual')} className="rounded-full border border-emerald-500/50 bg-emerald-950/50 px-2.5 py-1 text-emerald-200 hover:border-emerald-400">
                   Your usual from {usual.restaurant_name}?
@@ -359,6 +413,15 @@ export default function ChatPage() {
           {(syncNotice || offline) && (
             <div role="status" aria-live="polite" className="border-b border-sky-500/30 bg-sky-950/40 px-4 py-1.5 text-xs text-sky-200">
               {offline ? 'Offline. Showing the last confirmed cart; it will refresh when you reconnect.' : syncNotice}
+            </div>
+          )}
+
+          {attachedPlan && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-950/20 px-4 py-1.5 text-xs text-amber-100">
+              <span>Cart follows a {attachedPlan.label}: every dish must suit every diner{attachedPlan.label.includes('cap') ? ' and fit the cap' : ''}.</span>
+              {attachedPlan.source === 'plan' && (
+                <button type="button" onClick={() => void leaveAttachedPlan()} className="rounded border border-amber-400/60 px-2 py-0.5 hover:bg-amber-900/40">Leave plan</button>
+              )}
             </div>
           )}
 
@@ -385,6 +448,18 @@ export default function ChatPage() {
                 Keep in cart
               </button>
             </div>
+          )}
+
+          {planOpen && flags.planner && (
+            <PlanCard
+              key={planKey}
+              initial={planInitial}
+              proposal={planProposal}
+              currentCart={cart}
+              onClose={() => setPlanOpen(false)}
+              onApplied={onPlanApplied}
+              onNotice={addStatus}
+            />
           )}
 
           {voice.voiceNotice && (

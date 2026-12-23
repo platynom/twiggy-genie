@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { cartItems, carts, dishes, orderPreviews, restaurants } from '@/db/schema';
 import { assertWithinSpendCap, computeCartHash, withCartTransaction } from './cart';
+import { assertCartMeetsConstraints, constraintDigest, loadCartConstraints } from './cart-constraints';
 import { DomainError } from './errors';
 import { calculateEtaMinutes, getStaticCityCentroid, isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
@@ -210,6 +211,10 @@ async function createPreview(
   const ttlMs = resolvePreviewTtlMs(opts?.ttlMsOverride);
   const expiresAt = new Date(now.getTime() + ttlMs);
 
+  // The preview is bound to the constraints it was checked under; place_order compares digests.
+  const constraints = await loadCartConstraints(ctx.db, ctx.userId);
+  await assertCartMeetsConstraints(ctx, constraints);
+
   await ctx.db.insert(orderPreviews).values({
     id: confirmationId,
     userId: ctx.userId,
@@ -218,6 +223,7 @@ async function createPreview(
     totalInr: total,
     etaMinutes: eta.eta_minutes,
     requiresHighValueAck: over2000,
+    constraintDigest: constraints ? constraintDigest(constraints) : null,
     expiresAt,
     usedAt: null,
   });

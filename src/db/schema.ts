@@ -1,5 +1,5 @@
 /**
- * What: Drizzle Postgres schema for all 12 tables (nullable dishes.allergens for fail-closed).
+ * What: Drizzle Postgres schema for all tables (nullable dishes.allergens for fail-closed).
  * Why: Shared single source of truth for migrations, PGlite dev, and Neon production.
  * Called by: src/db/client.ts, src/domain/*, src/lib/auth.ts.
  */
@@ -164,12 +164,34 @@ export const orderPreviews = pgTable(
     totalInr: integer('total_inr').notNull(),
     etaMinutes: integer('eta_minutes').notNull(),
     requiresHighValueAck: boolean('requires_high_value_ack').notNull().default(false),
+    /** Digest of the cart constraints (meal plan / group) the preview was made under; null = none. */
+    constraintDigest: text('constraint_digest'),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     usedAt: timestamp('used_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('order_previews_user_idx').on(t.userId)],
 );
+
+/**
+ * Restrictions attached to a user's cart by an applied meal plan (or, later, a group).
+ * One row per cart owner. Enforced by add_to_cart, preview_order and place_order in the domain
+ * layer; removed only by an explicit "leave plan" action or by a successful order.
+ */
+export const cartConstraints = pgTable('cart_constraints', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  source: text('source').notNull(), // 'plan' | 'group'
+  groupId: text('group_id'),
+  portions: integer('portions'),
+  capInr: integer('cap_inr'),
+  /** Every diner's mandatory rules: [{ diet, allergens }]. A dish must satisfy all of them. */
+  diners: jsonb('diners').$type<Array<{ diet: string; allergens: string[] }>>().notNull(),
+  revision: integer('revision').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 export const orders = pgTable(
   'orders',

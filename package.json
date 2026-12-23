@@ -17,6 +17,7 @@
     "redteam": "tsx scripts/redteam.ts",
     "test:chat": "tsx scripts/test-chat.ts",
     "test:continuity": "tsx scripts/test-continuity.ts",
+    "test:plan": "tsx scripts/test-plan.ts",
     "test:mcp": "tsx scripts/test-mcp.ts",
     "eval": "tsx scripts/eval.ts",
     "eval:synthetic": "tsx scripts/eval.ts --source=synthetic",

@@ -1,0 +1,245 @@
+'use client';
+
+/**
+ * What: "Plan a meal" card: editable request form, plan options, cart-change review and apply.
+ * Why: Planning is read-only; only "Apply" changes the cart (one server transaction) and it never
+ *      places an order. Totals shown here are display only; the server re-checks everything.
+ * Called by: src/app/chat/page.tsx (remounted with a new key when chat supplies a new request).
+ */
+import { useState } from 'react';
+import type { CartView } from './types';
+
+type Diet = 'veg' | 'jain' | 'eggetarian' | 'nonveg';
+export interface PlanFormValue {
+  portions: number | null;
+  cap_inr: number | null;
+  city?: string | null;
+  extra_diners: Array<{ diet: Diet; allergens: string[] }>;
+  cuisine?: string | null;
+  max_spice?: number | null;
+  max_eta_minutes?: number | null;
+}
+interface PlanLine { dish_id: string; name: string; quantity: number; unit_price_inr: number; line_total_inr: number; dessert_like: boolean }
+interface Proposal {
+  restaurant_id: string; restaurant_name: string; lines: PlanLine[]; portions: number; total_inr: number;
+  per_person_paise: number; remaining_inr: number | null; eta_minutes: number; meal_suitability: string; reasons: string[];
+}
+export interface ProposeResponse {
+  city: string;
+  request: PlanFormValue & { portions: number };
+  diner_count_with_rules: number;
+  result: {
+    ok: boolean; primary: Proposal | null; scope: string; policy: string;
+    alternatives: Array<{ label: 'lower_cost' | 'earlier_arrival'; proposal: Proposal }>;
+    infeasible: null | { code: string; message: string; cheapest?: Proposal; gap_inr?: number; removed?: Record<string, number> };
+    stats: { restaurants_considered: number; eligible_dishes: number; candidates_evaluated: number };
+  };
+  current_cart: CartView;
+  cart_version: string;
+}
+export interface ApplyResult { cart: CartView & { cart_version?: string }; cart_version: string; attached_plan: { label: string } }
+
+const CUISINES = ['', 'South Indian', 'North Indian', 'Chinese', 'Biryani', 'Street Food', 'Healthy', 'Seafood'];
+const rupees = (paise: number) => `₹${(paise / 100).toFixed(paise % 100 === 0 ? 0 : 2)}`;
+const LABELS: Record<string, string> = { primary: 'Suggested', lower_cost: 'Lower cost', earlier_arrival: 'Earlier arrival' };
+
+function ProposalView({ p, label, selected, onSelect }: { p: Proposal; label: string; selected: boolean; onSelect: () => void }) {
+  return (
+    <label className={`block cursor-pointer rounded-lg border p-2.5 ${selected ? 'border-amber-400 bg-amber-950/20' : 'border-slate-700 bg-slate-950/60'}`}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-2">
+          <input type="radio" name="plan-option" checked={selected} onChange={onSelect} />
+          <span className="font-semibold text-white">{LABELS[label] ?? label}: {p.restaurant_name}</span>
+        </span>
+        <span className="font-semibold text-amber-300">₹{p.total_inr}</span>
+      </div>
+      <ul className="mt-1 text-slate-300">
+        {p.lines.map((l) => <li key={l.dish_id}>{l.quantity}× {l.name} <span className="text-slate-500">({l.dish_id}, ₹{l.unit_price_inr})</span>{l.dessert_like ? <span className="text-amber-300"> · dessert-like</span> : null}</li>)}
+      </ul>
+      <p className="mt-1 text-slate-400">
+        {rupees(p.per_person_paise)} per portion{p.remaining_inr !== null ? ` · ₹${p.remaining_inr} left of the cap` : ''} · ETA ~{p.eta_minutes} min
+      </p>
+      <details className="mt-1">
+        <summary className="cursor-pointer text-slate-400 hover:text-white">Why this?</summary>
+        <ul className="mt-1 list-disc pl-4 text-slate-300">{p.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+      </details>
+    </label>
+  );
+}
+
+export function PlanCard({ initial, proposal: incoming, currentCart, onClose, onApplied, onNotice }: {
+  initial: PlanFormValue;
+  proposal: ProposeResponse | null;
+  currentCart: CartView | null;
+  onClose: () => void;
+  onApplied: (result: ApplyResult) => void;
+  onNotice: (text: string) => void;
+}) {
+  const [form, setForm] = useState<PlanFormValue>(initial);
+  const [avoidText, setAvoidText] = useState(initial.extra_diners.flatMap((d) => d.allergens).join(', '));
+  const [proposal, setProposal] = useState<ProposeResponse | null>(incoming);
+  const [choice, setChoice] = useState<string>('primary');
+  const [review, setReview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+
+  const dietCount = (diet: Diet) => form.extra_diners.filter((d) => d.diet === diet && d.allergens.length === 0).length;
+  function setDietCount(diet: Diet, n: number) {
+    const others = form.extra_diners.filter((d) => !(d.diet === diet && d.allergens.length === 0));
+    setForm({ ...form, extra_diners: [...others, ...Array.from({ length: Math.max(0, n) }, () => ({ diet, allergens: [] as string[] }))] });
+  }
+  function requestBody(): PlanFormValue {
+    const allergens = avoidText.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+    const diners = form.extra_diners.filter((d) => d.allergens.length === 0);
+    return { ...form, extra_diners: allergens.length ? [...diners, { diet: 'nonveg', allergens }] : diners };
+  }
+
+  async function findPlan() {
+    if (!form.portions) { setError('How many portions should I plan?'); return; }
+    setBusy(true); setError(null); setReview(false);
+    try {
+      const res = await fetch('/api/plan/propose', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody()) });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.message ?? `HTTP ${res.status}`);
+      setProposal(body as ProposeResponse);
+      setChoice('primary');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  }
+
+  const options = proposal?.result.ok && proposal.result.primary
+    ? [{ key: 'primary', p: proposal.result.primary }, ...proposal.result.alternatives.map((a) => ({ key: a.label, p: a.proposal }))]
+    : [];
+  const chosen = options.find((o) => o.key === choice)?.p ?? null;
+  const cartNow = proposal?.current_cart ?? currentCart;
+  const cartHasItems = (cartNow?.items.length ?? 0) > 0;
+  const sameRestaurant = cartNow?.restaurant_id === chosen?.restaurant_id;
+
+  async function apply(onConflict?: 'replace' | 'keep') {
+    if (!proposal || !chosen) return;
+    setBusy(true); setError(null);
+    try {
+      const res = await fetch('/api/plan/apply', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          plan: proposal.request, restaurant_id: chosen.restaurant_id,
+          lines: chosen.lines.map((l) => ({ dish_id: l.dish_id, quantity: l.quantity })),
+          expected_cart_version: proposal.cart_version, on_conflict: onConflict,
+        }),
+      });
+      const body = await res.json();
+      if (res.status === 409 && body.current_cart) {
+        // Something changed: show the new current cart and ask again. Never apply silently.
+        setProposal({ ...proposal, current_cart: body.current_cart, cart_version: body.cart_version ?? proposal.cart_version });
+        setError(`${body.message} ${body.next_step}`);
+        return;
+      }
+      if (!res.ok) throw new Error([body.message, body.next_step].filter(Boolean).join(' '));
+      onApplied(body as ApplyResult);
+      onNotice(`Web action: meal plan applied to your cart (₹${(body as ApplyResult).cart.total_inr}, ${chosen.portions} portions). No order was placed. Say "preview order" when you're ready.`);
+      onClose();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally { setBusy(false); }
+  }
+
+  const inf = proposal?.result.infeasible;
+  return (
+    <section aria-labelledby="plan-card-title" className="border-t border-slate-800 bg-slate-950/80 px-4 py-3 text-xs text-slate-300">
+      <div className="flex items-center justify-between">
+        <h2 id="plan-card-title" className="text-sm font-semibold text-white">Plan a meal</h2>
+        <button type="button" onClick={onClose} className="text-slate-400 hover:text-white">Close</button>
+      </div>
+      <p className="mt-0.5 text-slate-400">Every dish must suit every diner; one restaurant; one portion per person (you can change the count). Your own profile rules always apply.</p>
+
+      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <label className="flex flex-col gap-0.5">Portions
+          <input type="number" min={1} max={20} value={form.portions ?? ''} onChange={(e) => setForm({ ...form, portions: e.target.value ? Number(e.target.value) : null })} className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
+        </label>
+        <label className="flex flex-col gap-0.5">Total cap (₹)
+          <input type="number" min={1} value={form.cap_inr ?? ''} onChange={(e) => setForm({ ...form, cap_inr: e.target.value ? Number(e.target.value) : null })} placeholder="none" className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
+        </label>
+        <label className="flex flex-col gap-0.5">City
+          <input value={form.city ?? ''} onChange={(e) => setForm({ ...form, city: e.target.value || null })} placeholder="your profile city" className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
+        </label>
+        <label className="flex flex-col gap-0.5">Cuisine
+          <select value={form.cuisine ?? ''} onChange={(e) => setForm({ ...form, cuisine: e.target.value || null })} className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white">
+            {CUISINES.map((c) => <option key={c} value={c}>{c || 'Any'}</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col gap-0.5">Jain diners
+          <input type="number" min={0} max={20} value={dietCount('jain')} onChange={(e) => setDietCount('jain', Number(e.target.value))} className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
+        </label>
+        <label className="flex flex-col gap-0.5">Vegetarian diners
+          <input type="number" min={0} max={20} value={dietCount('veg')} onChange={(e) => setDietCount('veg', Number(e.target.value))} className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
+        </label>
+        <label className="flex flex-col gap-0.5">Avoid (allergens)
+          <input value={avoidText} onChange={(e) => setAvoidText(e.target.value)} placeholder="peanut, dairy" className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
+        </label>
+        <label className="flex flex-col gap-0.5">Spice / arrive within
+          <span className="flex gap-1">
+            <select aria-label="Maximum spice" value={form.max_spice ?? ''} onChange={(e) => setForm({ ...form, max_spice: e.target.value === '' ? null : Number(e.target.value) })} className="w-1/2 rounded border border-slate-700 bg-slate-950 px-1 py-1 text-white">
+              <option value="">Any</option><option value="1">Mild</option><option value="2">Medium</option>
+            </select>
+            <input aria-label="Arrive within minutes" type="number" min={10} max={240} value={form.max_eta_minutes ?? ''} onChange={(e) => setForm({ ...form, max_eta_minutes: e.target.value ? Number(e.target.value) : null })} placeholder="min" className="w-1/2 rounded border border-slate-700 bg-slate-950 px-1 py-1 text-white" />
+          </span>
+        </label>
+      </div>
+      <button type="button" disabled={busy} onClick={() => void findPlan()} className="mt-2 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60">
+        {busy && !review ? 'Checking…' : proposal ? 'Plan again' : 'Find a plan'}
+      </button>
+
+      {error && <p role="alert" className="mt-2 text-red-300">{error}</p>}
+
+      {proposal && (
+        <div className="mt-2 space-y-2" aria-live="polite">
+          <p className="text-slate-400">
+            Checked {proposal.result.stats.restaurants_considered} open restaurants in {proposal.city} ({proposal.result.stats.eligible_dishes} dishes suit everyone). Scope: {proposal.result.scope}
+          </p>
+          {inf && (
+            <div className="rounded-lg border border-red-500/40 bg-red-950/20 p-2.5 text-red-100">
+              <p className="font-semibold">That won&apos;t fit.</p>
+              <p>{inf.message}</p>
+              {inf.cheapest && (
+                <p className="mt-1">Cheapest safe option: {inf.cheapest.lines.map((l) => `${l.quantity}× ${l.name}`).join(', ')} from {inf.cheapest.restaurant_name} at ₹{inf.cheapest.total_inr} (₹{inf.gap_inr} over).</p>
+              )}
+              <p className="mt-1 text-red-200/80">Diet and allergy rules are never relaxed. You can raise the cap or plan fewer portions. Nothing was added.</p>
+            </div>
+          )}
+          {options.map((o) => <ProposalView key={o.key} p={o.p} label={o.key} selected={choice === o.key} onSelect={() => { setChoice(o.key); setReview(false); }} />)}
+
+          {chosen && !review && (
+            <button type="button" onClick={() => setReview(true)} className="rounded-lg border border-amber-400 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-950/40">
+              Review cart changes
+            </button>
+          )}
+          {chosen && review && (
+            <div className="rounded-lg border border-slate-700 bg-slate-900/70 p-2.5" aria-label="Cart changes">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <p className="font-semibold text-slate-200">Your cart now</p>
+                  {cartHasItems
+                    ? <ul>{cartNow!.items.map((i) => <li key={i.dish_id}>{i.quantity}× {i.dish_name} (₹{i.line_total_inr})</li>)}<li className="text-slate-400">{cartNow!.restaurant_name} · ₹{cartNow!.total_inr}</li></ul>
+                    : <p className="text-slate-500">Empty</p>}
+                </div>
+                <div>
+                  <p className="font-semibold text-slate-200">After applying this plan</p>
+                  <ul>{chosen.lines.map((l) => <li key={l.dish_id}>{l.quantity}× {l.name} (₹{l.line_total_inr})</li>)}<li className="text-slate-400">{chosen.restaurant_name} · ₹{chosen.total_inr}{cartHasItems && sameRestaurant ? ' (if replacing)' : ''}</li></ul>
+                </div>
+              </div>
+              <p className="mt-1.5 text-slate-400">The plan&apos;s restrictions stay attached to the cart until you order or leave the plan. This does not place an order.</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {!cartHasItems && <button type="button" disabled={busy} onClick={() => void apply()} className="rounded-lg bg-amber-400 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60">Apply plan to cart</button>}
+                {cartHasItems && <button type="button" disabled={busy} onClick={() => void apply('replace')} className="rounded-lg bg-amber-400 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60">Replace my cart with this plan</button>}
+                {cartHasItems && sameRestaurant && <button type="button" disabled={busy} onClick={() => void apply('keep')} className="rounded-lg border border-amber-400 px-3 py-1.5 text-amber-200 disabled:opacity-60">Add to my current items</button>}
+                <button type="button" onClick={() => setReview(false)} className="px-2 text-slate-300 hover:text-white">{cartHasItems ? 'Keep my cart as it is' : 'Back'}</button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

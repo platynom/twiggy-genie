@@ -18,6 +18,9 @@ import type { PreviewOrderResponse } from '@/domain/preview';
 import { buildAssistantView, buildPreviewEvidence, restaurantIdsInTraces } from '@/agent/evidence';
 import type { ToolTraceEntry } from '@/agent/types';
 import { isEnabled } from '@/lib/flags';
+import { parsePlanRequest } from '@/agent/plan-request';
+import { formatPlanReply } from '@/agent/plan-reply';
+import { proposePlan } from '@/domain/plan-service';
 import { createApiToken, extractBearerToken, requireAuth } from '@/lib/auth';
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit';
 
@@ -81,6 +84,32 @@ export async function POST(req: NextRequest) {
     ...(input.state as AgentSessionState),
     timeOfDaySuggestions: tod,
   };
+
+  // Explicit multi-person planning goes to the deterministic planner (a read-only web action,
+  // not an MCP tool and not a model call). Everything else is a normal Genie turn.
+  const planAsk = isEnabled('planner') ? parsePlanRequest(input.message) : null;
+  if (planAsk) {
+    const started = Date.now();
+    const events: unknown[] = [];
+    let reply: string;
+    if (planAsk.portions === null) {
+      reply = 'How many people should I plan for? Fill in the plan card and I\'ll check every open restaurant in your city.';
+      events.push({ type: 'plan_form', prefill: { portions: null, cap_inr: planAsk.capInr, extra_diners: planAsk.extraDiners, cuisine: planAsk.cuisine, max_spice: planAsk.maxSpice, max_eta_minutes: planAsk.maxEtaMinutes } });
+    } else {
+      const planInput = {
+        portions: Math.min(planAsk.portions, 20), cap_inr: planAsk.capInr, extra_diners: planAsk.extraDiners,
+        cuisine: planAsk.cuisine, max_spice: planAsk.maxSpice, max_eta_minutes: planAsk.maxEtaMinutes,
+      };
+      const proposal = await proposePlan({ db, userId: auth.user.id, profile: auth.profile }, planInput);
+      reply = formatPlanReply(proposal, planAsk.unrecognizedAllergens);
+      events.push({ type: 'plan_proposed', proposal, unrecognized_allergens: planAsk.unrecognizedAllergens });
+    }
+    const body = [...events, { type: 'text_delta', text: reply }, {
+      type: 'done', reply, provider: 'planner', model: 'deterministic', toolCalls: 0, inputTokens: 0, outputTokens: 0,
+      estimatedCostUsd: 0, latencyMs: Date.now() - started, state: input.state, traces: [],
+    }].map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
+    return new Response(body, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform' } });
+  }
 
   const bearer = extractBearerToken(req);
   const internal = bearer ? null : await createApiToken(db, auth.user.id, 'genie-chat-internal');

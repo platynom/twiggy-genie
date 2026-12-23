@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { cartItems, carts, dishes, profiles, restaurants } from '@/db/schema';
+import { assertCartMeetsConstraints, loadCartConstraints } from './cart-constraints';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
@@ -158,6 +159,9 @@ export async function addToCart(
     const cart = await updateCart(locked, input);
     // Throwing inside the transaction rolls the edit back, so the cart is preserved.
     assertWithinSpendCap(cart.total_inr, input.max_total_inr, 'This change');
+    // An attached meal plan keeps its every-diner restrictions and cap across ordinary edits.
+    // Removals (quantity 0) are always allowed; the remaining lines already met the plan.
+    if (input.quantity > 0) await assertCartMeetsConstraints(locked, await loadCartConstraints(locked.db, locked.userId));
     return cart;
   });
 }
