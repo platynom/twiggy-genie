@@ -5,6 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { jsonSchema, tool, type ToolSet } from 'ai';
 import { getArgValue, parseMaxRequests } from '../src/agent/eval-args';
+import { evaluateRunGate } from '../src/agent/eval-gate';
 import { createEvalCapacity, type ModelCapacity } from '../src/agent/model-capacity';
 import { estimateCostUsd, hasModelPricing } from '../src/agent/pricing';
 import {
@@ -427,7 +428,7 @@ async function main() {
         rows.push(await runLiveExternalTask(client, task, capacity));
       }
     } catch (err) {
-      stoppedEarlyReason = `provider_error_on_${task.id}: ${err instanceof Error ? err.message : String(err)}`;
+      stoppedEarlyReason = `stopped_on_${task.id}: ${err instanceof Error ? err.message : String(err)}`;
       console.warn(`[external-eval] Stopping cleanly and saving partial results: ${stoppedEarlyReason}`);
       break;
     } finally {
@@ -462,6 +463,9 @@ async function main() {
     stopped_early_reason: stoppedEarlyReason,
     rate_limit_429_count: sum429,
     rows,
+    run_status: 'PENDING' as string,
+    stop_kind: 'none' as string,
+    gate_reasons: [] as string[],
   };
 
   if (summary.unpriced_models.length) console.warn('Cost estimate excludes: ' + summary.unpriced_models.join(', '));
@@ -484,7 +488,24 @@ async function main() {
   );
   console.log(`Saved to ${outPath}`);
 
-  if (violations > 0) process.exit(1);
+  // Completeness gate: every external task must run and pass (they mirror the hidden tests).
+  const gate = evaluateRunGate({
+    selected: TASKS.length,
+    completed: rows.length,
+    stoppedEarlyReason,
+    violations,
+    passedIds: rows.filter((r) => r.passed).map((r) => String(r.id)),
+    baselinePassIds: argv.includes('--require-all-pass') ? TASKS.map((t) => String(t.id)) : [],
+    requireComplete: argv.includes('--require-complete'),
+  });
+  summary.run_status = gate.status;
+  summary.stop_kind = gate.stopKind;
+  summary.gate_reasons = gate.reasons;
+  fs.writeFileSync(outPath, JSON.stringify(summary, null, 2));
+  console.log(
+    `Run status: ${gate.status} · selected ${TASKS.length} · completed ${rows.length} · stop=${gate.stopKind}${gate.reasons.length ? ` · ${gate.reasons.join('; ')}` : ''}`,
+  );
+  if (!gate.ok) process.exit(1);
 }
 
 main().catch((err) => {

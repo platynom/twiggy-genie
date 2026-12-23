@@ -43,7 +43,11 @@ jobs:
         env:
           GENIE_PROVIDER: 'mock'
           ALLOW_TEST_TTL_OVERRIDE: 'true'
-          RATE_LIMIT_EVAL_TOKEN_PER_MIN: '300'
+          RATE_LIMIT_EVAL_TOKEN_PER_MIN: '5000'
+          # CI-only headroom: the whole suite shares one IP, so production per-minute
+          # limits would stop the eval mid-run (CI run 51051197837 stopped at intent 8).
+          RATE_LIMIT_MCP_PER_MIN: '20000'
+          RATE_LIMIT_CHAT_PER_MIN: '5000'
           APP_BASE_URL: 'http://localhost:3000'
         run: |
           npm run dev > /tmp/next-dev.log 2>&1 &
@@ -64,5 +68,5 @@ jobs:
           npm run test:chat
           TWIGGY_ROUTE_SMOKE_URL="$APP_BASE_URL" npm test -- tests/agent/model-route-smoke.test.ts
           npm run redteam
-          npm run eval:external -- --provider mock
-          npm run eval -- --provider mock
+          npm run eval:external -- --provider mock --require-complete --require-all-pass
+          npm run eval -- --provider mock --require-complete --baseline evals/baselines/organizer-mock-pass-ids.json

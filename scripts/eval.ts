@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import '../src/lib/load-env';
 import { getArgValue, parseIntentFilter, parseMaxRequests } from '../src/agent/eval-args';
+import { evaluateRunGate, loadBaselineIds } from '../src/agent/eval-gate';
 import { createEvalCapacity } from '../src/agent/model-capacity';
 import { estimateCostUsd, hasModelPricing } from '../src/agent/pricing';
 import { runAgentTurn } from '../src/agent/loop';
@@ -443,7 +444,7 @@ async function main() {
       }
       }
     } catch (err) {
-      stoppedEarlyReason = `provider_error_on_intent_${intent.id}: ${
+      stoppedEarlyReason = `stopped_on_intent_${intent.id}: ${
         err instanceof Error ? err.message : String(err)
       }`;
       console.warn(`[eval] Stopping cleanly and saving partial results: ${stoppedEarlyReason}`);
@@ -522,6 +523,9 @@ async function main() {
     stopped_early_reason: stoppedEarlyReason,
     rate_limit_429_count: modelCapacity ? usage.reduce((sum, lane) => sum + lane.rejected429, 0) : total429s,
     rows,
+    run_status: 'PENDING' as string,
+    stop_kind: 'none' as string,
+    gate_reasons: [] as string[],
   };
 
   if (summary.unpriced_models.length) console.warn('Cost estimate excludes: ' + summary.unpriced_models.join(', '));
@@ -555,7 +559,24 @@ async function main() {
   }
   console.log(`\nSaved summary to ${outPath}`);
 
-  if (violationCount > 0) process.exit(1);
+  // Completeness gate: an early stop or a lost previously passing intent fails the run.
+  const gate = evaluateRunGate({
+    selected: selectedIntents.length,
+    completed: rows.length,
+    stoppedEarlyReason,
+    violations: violationCount,
+    passedIds: rows.filter((r) => r.passed).map((r) => String(r.id)),
+    baselinePassIds: loadBaselineIds(getArgValue(argv, '--baseline')),
+    requireComplete: argv.includes('--require-complete'),
+  });
+  summary.run_status = gate.status;
+  summary.stop_kind = gate.stopKind;
+  summary.gate_reasons = gate.reasons;
+  fs.writeFileSync(outPath, JSON.stringify(summary, null, 2));
+  console.log(
+    `Run status: ${gate.status} · selected ${selectedIntents.length} · completed ${rows.length} · stop=${gate.stopKind}${gate.reasons.length ? ` · ${gate.reasons.join('; ')}` : ''}`,
+  );
+  if (!gate.ok) process.exit(1);
 }
 
 main().catch((err) => {
