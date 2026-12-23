@@ -9,7 +9,7 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { getDb } from '@/db/client';
 import { profiles } from '@/db/schema';
-import { normalizeAllergenList } from '@/domain/allergens';
+import { findUnrecognizedAllergens, normalizeAllergenList } from '@/domain/allergens';
 import { DomainError, jsonError } from '@/domain/errors';
 import { getCityCentroidFromDb, getValidCities, normalizeCity, requireAuth } from '@/lib/auth';
 
@@ -55,6 +55,7 @@ export async function GET(req: NextRequest) {
         allergens: auth.profile.allergens,
         default_budget: auth.profile.defaultBudget,
       },
+      unrecognized_allergens: findUnrecognizedAllergens(auth.profile.allergens),
     });
   } catch (err) {
     return jsonError(err);
@@ -129,6 +130,7 @@ export async function PUT(req: NextRequest) {
         allergens: nextAllergens,
         default_budget: nextBudget,
       },
+      unrecognized_allergens: findUnrecognizedAllergens(nextAllergens),
     });
   } catch (err) {
     return jsonError(err);

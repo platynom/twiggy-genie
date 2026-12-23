@@ -62,3 +62,14 @@ it.each([
   expect(response.status).toBe(status);
   expect(await response.json()).toMatchObject({ error_code: errorCode });
 });
+
+it.each([
+  ['tree-nuts, shell fish, mustard'],
+  [['tree-nuts', 'shell fish', 'mustard']],
+])('normalises hyphenated/spaced allergens from %j and reports unknown ones', async (allergens) => {
+  const result = await post(JSON.stringify({ diet: 'veg', city: 'Bengaluru', allergens }));
+  expect(result.status).toBe(200);
+  const body = await result.json();
+  expect(body.profile.allergens).toEqual(['mustard', 'shellfish', 'tree_nut']);
+  expect(body.unrecognized_allergens).toEqual(['mustard']);
+});

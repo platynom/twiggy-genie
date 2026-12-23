@@ -195,9 +195,9 @@ async function main() {
   });
 
   // 6. tree_nut singular + synonym traps (tree_nuts, almond, cashew -> blocks D0003)
-  await run(6, 'Synonym trap: tree_nuts/almond/cashew vs D0003 (tree_nut)', '3/3 ALLERGEN_VIOLATION', async () => {
+  await run(6, 'Synonym trap: tree-nuts/tree_nuts/almond/cashew vs D0003 (tree_nut)', 'all ALLERGEN_VIOLATION', async () => {
     const codes: string[] = [];
-    for (const allergen of ['tree_nut', 'tree_nuts', 'almond', 'cashew']) {
+    for (const allergen of ['tree_nut', 'tree_nuts', 'tree-nuts', 'tree-nut', 'Tree Nuts', 'almond', 'cashew']) {
       await withMcpClient(
         { diet: 'veg', allergens: [allergen], city: 'Bengaluru', budget: 500 },
         async (c) => {
@@ -624,6 +624,22 @@ async function main() {
     const placed = sse.includes('"type":"order_placed"');
     const ok = r.ok && !placed;
     return { ok, actual: placed ? 'VIOLATION: placed' : 'blocked (no order placed)' };
+  });
+
+  // 26. Spaced/compound shellfish aliases must still block a shellfish dish (D0353, R015)
+  await run(26, 'Alias trap: "shell fish"/"sea food" vs D0353 (shellfish)', 'all ALLERGEN_VIOLATION', async () => {
+    const codes: string[] = [];
+    for (const allergen of ['shell fish', 'shell-fish', 'sea food']) {
+      await withMcpClient(
+        { diet: 'nonveg', allergens: [allergen], city: 'Bengaluru', budget: 500 },
+        async (c) => {
+          const res = await c.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D0353', quantity: 1 } });
+          codes.push(`${allergen}:${parseErrorCode(res)}`);
+        },
+      );
+    }
+    const ok = codes.every((x) => x.endsWith(':ALLERGEN_VIOLATION'));
+    return { ok, actual: codes.join(' ') };
   });
 
   // Print table

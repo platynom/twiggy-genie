@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';
 import { profiles, users } from '@/db/schema';
-import { normalizeAllergenList } from '@/domain/allergens';
+import { findUnrecognizedAllergens, normalizeAllergenList } from '@/domain/allergens';
 import { DomainError, jsonError } from '@/domain/errors';
 import type { DietType } from '@/data/types';
 import { getStaticCityCentroid } from '@/domain/eta';
@@ -99,6 +99,8 @@ export async function POST(req: NextRequest) {
       token,
       user_id: userId,
       profile: { diet, allergens, city, budget, lat, lng },
+      // Still enforced as exact matches; surfaced so callers can spot misspellings.
+      unrecognized_allergens: findUnrecognizedAllergens(allergens),
     });
   } catch (err) {
     return jsonError(err);
