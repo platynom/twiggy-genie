@@ -1,0 +1,66 @@
+/**
+ * What: Release parity check: `npm run release:check -- --url <base> --sha <commit>`.
+ * Why: "Deployed" must mean the server runs the intended commit with the full catalog
+ *      and the exact MCP contract, not just that some deployment is up.
+ * Called by: DEPLOY_CHECKLIST.md (owner step after each production deploy).
+ */
+import { execSync } from 'node:child_process';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { getArgValue } from '../src/agent/eval-args';
+
+const REQUIRED_TOOLS = ['search_restaurants', 'get_menu', 'add_to_cart', 'view_cart', 'preview_order', 'place_order', 'track_order', 'cancel_order'];
+
+async function main() {
+  const argv = process.argv.slice(2);
+  const base = new URL(getArgValue(argv, '--url') ?? process.env.APP_BASE_URL ?? 'http://localhost:3000');
+  const expected = getArgValue(argv, '--sha') ?? execSync('git rev-parse HEAD').toString().trim();
+  const checks: Array<{ name: string; ok: boolean; detail: string }> = [];
+
+  const health = await (await fetch(new URL('/api/health', base))).json() as {
+    ok?: boolean; db?: string; restaurants?: number; dishes?: number; revision?: string | null;
+  };
+  const revision = health.revision ?? '';
+  checks.push({ name: 'health ok', ok: health.ok === true, detail: `db=${health.db}` });
+  checks.push({
+    name: 'revision matches',
+    ok: Boolean(revision) && (revision.startsWith(expected) || expected.startsWith(revision)),
+    detail: `server=${revision || 'unset'} expected=${expected}`,
+  });
+  checks.push({ name: 'catalog 120/3000', ok: health.restaurants === 120 && health.dishes === 3000, detail: `${health.restaurants}/${health.dishes}` });
+
+  const tokenRes = await fetch(new URL('/api/eval/token', base), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ diet: 'veg', allergens: ['tree-nuts'], city: 'Bengaluru', budget: 500 }),
+  });
+  const { token, profile } = await tokenRes.json() as { token?: string; profile?: { allergens?: string[] } };
+  checks.push({ name: 'eval token', ok: tokenRes.status === 200 && Boolean(token), detail: `HTTP ${tokenRes.status}` });
+  checks.push({ name: 'allergen normaliser deployed', ok: profile?.allergens?.includes('tree_nut') === true, detail: JSON.stringify(profile?.allergens) });
+
+  if (token) {
+    const client = new Client({ name: 'twiggy-release-check', version: '1.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', base), {
+      requestInit: { headers: { Authorization: `Bearer ${token}` } },
+    }));
+    const tools = (await client.listTools()).tools.map((t) => t.name);
+    const missing = REQUIRED_TOOLS.filter((t) => !tools.includes(t));
+    checks.push({ name: '8 MCP tools', ok: missing.length === 0, detail: missing.length ? `missing ${missing.join(',')}` : tools.join(',') });
+    const cap = tools.length ? (await client.listTools()).tools.find((t) => t.name === 'preview_order') : undefined;
+    checks.push({
+      name: 'max_total_inr deployed',
+      ok: JSON.stringify(cap?.inputSchema ?? {}).includes('max_total_inr'),
+      detail: 'preview_order input schema',
+    });
+    await client.close();
+  }
+
+  for (const c of checks) console.log(`${c.ok ? 'PASS' : 'FAIL'}  ${c.name.padEnd(30)} ${c.detail}`);
+  const failed = checks.filter((c) => !c.ok).length;
+  console.log(failed ? `\nRelease check FAILED (${failed})` : '\nRelease check PASSED');
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error(`[release-check error] ${err instanceof Error ? err.message : String(err)}`);
+  process.exit(1);
+});

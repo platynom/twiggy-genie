@@ -60,9 +60,11 @@ npm run test:mcp
 if ($LASTEXITCODE) { throw 'Production MCP smoke test failed.' }
 npm run redteam
 if ($LASTEXITCODE) { throw 'Production red-team checks failed.' }
+npm run release:check -- --url $env:APP_BASE_URL --sha (git rev-parse HEAD)
+if ($LASTEXITCODE) { throw 'Production is not running the intended revision.' }
 ```
 
-Expected health response includes `db: neon`, `restaurants: 120`, `dishes: 3000` and the intended commit in `revision`. The manual CLI deploy supplies `APP_REVISION`; Git-connected deployments can use the [Vercel Git commit variable](https://vercel.com/docs/environment-variables/system-environment-variables#vercel_git_commit_sha). Expect eight tools in the smoke test and 24 passes with one intentional production TTL skip in red-team.
+Expected health response includes `db: neon`, `restaurants: 120`, `dishes: 3000` and the intended commit in `revision`. The manual CLI deploy supplies `APP_REVISION`; Git-connected deployments can use the [Vercel Git commit variable](https://vercel.com/docs/environment-variables/system-environment-variables#vercel_git_commit_sha). Expect eight tools in the smoke test, 25 passes with one intentional production TTL skip in red-team (26 scenarios), and `Release check PASSED`: the revision matches, the catalog is 120/3000, the `tree-nuts` normaliser and the `max_total_inr` field are live. The 23 Dec fixes add no database migration.
 
 ## 6. Refresh live evals with eval-only keys
 

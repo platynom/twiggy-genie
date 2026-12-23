@@ -1,6 +1,6 @@
 # Dataset Profile (`docs/DATASET_PROFILE.md`)
 
-- **Scanned directory**: `C:\Users\Admin\dev\twiggy-genie\data`
+- **Scanned directory**: `<repo>\data`
 - **Generated**: 2026-12-21T07:51:41.737Z
 
 ## `dishes.csv` (3000 rows)

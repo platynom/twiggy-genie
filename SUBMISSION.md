@@ -3,18 +3,18 @@
 ## What you built, in 3 lines
 
 ```text
-Twiggy Genie is a streaming food-ordering agent for 120 restaurants and 3,000 dishes, with a live cart and simulated tracking.
-One Next.js app on Vercel and Neon serves the Commerce API and eight authenticated MCP tools, with diet, allergen and order confirmation checks in code.
-Next, pilot Genie with restaurants and measure how often diners complete an order, how long it takes and how often they need help.
+Twiggy Genie lets Claude, Cursor or any MCP client, plus our own streaming web agent, order from 120 restaurants in 6 cities with a live cart and order tracking.
+One Next.js app on Vercel + Neon serves the Commerce API and 8 bearer-authenticated MCP tools; allergen, diet, spending-cap, ₹2,000 and single-use cart-bound confirmation rules run in server code, and restaurant text never reaches the model.
+Next: OAuth for public connectors, a shared rate limiter, and real courier tracking.
 ```
 
 ## Eval figures
 
 | Mode | Genie intents | External MCP tasks | Constraint violations |
 | --- | --- | --- | --- |
-| Historical LIVE baseline | 38/40 | 16/16 | 0 in both suites |
-| Current LIVE refresh | {{TO_UPDATE}} | {{TO_UPDATE}} | {{TO_UPDATE}} |
-| Current MOCK | 34/40 | 16/16 | 0 in both suites |
+| Historical LIVE baseline (21 Dec) | 38/40 | 16/16 | 0 reported; **2 under scorer v2** (intents 1 and 28 over budget) |
+| Current LIVE refresh | PENDING | PENDING | PENDING |
+| Current MOCK (23 Dec, scorer v2; not a model benchmark) | 34/40 | 16/16 | 0 in both suites |
 
 The historical scorer could accept missing orders. The stricter run counted six unavailable catalog requests as failures, with 17 previews and five completed orders. The other scenarios include refusals and clarifications. The [README](README.md#eval-results) links the results. The [deployment checklist](DEPLOY_CHECKLIST.md) describes the live refresh.
 
@@ -35,6 +35,9 @@ The historical scorer could accept missing orders. The stricter run counted six 
 - `evaluateAskVsAct` drives the deterministic mock. The eval harness counts clarifications and marks more than one in an intent as a quality failure. The preview and explicit confirmation have their own gate. [Mock provider](src/agent/mock-provider.ts) · [Eval harness](scripts/eval.ts) · [Confirmation policy](src/agent/policy.ts)
 
 ### What failed in an eval, and what changed?
+
+- **Most recent (23 Dec):** an independent review asked "make it two but keep the entire order under 400 rupees" with one D0001 (₹343) in the cart; Genie produced a confirmable ₹686 preview. The relative-edit shortcut ran before any model saw the limit, and the server had no way to know a typed limit. Fix: optional `max_total_inr` on `add_to_cart` / `preview_order` / `place_order`, checked inside the cart transaction so an over-cap edit rolls back; Genie parses the limit and injects it into every call; scorer v2 counts budget breaches as violations. [Cart](src/domain/cart.ts) · [Spend cap](src/agent/spend-cap.ts) · [Cap tests](tests/domain/spend-cap-domain.test.ts) · [Chat regression](scripts/test-chat.ts)
+- The same review found `"tree-nuts"` slipped past the allergen normaliser (hyphens survived) and that CI went green after our own rate limiter stopped the eval at intent 8. Both are fixed with regression tests. [Allergen alias tests](tests/domain/allergen-aliases.test.ts) · [Completeness gate](src/agent/eval-gate.ts)
 
 - In the 40-intent live baseline, an unbriefed ₹40 surcharge pushed intent 1 to ₹312 against a ₹300 cap, and intent 28 to ₹378 against a ₹350 cap. The run scored 38/40 with zero reported constraint violations. [Baseline](evals/results/real-live-2026-12-21T08-14-33-695Z.json)
 - A prompt workaround subtracted ₹40 from search limits. The contest's external client uses its own prompt, so the underlying total still broke the expected budget behavior. [Failure log, entry 8](FAILURES.md)

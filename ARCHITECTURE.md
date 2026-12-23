@@ -66,7 +66,8 @@ flowchart TD
 
 1. **Domain Layer (enforced under both REST and MCP)**:
    - Diet matrix (`veg`, `jain`, `eggetarian`, `nonveg`) keyed on `veg_type` (`veg` → `veg` only; `jain` → `veg` AND `jain_friendly`; `eggetarian` → `veg` or `egg`; `nonveg` → all). Allergen check ALWAYS wins (e.g. eggetarian + `egg` allergy blocks egg dishes).
-   - Canonical 7-allergen normalization & synonym resolution (`dairy`, `gluten`, `soy`, `peanut`, `tree_nut` **singular**, `egg`, `shellfish`; `"nuts"`/`"nut"` expands to BOTH `peanut` and `tree_nut` fail-closed; unknown strings kept verbatim for exact-match blocking).
+   - Canonical 7-allergen normalization & synonym resolution (`dairy`, `gluten`, `soy`, `peanut`, `tree_nut` **singular**, `egg`, `shellfish`). Input is first reduced to a lookup key (lowercase; `-`, `_`, `.`, `/` become spaces; punctuation stripped), then singular, joined (`pea nut`), descriptor-stripped (`dairy-free`, `milk products`) and conservative fuzzy forms are tried, so `tree-nuts`, `shell fish` and `glutten` all resolve. `"nuts"`/`"nut"` expands to BOTH `peanut` and `tree_nut`; `seafood` to `shellfish` + `fish` (fail-closed). Unknown strings are still enforced by exact match and are returned as `unrecognized_allergens` by `/api/eval/token` and `/api/profile`.
+   - **User-stated spending caps**: `add_to_cart`, `preview_order` and `place_order` accept an optional `max_total_inr`. An edit that would exceed it throws `BUDGET_EXCEEDED` inside the cart transaction, so the cart is rolled back unchanged; preview issues no confirmation id; `place_order` checks it before the id is consumed. The profile `default_budget` stays an advisory warning (changing `place_order`'s required inputs could break legitimate external clients).
    - **Fail-closed missing allergens**: `allergens === null` blocks the dish whenever the user has any allergy.
    - **Withheld MCP descriptions**: `search_restaurants` and `get_menu` omit all free-text descriptions by default (`description_policy: "withheld_untrusted_text"`), returning only structured fields plus sanitized display names (`sanitizeDisplayName` never drops items, only removes injected suffixes). Regex sanitization is kept for plain-text web UI display only, clearly labelled `"Restaurant-provided info (untrusted)"`.
    - **Hard delivery-address invariant**: `placeOrder` re-fetches the authenticated user's persisted `profiles` row from Postgres so `delivery_address` can NEVER be overridden via tool input or injected restaurant text.
@@ -76,6 +77,7 @@ flowchart TD
    - Strict per-user scoping everywhere (`ORDER_NOT_FOUND` / `CONFIRMATION_NOT_FOUND` on cross-user access — zero existence leakage).
 2. **Agent Layer**:
    - Code-level confirmation gate in `src/agent/policy.ts` blocks premature `place_order` even if an LLM tries to skip preview or user confirmation.
+   - `src/agent/spend-cap.ts` extracts stated limits (English + Hinglish) into session state; `runAgentTurn` injects them as `max_total_inr` into every cap-aware call regardless of the model's arguments, keeps them across follow-ups, retires approval and asks one question on `BUDGET_EXCEEDED`, and clears them after an order.
    - `place_order` is never auto-retried on transient transport errors.
 3. **Abuse & Quota Layer**:
    - Per-IP fixed-window rate limiting on `POST /api/eval/token` (60/min) and `POST /mcp` (300/min), plus per-user rate limiting on `POST /api/chat` (20/min), returning HTTP `429` with `{ error_code, message, next_step }`.
@@ -86,7 +88,8 @@ flowchart TD
 
 ## Trade-offs & Honest Limitations
 
-- **`high_value_ack` trust boundary**: Because an MCP client (or an LLM agent) can technically pass `high_value_ack: true` in `place_order`, the server-side guarantee is **"never silently"**, not **"never"** — a careless or tricked caller must explicitly encounter `requires_high_value_ack: true` in `preview_order` (and `HIGH_VALUE_ACK_REQUIRED` if omitted on `place_order`) before succeeding. A stronger future boundary would require an out-of-band human OTP / signed web approval click.
+- **`high_value_ack` trust boundary**: The server sees a boolean, not the conversation, so it cannot prove a human confirmed twice. It guarantees an order above ₹2,000 is never placed unless the caller explicitly asserts `high_value_ack: true` after encountering `requires_high_value_ack: true` in `preview_order` (and `HIGH_VALUE_ACK_REQUIRED` if omitted, with the same confirmation id still usable). Genie enforces the two separate human replies in code; the tool descriptions instruct external clients to ask twice and state the amount.
+- **Optional spending cap**: `max_total_inr` is optional so existing clients keep working; a client that never passes it only gets the advisory profile-budget warning. A stronger future boundary would require an out-of-band human OTP / signed web approval click.
 - **In-memory rate limiter**: Sufficient for single-instance demos; swap to Redis/KV for multi-region serverless deployments.
 - **Stateless MCP vs streaming notifications**: Stateless Streamable HTTP (`sessionIdGenerator: undefined`) deploys cleanly on Vercel serverless functions without sticky sessions; live order tracking uses a dedicated SSE endpoint (`GET /api/orders/[id]/stream`).
 - **Windows SWC fallback**: `scripts/next-run.mjs` isolates the `@next/swc-wasm-nodejs` workaround solely to Windows environments where Application Control blocks native `.node` binaries.

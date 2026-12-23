@@ -2,9 +2,9 @@
 
 ## 1. Project Location
 
-- **Check**: `C:\Users\Admin\Documents` contains a hidden `.tmp.driveupload` directory and active Google DriveFS (`%LOCALAPPDATA%\Google\DriveFS`).
-- **Decision**: Real repository lives at **`C:\Users\Admin\dev\twiggy-genie`** to avoid heavy Google Drive sync traffic and Windows file-lock errors on `node_modules/`, `.next/`, and `pglite-data/`.
-- **Shortcut**: Created **`C:\Users\Admin\Documents\twiggy-genie.lnk`** pointing to `C:\Users\Admin\dev\twiggy-genie` so it is directly reachable from Documents.
+- **Check**: The synced Documents folder contains a hidden `.tmp.driveupload` directory and active Google DriveFS (Drive for desktop).
+- **Decision**: Real repository lives at **`<repo>`** to avoid heavy Google Drive sync traffic and Windows file-lock errors on `node_modules/`, `.next/`, and `pglite-data/`.
+- **Shortcut**: Created a Documents shortcut pointing to `<repo>` so it is directly reachable from Documents.
 
 ## 2. Exact Pinned Dependencies (verified via `npm view`)
 

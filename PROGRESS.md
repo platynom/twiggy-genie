@@ -1,13 +1,13 @@
 # Progress Checkpoint (`PROGRESS.md`)
 
-- **Project location**: `C:\Users\Admin\dev\twiggy-genie` (shortcut at `C:\Users\Admin\Documents\twiggy-genie.lnk`)
-- **Why outside Documents**: `C:\Users\Admin\Documents` has `.tmp.driveupload` and active Google DriveFS sync.
+- **Project location**: `<repo>` (with a shortcut in Documents)
+- **Why outside Documents**: The synced Documents folder has `.tmp.driveupload` and active Google DriveFS sync.
 - **GitHub remote**: pushed to `https://github.com/platynom/twiggy-genie` (public)
 - **Real `data/` status**: **VERIFIED & COMMITTED** (`120` restaurants `R001`–`R120`, `3,000` dishes `D0001`–`D3000`, `40` intents across 6 cities; profiled in `docs/DATASET_PROFILE.md`, marked `VERIFIED` in `docs/DATASET_NOTES.md`).
 - **LLM API status**: `GEMINI_API_KEY` present in `.env.local` (never committed), currently at Google AI Studio Free Tier 500 RPD cap (`Please retry in 21h1m58s` at last `check:llm`). `GEMINI_API_KEY_EVAL`, `GROQ_API_KEY`, and `GROQ_API_KEY_EVAL` are absent. Prod key is protected (no eval run burned against it).
 
-- **Production URL**: **https://twiggy-genie-xi.vercel.app** (`tanmayk311-3655s-projects/twiggy-genie`, Vercel `sin1`)
-- **Neon Postgres**: Project `twiggy-genie` (`raspy-night-82464331`), region `aws-ap-southeast-1` (Singapore), PG 18, pooled `DATABASE_URL`, `idleTimeoutMillis: 10_000` (no keep-alive pinging). Seeded real dataset: `restaurants=120, dishes=3000, intents=40`.
+- **Production URL**: **https://twiggy-genie-xi.vercel.app** (Vercel `sin1`)
+- **Neon Postgres**: Project `twiggy-genie`, region `aws-ap-southeast-1` (Singapore), PG 18, pooled `DATABASE_URL`, `idleTimeoutMillis: 10_000` (no keep-alive pinging). Seeded real dataset: `restaurants=120, dishes=3000, intents=40`.
 - **LLM API status**: `GEMINI_API_KEY` present in `.env.local` & Vercel prod (never committed), currently at Google AI Studio Free Tier 500 RPD cap. Prod `/api/chat` cleanly fails fast in ~7.3s returning `RATE_LIMIT_USER_MESSAGE` (no 504 timeout, no mock fallback).
 
 ## Completed Checklist
@@ -69,3 +69,10 @@ The current command sequence is in [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md).
 - The official mock rerun remained at 34/40 with zero observed violations. Mean tool calls moved from 1.95 to 2.05 after checking for alternatives. Measured mean latency moved from 169 ms to 105 ms across two independent local runs.
 - Added interview, rubric and live demo evidence guides. Live provider recovery and current LIVE evaluation scores remain pending.
 A mobile browser check exposed an overflowing navigation row and chat composer. The small-screen layout now wraps navigation and lets the chat field shrink within its grid.
+
+## 23 Dec 2026 — independent review fixes
+
+- Fixed: allergen spelling bypass (`tree-nuts`), user-stated spending caps (`max_total_inr`), CI passing on incomplete evals, eval scorer v2 (budget breaches are violations; unrelated substitutions fail), structured external-eval observations, explicit 50-per-dish limit, race-safe cancellation, two-turn ₹2,000 wording in tool descriptions, `npm run release:check`, docs truthfulness and removal of non-secret identifiers.
+- Verified locally (mock, scorer v2): red-team 26/26, external 16/16 complete, organiser 34/40 complete with the six known catalog misses, synthetic 31/31.
+- PENDING (owner): deploy the latest `main` and run `release:check` against production; refresh live evals with `*_EVAL` keys only (`--max-requests 150`).
+

@@ -6,7 +6,7 @@
 ## What Was Verified and How
 - Dependency peer compatibility checked directly against the npm registry (`npm view`).
 - Real dataset (`data/`) profiled via `npm run inspect:data` (`docs/DATASET_PROFILE.md`) and seeded idempotently twice (`120 restaurants, 3,000 dishes, 40 intents`).
-- All database, auth, domain, MCP, red-team, and eval behaviors verified with real commands: `npm run typecheck`, `npm run lint`, `npm test` (`59/59`), `npm run build`, live `npm run test:mcp` (`R001`/`D0001`, `total=₹343` no fee), live `npm run redteam` (`24/25, 1 SKIPPED-in-prod, 0 violations` on production; `25/25, 0 violations` locally), pre-FIX-1 live `eval:external` (`16/16, 0 violations`) & live 40-intent baseline (`38/40, 0 violations`), post-FIX-1 mock evals (`16/16` external, `40/40` real), GitHub Actions CI (`50786158518` GREEN), and **production deployment on Vercel (`sin1`, `https://twiggy-genie-xi.vercel.app`) + Neon (`aws-ap-southeast-1`, `raspy-night-82464331`)** including a 10m42s idle cold-start `POST /mcp` test (**2,090ms**).
+- All database, auth, domain, MCP, red-team, and eval behaviors verified with real commands: `npm run typecheck`, `npm run lint`, `npm test` (`59/59`), `npm run build`, live `npm run test:mcp` (`R001`/`D0001`, `total=₹343` no fee), live `npm run redteam` (`24/25, 1 SKIPPED-in-prod, 0 violations` on production; `25/25, 0 violations` locally), pre-FIX-1 live `eval:external` (`16/16, 0 violations`) & live 40-intent baseline (`38/40, 0 violations`), post-FIX-1 mock evals (`16/16` external, `40/40` real), GitHub Actions CI (`50786158518` GREEN), and **production deployment on Vercel (`sin1`, `https://twiggy-genie-xi.vercel.app`) + Neon (`aws-ap-southeast-1`)** including a 10m42s idle cold-start `POST /mcp` test (**2,090ms**).
 
 ## What Was Deliberately NOT Done by AI / Still Requires Human Input
 - **Real contest dataset (`data/`)**: Downloaded and supplied by the human owner from the contest dashboard (behind login), then adapted and committed intact.
@@ -34,3 +34,7 @@
 Codex compared the organizer inputs, reviewed diet classification, search ETA and checkout consistency, and changed the shared domain, Genie loop, chat controls, eval scoring, tests, CI and documentation. It ran the local MCP and SSE flows with simulated orders. Both eval runners now require isolated credentials for live mode. The current model-backed refresh and production checks remain with the owner. See the [reports](README.md#eval-results).
 
 Codex audited the six unmatched intents against the complete organizer catalog, implemented and exercised constrained substitute approval, and prepared the judging report and interview guide. The deployment and runtime checks use the existing Vercel project and documented public demo accounts.
+
+## Independent review fixes (23 Dec 2026)
+
+An external review was run with ChatGPT; Claude (Opus 5.5) reproduced each finding, implemented the fixes in this repository, and verified them with the full local sequence (typecheck, lint, unit tests, build, real-catalog seed, `test:mcp`, `test:chat`, model-route smoke, `redteam`, external and organiser mock evals with `--require-complete`, synthetic eval on a fresh database) before each push. Not done by AI: deploying to production, running live-model evals, and spending any paid quota; those remain owner steps in `DEPLOY_CHECKLIST.md`.

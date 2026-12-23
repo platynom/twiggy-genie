@@ -23,7 +23,8 @@
     "check:llm": "tsx scripts/check-llm.ts",
     "inspect:data": "tsx scripts/inspect-data.ts",
     "evidence:inspector": "node scripts/inspector-evidence.mjs",
-    "verify:prod": "tsx scripts/verify-prod-sanity.ts"
+    "verify:prod": "tsx scripts/verify-prod-sanity.ts",
+    "release:check": "tsx scripts/release-check.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "4.0.147",

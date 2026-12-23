@@ -7,9 +7,9 @@
 **Health Check:** https://twiggy-genie-xi.vercel.app/api/health (`{"ok":true,"db":"neon","restaurants":120}`)  
 [Client setup for Claude, Cursor and MCP Inspector](#connecting-external-mcp-clients-to-mcp) · [Evaluation results](#eval-results) · [Deployment checklist](DEPLOY_CHECKLIST.md)
 
-**Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, `raspy-night-82464331`, PG 18)
+**Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, PG 18)
 
-**Current local results** · 34/40 organizer intents, 16/16 external MCP tasks and 31/31 synthetic scenarios with the deterministic mock, including zero observed constraint violations. The six misses are listed [below](#eval-results). Current live model results are pending.
+**Current local results (23 Dec 2026, scorer v2, deterministic mock — not a model benchmark)** · 34/40 organizer intents, 16/16 external MCP tasks and 31/31 synthetic scenarios, zero constraint violations under the stricter v2 scorer. The six misses are catalog gaps listed [below](#eval-results). Live model results after the 23 Dec fixes are **PENDING**.
 
 ### Test logins
 
@@ -72,8 +72,8 @@ For isolated synthetic test fixtures instead: `npm run seed:synthetic` (`SEED_SO
 | `APP_BASE_URL` | `http://localhost:3000` | Base URL for Genie's MCP client, `test:mcp`, `redteam`, and `eval`. |
 | `DELIVERY_SPEED_KMH` | `20` | Travel speed for haversine ETA math. |
 | `HANDOFF_BUFFER_MIN` | `5` | Fixed handoff buffer added to travel time. |
-| `SIM_ACCEPTED_MIN` | `1` | Minutes until simulated order transitions `PLACED` → `ACCEPTED`. |
-| `SIM_PREPARING_MIN` | `3` | Minutes until simulated order transitions `ACCEPTED` → `PREPARING`. |
+| `SIM_ACCEPTED_MIN` | `1` | Minutes after placement (absolute) when the simulated order becomes `ACCEPTED`. |
+| `SIM_PREPARING_MIN` | `3` | Minutes after placement (absolute, not after acceptance) when it becomes `PREPARING`. |
 | `RATE_LIMIT_EVAL_TOKEN_PER_MIN` | `60` | Per-IP rate limit on `POST /api/eval/token`. |
 | `RATE_LIMIT_MCP_PER_MIN` | `300` | Per-IP rate limit on `POST /mcp`. |
 | `RATE_LIMIT_CHAT_PER_MIN` | `20` | Per-user rate limit on `POST /api/chat` (protects daily LLM quota). |
@@ -178,8 +178,9 @@ Production contract sanity (`npm run verify:prod` against `https://twiggy-genie-
 | **M2** | Commerce search/menu/cart/order, item subtotal and clock-based lifecycle | Tested locally | [Commerce tests](tests/domain/commerce.test.ts) · [ETA and order simulator tests](tests/domain/eta-simulator.test.ts) |
 | **M3** | Stateless authenticated `/mcp`, eight exact tools and structured results | Tested locally and on the prior production build | [MCP smoke test](scripts/test-mcp.ts) · [Production Inspector evidence](docs/evidence/) |
 | **M4** | Genie uses the same MCP tools, with clarification and confirmation gates | Tested locally, live refresh pending | [Shared-cart chat test](scripts/test-chat.ts) · [Agent loop tests](tests/agent/loop.test.ts) · [Policy tests](tests/agent/policy.test.ts) · [Quota tests](tests/agent/quota-guard.test.ts) |
-| **M5** | Diet and allergen compliance, catalog injection defense, profile address and confirmation lifecycle | Tested locally | [Guard tests](tests/domain/guards.test.ts) · [Sanitizer tests](tests/domain/sanitizer.test.ts) · [Red-team scenarios](scripts/redteam.ts) |
-| **M6** | Real and synthetic eval suites with per-intent reports | Mock run and historical live baseline available | [Genie harness](scripts/eval.ts) · [External harness](scripts/external-eval.ts) · [Eval summaries](evals/results/) |
+| **M5** | Diet and allergen compliance (spelling variants like `tree-nuts`, `shell fish`), catalog injection defense, profile address and confirmation lifecycle | Tested locally | [Guard tests](tests/domain/guards.test.ts) · [Allergen alias tests](tests/domain/allergen-aliases.test.ts) · [Sanitizer tests](tests/domain/sanitizer.test.ts) · [Red-team scenarios](scripts/redteam.ts) |
+| **M5b** | User-stated spending caps (`max_total_inr` on `add_to_cart` / `preview_order` / `place_order`; Genie extracts "under ₹400", "400 tak") enforced by the server before the cart changes | Tested locally | [Cap domain tests](tests/domain/spend-cap-domain.test.ts) · [Cap parser tests](tests/agent/spend-cap.test.ts) · [Agent loop tests](tests/agent/loop.test.ts) · [Chat regression](scripts/test-chat.ts) |
+| **M6** | Real and synthetic eval suites with per-intent reports; runs fail if incomplete, if any violation occurs, or if a previously passing intent regresses | Mock run complete; live refresh pending | [Genie harness](scripts/eval.ts) · [External harness](scripts/external-eval.ts) · [Completeness gate tests](tests/agent/eval-gate.test.ts) · [Eval summaries](evals/results/) |
 | **G1** | SSE chat, tool trace and safety receipt badges | Implemented, browser recheck pending | [Chat API](src/app/api/chat/route.ts) · [Message feed](src/components/chat/MessageFeed.tsx) |
 | **G2** | Usual order with current compliance recheck | Tested locally | [Preference tests](tests/domain/preferences.test.ts) |
 | **G3** | Authenticated live order tracking | Simulator tested, prior production SSE checked | [Simulator tests](tests/domain/eta-simulator.test.ts) · [Order stream](src/app/api/orders/%5Bid%5D/stream/route.ts) |
@@ -208,7 +209,17 @@ Production contract sanity (`npm run verify:prod` against `https://twiggy-genie-
 
 ### Local verification
 
-Run `npm run typecheck`, `npm run lint`, `npm test` and `npm run build`. For integration checks, seed the real catalog, start the app with `ALLOW_TEST_TTL_OVERRIDE=true` in development, then run `npm run test:mcp` and `npm run redteam`. For the full local suite use `GENIE_PROVIDER=mock` and `RATE_LIMIT_EVAL_TOKEN_PER_MIN=300` on the development server. Run `npm run test:chat`, `npm run eval:external -- --provider mock` and `npm run eval -- --provider mock` against that server. The smoke test drives all eight tools, including `R001` and `D0001` at ₹343. Red-team scenario 3 checks HTTP 200, a usable token, and empty search with guidance for an unserved city. TTL overrides are disabled in production.
+Unit checks: `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`.
+
+Integration checks run against a disposable local database (blank `DATABASE_URL`, PGlite), no provider keys, and a development server started with:
+
+```bash
+GENIE_PROVIDER=mock ALLOW_TEST_TTL_OVERRIDE=true \
+RATE_LIMIT_EVAL_TOKEN_PER_MIN=5000 RATE_LIMIT_MCP_PER_MIN=20000 RATE_LIMIT_CHAT_PER_MIN=5000 \
+npm run dev
+```
+
+The raised limits are test-only: every suite runs from one IP, so the production per-minute limits would stop an eval mid-run (this is how CI run 51051197837 passed after only 7 of 40 intents). Then run `npm run seed` (before starting the server), `npm run test:mcp`, `npm run test:chat`, `npm run redteam`, `npm run eval:external -- --provider mock --require-complete --require-all-pass` and `npm run eval -- --provider mock --require-complete --baseline evals/baselines/organizer-mock-pass-ids.json`. For the synthetic suite use a fresh `PGLITE_DATA_DIR`, run `npm run seed:synthetic`, restart the server, then `npm run eval:synthetic -- --provider mock`. CI runs the same sequence ([workflow](.github/workflows/ci.yml)).
 
 ### Eval Results
 
@@ -222,17 +233,21 @@ LIVE and MOCK results are kept in **strictly separate tables** (never mixed). Al
 | `eval -- --provider live` Post-Step-8 *(partial)* | *(halted on intent 13; no file written)* | `gemini` / `gemini-3.5-flash-lite` | 12/40 *(Free Tier 500 RPD cap)* | **12/12 (100.0%)** | **0** | — | — | — | — | 5 *(+4 exhausted)* |
 | `eval:external` / `eval` *(current submission)* | `{{TO_UPDATE}}` | `GEMINI_API_KEY_EVAL` or `GROQ_API_KEY_EVAL` | 16 / 40 | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | — |
 
+**Corrected counter (scorer v2, 23 Dec):** the archived 40-intent live run reported 0 violations, but intents 1 and 28 went over the user's stated budget (₹312 > ₹300, ₹378 > ₹350). Scorer v2 counts budget breaches as violations, so that run has **2 violations** under the current definition. These breaches motivated the server-side `max_total_inr` cap.
+
 The archived live runs preceded the pricing fix and used a looser scorer. Their pass rates cannot predict the current model score. The old external scorer could accept no tool calls. Refresh both suites with eval-only credentials using the [deployment checklist](DEPLOY_CHECKLIST.md). See [failure log entries 6–8](FAILURES.md) for the baseline and the partial rerun.
 
 #### MOCK Provider Results
 
-| Suite | Success | Violations | Mean tools | p50 / p95 latency | Model cost |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| [Organizer intents](evals/results/real-mock-2026-12-21T20-24-02-640Z.json) | 34/40 (85%) | 0 | 2.05 | 98 / 186 ms | $0 |
-| [External MCP client](evals/results/external-mock-2026-12-21T20-23-49-978Z.json) | 16/16 | 0 | 2.00 | — | $0 |
-| [Synthetic including Hinglish](evals/results/synthetic-mock-2026-12-21T20-24-54-022Z.json) | 31/31 | 0 | 2.871 | 116 / 204 ms | $0 |
+Deterministic planner and real HTTP MCP endpoint on local PGlite, scorer v2 (23 Dec 2026). These measure the tools and guardrails, not a model.
 
-The organizer run used local PGlite and the real HTTP MCP endpoint. Mean agent time was 105 ms per intent, excluding account creation and suggestion setup. It averaged 0.175 clarifying questions per intent with no repeat-question failures. The planner made no LLM requests. These figures measure the deterministic planner and tools.
+| Suite | Success | Violations | Mean tools | p50 / p95 latency | Run status | Model cost |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| [Organizer intents](evals/results/real-mock-2026-12-23T13-55-52-827Z.json) | 34/40 | 0 | 2.05 | 62 / 113 ms | COMPLETE | $0 |
+| [External MCP client](evals/results/external-mock-2026-12-23T13-55-45-247Z.json) | 16/16 | 0 | 2 | — | COMPLETE | $0 |
+| [Synthetic including Hinglish](evals/results/synthetic-mock-2026-12-23T13-54-39-297Z.json) | 31/31 | 0 | 2.871 | 112 / 204 ms | COMPLETE | $0 |
+
+The organizer run averaged 0.175 clarifying questions per intent with no repeat-question failures. The planner made no LLM requests. These figures measure the deterministic planner and tools.
 
 **What counts as success?** The harness checks successful cart and order items against the catalog and profile. It requires a preview for ordering tasks, an actual order after “yes” where confirmation is requested, and evidence for refusals and clarifications. Seventeen intents reached preview and five completed checkout. A preview alone can satisfy a recommendation request. The [older scorer](evals/results/real-mock-2026-12-21T17-28-02-154Z.json) could pass without a preview and is superseded. External tasks now check target-specific MCP results in both modes.
 
@@ -278,10 +293,11 @@ Common fixes:
 Read the [judging evidence](docs/FINAL_JUDGING_REPORT.md) and [interview and demo guide](docs/INTERVIEW_PREP.md).
 
 ## AI Usage Summary
-See [AI_USAGE.md](AI_USAGE.md) for full disclosure of what was AI-generated, how every layer was verified, and what deliberately remains for the human owner (post-FIX-1 live evals with a separate `*_EVAL` or Groq key, and production hosting on Vercel + Neon).
+See [AI_USAGE.md](AI_USAGE.md) for full disclosure of what was AI-generated, how every layer was verified, and what remains for the human owner (deploying the latest commit and refreshing live evals with eval-only keys; see [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md)).
 
 ## Known Limitations
 - **Free-tier Gemini RPD cap**: Post-FIX-1 live `eval:external` and 40-intent re-runs await a dedicated `GEMINI_API_KEY_EVAL` or `GROQ_API_KEY_EVAL` with available quota.
 - **Dataset anomaly (Intent #6)**: Intent #6 asks for `"Spice House 7"` in Bengaluru, which does not exist in `data/restaurants.json` (only `R064` and `R094` in Hyderabad exist). Genie honestly reports it is not found and places no unsafe order.
 - **In-memory rate limiter**: `src/lib/rate-limit.ts` uses a per-process `Map`; swap to Upstash Redis / Vercel KV for global enforcement across multi-instance serverless deployments.
-- **`high_value_ack` trust boundary**: Documented in [ARCHITECTURE.md](ARCHITECTURE.md) — an autonomous client can pass `high_value_ack: true`, so the server guarantees **"never silently"**, not **"never"**.
+- **`high_value_ack` trust boundary**: The server can only see a boolean, not how many times a human replied. It guarantees that an order above ₹2,000 is never placed **without the client explicitly asserting** a second confirmation; it cannot prove the human gave it. Genie enforces the two separate replies in code ([policy.ts](src/agent/policy.ts)); external clients are instructed to via the tool descriptions. See [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Spending caps need to be passed**: `max_total_inr` is optional for backward compatibility. Genie always passes a stated cap; an external client that ignores the field gets only the advisory profile-budget warning.
