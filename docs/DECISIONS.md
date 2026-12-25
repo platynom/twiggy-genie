@@ -186,7 +186,9 @@ avoid / bina / except X, Y and Z", "X and Y allergy", "X nahi chahiye", "X-free"
 phrases and only then looks for a cuisine the user asked FOR. A substring match ("seafood" anywhere)
 turned "no seafood" into a seafood request. Every name goes through the existing normaliser; names
 the catalog cannot check (fish, kiwi, sesame) are still enforced, never dropped, and chat asks one
-question before anything actionable. "No meat" / "no non-veg" map to diets because the catalog
+question before anything actionable. Firm clauses ("cannot have", "doesn't eat", "must avoid") are
+restriction triggers too. Vegan is not provable from veg / egg / non-veg plus seven labels, so it is an
+unverifiable restriction, never plain vegetarian. "No meat" / "no non-veg" / "cannot have meat" map to diets because the catalog
 records veg / egg / non-veg reliably; fish and meat are otherwise unverifiable (no allergen label).
 No model call interprets restrictions. Trade-off: unusual phrasings fall back to a question rather
 than a guess, and "no Chinese" asks instead of filtering (the planner has no exclusion filter).

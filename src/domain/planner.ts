@@ -220,6 +220,11 @@ export function unverifiableAllergens(diners: DinerRule[]): string[] {
 
 /** Why we will not plan, without inviting anyone to drop the restriction. */
 export function unverifiableMessage(names: string[]): string {
+  if (names.some((n) => /^vegan$/i.test(n))) {
+    const rest = names.filter((n) => !/^vegan$/i.test(n));
+    const vegan = 'I can\'t confirm a vegan meal: the menu marks dishes only as veg, egg or non-veg and records seven allergens, so a vegetarian dish without a dairy or egg label is not proof it is vegan. I won\'t offer a plan I can\'t verify.';
+    return rest.length ? `${vegan} ${unverifiableMessage(rest)}` : `${vegan} Does the vegan diner accept vegetarian dishes that list no dairy or egg, knowing they aren't certified vegan? If so, set that in the plan card; if not, I can't plan this meal.`;
+  }
   const quoted = names.map((n) => `"${n}"`).join(', ');
   const base = `I can't check ${quoted} against the menu: dishes only record dairy, gluten, soy, peanut, tree nut, egg and shellfish, and a dish with no label is not proof it is free of ${names.length === 1 ? 'it' : 'them'}, so I won't offer a plan I can't verify.`;
   if (names.every((n) => ANIMAL_ONLY.test(n))) {

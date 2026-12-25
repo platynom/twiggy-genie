@@ -27,8 +27,8 @@ afterAll(async () => { await h?.close(); });
 
 // Variants of tests/domain/planner-language.test.ts. Every assertion about safety reads the actual
 // dish rows of the primary AND every alternative proposal, not only the parser output.
-type City = 'Bengaluru' | 'Chennai';
-const COORDS: Record<City, [number, number]> = { Bengaluru: [12.9716, 77.5946], Chennai: [13.0827, 80.2707] };
+type City = 'Bengaluru' | 'Chennai' | 'Hyderabad';
+const COORDS: Record<City, [number, number]> = { Bengaluru: [12.9716, 77.5946], Chennai: [13.0827, 80.2707], Hyderabad: [17.385, 78.4867] };
 let seq = 0;
 async function fixture(city: City = 'Bengaluru', diet: 'nonveg' | 'veg' = 'nonveg') {
   const db = h.db; const userId = `lang-${++seq}`;
@@ -210,4 +210,74 @@ it('plan price check works both ways: higher and lower totals need a fresh revie
   }
   expect((await viewCart(ctx)).items).toEqual([]);
   expect(previewOrder).toBeTypeOf('function');
+});
+
+// ---- Planner coverage review: negative dietary clauses, vegan, follow-ups after a valid plan ----
+it.each([
+  ['Hyderabad', 'one diner cannot have dairy', 'dairy'],
+  ['Hyderabad', 'one guest can\u2019t eat gluten', 'gluten'],
+  ['Chennai', "someone can't have peanuts", 'peanut'],
+  ['Chennai', 'one must avoid eggs', 'egg'],
+  ['Bengaluru', "he doesn't eat tree nuts", 'tree_nut'],
+])('%s, "%s": no option contains %s (catalog rows, primary + alternatives)', async (city, clause, allergen) => {
+  const ctx = await fixture(city as City);
+  const { proposal } = await (await session(ctx)).turn(`Plan dinner for 4 people, ${clause}`);
+  expect(proposal?.request.extra_diners.flatMap((d: Ev) => d.allergens)).toContain(allergen);
+  const { options, rows } = await optionRows(ctx, proposal);
+  expect(options).toBeGreaterThan(0);
+  expect(rows.filter((d) => !Array.isArray(d.allergens) || d.allergens.includes(allergen)).map((d) => d.id)).toEqual([]);
+  expect((await viewCart(ctx)).items).toEqual([]);
+});
+
+it('positive preference + negative clause: South Indian kept, dairy excluded on every option', async () => {
+  const ctx = await fixture('Hyderabad');
+  const { proposal } = await (await session(ctx)).turn("Plan a South Indian dinner for 4 people, one can't have dairy");
+  expect(proposal.request.cuisine).toBe('south indian');
+  const { options, rows } = await optionRows(ctx, proposal);
+  expect(options).toBeGreaterThan(0);
+  expect(rows.filter((d) => (d.allergens ?? []).includes('dairy')).map((d) => d.id)).toEqual([]);
+});
+
+it.each([
+  ['Bengaluru', 'one vegan', ['vegan']],
+  ['Hyderabad', "one vegan, one can't have peanuts", ['peanut', 'vegan']],
+])('%s, "%s": vegan withheld with an explanation; supported rules kept', async (city, clause, kept) => {
+  const ctx = await fixture(city as City);
+  const { turn, calls } = await session(ctx);
+  const { proposal, form, done } = await turn(`Plan dinner for 4 people, ${clause}`);
+  expect(proposal).toBeUndefined();
+  expect(done.reply).toMatch(/can't confirm a vegan meal/);
+  expect([...new Set(form.prefill.extra_diners.flatMap((d: Ev) => d.allergens))].sort()).toEqual(kept);
+  expect(calls).toEqual([]);
+  expect((await viewCart(ctx)).items).toEqual([]);
+});
+
+it('the form never plans "vegan" as plain vegetarian', async () => {
+  const ctx = await fixture('Hyderabad');
+  const { token } = await session(ctx);
+  const res = await propose(new NextRequest('http://localhost/api/plan/propose', { method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ portions: 4, cap_inr: null, extra_diners: [{ diet: 'veg', allergens: ['vegan'] }] }) }));
+  const body = (await res.json()) as Ev;
+  expect(body.result?.ok ?? false).toBe(false);
+});
+
+it('after a valid plan, an unresolved restriction leaves nothing actionable: no plan, "yes" orders nothing, cart unchanged', async () => {
+  const ctx = await fixture();
+  const s = await session(ctx);
+  const first = await s.turn('Plan dinner for 4 people, allergy: dairy');
+  expect(first.proposal?.result.ok).toBe(true);
+  await addToCart(ctx, { dish_id: 'D0001', quantity: 1 });
+  await s.turn('preview order');
+  expect(s.state().previewConfirmationId ?? null).not.toBeNull();
+  const before = await viewCart(ctx);
+  const ask = await s.turn('Plan dinner for 4 people, one vegan');
+  expect(ask.proposal).toBeUndefined();
+  expect(ask.form).toBeDefined(); // the page replaces the old plan card with this empty form
+  expect(s.state().previewConfirmationId ?? null).toBeNull();
+  const yes = await s.turn('yes');
+  expect(s.calls).not.toContain('place_order');
+  expect(yes.done.reply).not.toMatch(/order placed/i);
+  expect(await orderCount(ctx)).toBe(0);
+  expect((await viewCart(ctx)).items).toEqual(before.items);
 });

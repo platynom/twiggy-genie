@@ -180,3 +180,40 @@ describe('restriction phrasing variants', () => {
     expect(v.extraDiners.map((d) => d.diet)).toEqual(['veg', 'veg', 'nonveg']);
   });
 });
+
+// Planner coverage review (25 Dec 2026): negative dietary clauses and vegan.
+describe('negative dietary clauses and vegan', () => {
+  const P = 'Plan dinner for 4 people, ';
+  const CLAUSES = ['one diner cannot have X', "someone can't have X", 'one can\u2019t eat X', 'one guest cannot eat X', 'one must avoid X',
+    'one must not have X', "she doesn't eat X", 'he does not eat X', 'one can not have X', 'X-free for one'];
+  const ITEMS: Array<[string, string[]]> = [['dairy', ['dairy']], ['milk', ['dairy']], ['gluten', ['gluten']], ['peanuts', ['peanut']], ['tree nuts', ['tree_nut']], ['eggs', ['egg']], ['soy', ['soy']], ['prawns', ['shellfish']]];
+  const cases = CLAUSES.flatMap((c) => ITEMS.map(([item, canon]) => [c.replace('X', item), canon] as const))
+    .filter(([phrase]) => !/^\w+ \w+-free/.test(phrase)); // "tree nuts-free" is not a real phrasing
+  it.each(cases)('"%s" → %j', (phrase, canon) => {
+    const r = parsePlanRequest(P + phrase)!;
+    expect([...new Set(r.extraDiners.flatMap((d) => d.allergens))].sort()).toEqual(canon);
+    expect(r.unrecognizedAllergens).toEqual([]);
+  });
+
+  it('mixed lists keep every item; unknown items are reported, never dropped', () => {
+    const r = parsePlanRequest(P + "one can't have peanuts, dairy or kiwi")!;
+    expect([...new Set(r.extraDiners.flatMap((d) => d.allergens))].sort()).toEqual(['dairy', 'kiwi', 'peanut']);
+    expect(r.unrecognizedAllergens).toEqual(['kiwi']);
+    const long = parsePlanRequest(P + 'one cannot have anything deep fried')!;
+    expect(long.unrecognizedAllergens).toEqual(['anything deep fried']);
+    expect(parsePlanRequest(P + 'cannot have meat')!.extraDiners).toEqual([{ diet: 'eggetarian', allergens: [] }]);
+    expect(parsePlanRequest(P + "can't have dairy, south indian")!.cuisine).toBe('south indian');
+    expect(parsePlanRequest(P + "can't wait, starving")!.extraDiners).toEqual([]);
+  });
+
+  it.each(['one vegan', 'two vegans', 'one is Vegan', 'a vegan diner', 'one vegan, one allergic to dairy'])('vegan is never planned as plain veg: "%s"', (phrase) => {
+    const r = parsePlanRequest(P + phrase)!;
+    expect(r.unrecognizedAllergens).toContain('vegan');
+    expect(r.extraDiners.some((d) => d.allergens.includes('vegan'))).toBe(true);
+  });
+  it.each(['not vegan', 'non-vegan food is fine'])('negated vegan adds nothing: "%s"', (phrase) => {
+    const r = parsePlanRequest(P + phrase)!;
+    expect(r.unrecognizedAllergens).toEqual([]);
+    expect(r.extraDiners).toEqual([]);
+  });
+});

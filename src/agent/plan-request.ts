@@ -46,6 +46,7 @@ const DIET_WORDS: Array<[RegExp, Diet]> = [
   [/(?:pure[- ]?)?veg(?:etarians?|gies?)?(?!\w)|shakahari/i, 'veg'],
   [/egg(?:etarians?|itarians?)/i, 'eggetarian'],
 ];
+const VEGAN = /(?<!\b(?:not|no|non)[\s-](?:a\s|an\s)?)\bvegans?\b/i;
 const CUISINES = ['south indian', 'north indian', 'chinese', 'biryani', 'street food', 'healthy', 'seafood', 'desserts'];
 
 function toCount(raw: string): number | null {
@@ -93,11 +94,13 @@ export function extractAllergies(text: string): ExtractedRestrictions {
   const unrecognized: string[] = [];
   const diets: Diet[] = [];
   const spans: Array<[number, number]> = [];
-  const add = (raw: string, explicit: boolean) => {
+  // explicit: a firm statement, so even an unknown multi-word item is kept and asked about.
+  // allergy: "allergic to meat" cannot be met by a diet marking; "cannot have meat" / "no meat" can.
+  const add = (raw: string, explicit: boolean, allergy = explicit) => {
     const item = cleanItem(raw);
     if (!item || NOT_FOOD.test(item)) return;
     // "no meat" is checkable through diet markings; "allergic to meat" is an allergy we cannot verify.
-    if (!explicit && MEAT_EXCLUSION[item]) { diets.push(MEAT_EXCLUSION[item]); return; }
+    if (!allergy && MEAT_EXCLUSION[item]) { diets.push(MEAT_EXCLUSION[item]); return; }
     const tokens = expandAllergen(item);
     if (tokens.length && tokens.every(isCatalogCheckable)) tokens.forEach((a) => allergens.add(a));
     else if (explicit || tokens.some(isRecognizedAllergen) || item.split(/\s+/).length <= 2) {
@@ -113,16 +116,17 @@ export function extractAllergies(text: string): ExtractedRestrictions {
   };
 
   // 1. Trigger first. "allergy" / "allergies" need "to", ":" or "-" after them (spaces allowed).
-  const forward = /\b(allergic\s+to|allerg(?:y|ies)\s*(?:to\b|:|-)|intolerant\s+to|no|without|avoid(?:ing)?|bina|exclude|excluding|free\s+from|(?:anything\s+)?(?:except|but)(?=\s+(?:no\s+)?[a-z]))(?:(?<=[:-])|\b)\s*/gi;
+  const forward = /\b(allergic\s+to|allerg(?:y|ies)\s*(?:to\b|:|-)|intolerant\s+to|can(?:not|'t|\s+not)\s+(?:have|eat|take|tolerate)|(?:does|do)(?:n't|\s+not)\s+eat|must\s+(?:not\s+(?:have|eat)|avoid)|no|without|avoid(?:ing)?|bina|exclude|excluding|free\s+from|(?:anything\s+)?(?:except|but)(?=\s+(?:no\s+)?[a-z]))(?:(?<=[:-])|\b)\s*/gi;
   for (const m of text.matchAll(forward)) {
     const trigger = m[1].toLowerCase();
     if (/^but$/.test(trigger) && !/anything/.test(text.slice(Math.max(0, m.index! - 20), m.index!))) continue; // only "anything but X"
-    const explicit = /allerg|intolerant/.test(trigger);
+    const allergy = /allerg|intolerant/.test(trigger);
+    const explicit = allergy || /can|eat|must/.test(trigger);
     const start = m.index! + m[0].length;
     const list = listAfter(start);
     if (!list.trim()) continue; // "no Chinese food": not a food list; cuisine exclusions are read separately
     spans.push([m.index!, start + list.length]);
-    for (const part of list.split(LIST_SPLIT)) add(part, explicit);
+    for (const part of list.split(LIST_SPLIT)) add(part, explicit, allergy);
   }
   // 2. Keyword last. Allergy words accept one unknown name ("kiwi allergy"); "nahi / mat" accept known foods only.
   const backward = /\b(allergy|allergies|allergic|intolerance|intolerant|nahi|nahin|mat)\b/gi;
@@ -182,7 +186,7 @@ export function looksLikePlanRequest(message: string): boolean {
 
 export function parsePlanRequest(message: string): ParsedPlanRequest | null {
   if (!looksLikePlanRequest(message)) return null;
-  const text = message.toLowerCase();
+  const text = message.toLowerCase().replace(/[\u2018\u2019\u02bc]/g, "'");
   let portions: number | null = null;
   for (const p of GROUP_PATTERNS) {
     const m = p.exec(text);
@@ -210,6 +214,12 @@ export function parsePlanRequest(message: string): ParsedPlanRequest | null {
   // Allergies: every item of every list ("allergic to peanuts and dairy", "no peanuts or dairy",
   // "peanut, soy & dairy allergies", "nut-free", "bina dairy aur gluten").
   const { allergens, unrecognized, diets, spans } = extractAllergies(text);
+  // Vegan cannot be established from the catalog (veg / egg / non-veg plus seven allergen labels):
+  // keep it as an enforced, unverifiable restriction on a vegetarian diner, so chat asks first.
+  if (VEGAN.test(text)) {
+    extraDiners.push({ diet: 'veg', allergens: ['vegan'] });
+    if (!unrecognized.includes('vegan')) unrecognized.push('vegan');
+  }
   if (allergens.size) extraDiners.push({ diet: 'nonveg', allergens: [...allergens].sort() });
   for (const diet of diets) extraDiners.push({ diet, allergens: [] });
 

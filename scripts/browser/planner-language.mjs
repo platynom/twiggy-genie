@@ -62,6 +62,14 @@ const hasDairy = (d) => !Array.isArray(d.allergens) || d.allergens.includes('dai
   check(a.options(r1.proposal).length > 0 && bad1.length === 0, `"allergy: dairy": no dairy in ${a.options(r1.proposal).length} options (primary + alternatives)`, bad1.join('; '));
   const r2 = await a.say('Plan dinner for 4 people, allergic to dairy');
   check(JSON.stringify(r2.proposal?.result.primary.lines) === JSON.stringify(r1.proposal?.result.primary.lines), 'both phrasings give the same primary plan');
+  // Follow-up with a restriction the catalog cannot verify: the earlier plan must stop being actionable.
+  const card0 = a.page.getByRole('region', { name: 'Plan a meal' });
+  check(await card0.getByRole('button', { name: 'Start a group with this plan' }).isEnabled(), 'precondition: the valid plan is actionable');
+  const rv = await a.say("Plan dinner for 4 people, one vegan, one can't have dairy");
+  check(!rv.proposal && /can't confirm a vegan meal/.test(rv.reply), 'vegan follow-up: limitation explained, no plan', rv.reply.slice(0, 100));
+  check(!(await card0.getByRole('button', { name: /Start a group with this plan|Review cart changes|^Apply / }).count()), 'vegan follow-up: the earlier plan\'s Review / Apply / Start group buttons are gone');
+  const ry = await a.say('yes');
+  check((await a.orders()) === 0 && ((await a.sdk.callTool({ name: 'view_cart', arguments: {} })).structuredContent.items.length === 0), '"yes" after the vegan question: no order, cart still empty', ry.reply.slice(0, 70));
   if (SHOTS) await a.page.screenshot({ path: `${SHOTS}/browser-allergy-dairy.png` });
   await a.close();
 }

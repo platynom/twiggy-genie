@@ -69,7 +69,7 @@ Tests: `tests/domain/release-review.test.ts` (the reviewer's 11 cases, verbatim)
 "allergy: dairy" was ignored (the pattern only matched "allergie(s)"), "allergic to fish" was dropped,
 and "no seafood" became a seafood request because cuisine was a substring match. Now restrictions are
 read first, their text is blanked before reading a cuisine, and names the catalog cannot check are
-enforced and asked about instead of guessed. The catalog records only seven allergens, so fish is
+enforced and asked about instead of guessed ("one vegan" too: no catalog field proves a dish is vegan). The catalog records only seven allergens, so fish is
 verifiable only through the vegetarian marking. Tests: `tests/domain/planner-language*.test.ts`,
 `tests/agent/plan-request.test.ts` (phrasing table).
 
