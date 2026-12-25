@@ -19,6 +19,8 @@ const schema = z.object({
   cap_inr: z.number().int().min(1).max(1_000_000).nullable(),
   city: z.string().trim().max(80).nullable().optional(),
   cuisine: z.string().trim().max(40).nullable().optional(),
+  max_spice: z.number().int().min(0).max(5).nullable().optional(),
+  max_eta_minutes: z.number().int().min(10).max(240).nullable().optional(),
   restaurant_id: z.string().regex(/^R\d{3,4}$/),
   alias: z.string().trim().max(24).nullable().optional(),
   reserved_diners: z.array(z.object({ diet: z.enum(['veg', 'jain', 'eggetarian', 'nonveg']), allergens: z.array(z.string().trim().min(1).max(40)).max(12) })).max(MAX_PORTIONS).optional(),

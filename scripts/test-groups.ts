@@ -123,8 +123,15 @@ async function main() {
   await guest.req(`/api/groups/${gid}/actions`, { method: 'POST', body: { expected_revision: gv.revision, action: 'ready', ready: true } });
   hv = (await host.req(`/api/groups/${gid}`)).json;
   assert.deepEqual(hv.blockers, [], `blockers: ${hv.blockers}`);
-  hv = (await host.req(`/api/groups/${gid}/actions`, { method: 'POST', body: { expected_revision: hv.revision, action: 'freeze' } })).json;
-  assert.equal(hv.status, 'frozen');
+  if (hv.portion_mismatch) {
+    // Requested portions differ from the planned headcount: approval needs an explicit host decision.
+    const undecided = await host.req(`/api/groups/${gid}/actions`, { method: 'POST', body: { expected_revision: hv.revision, action: 'freeze' } });
+    assert.equal(undecided.status, 409, undecided.text);
+    assert.equal(undecided.json.error_code, 'PORTION_DECISION_REQUIRED');
+    console.log(`[OK] ${hv.portion_mismatch.requested} requested vs ${hv.portion_mismatch.planned} planned portions: approval refused until the host decides`);
+  }
+  hv = (await host.req(`/api/groups/${gid}/actions`, { method: 'POST', body: { expected_revision: hv.revision, action: 'freeze', ...(hv.portion_mismatch ? { accept_portion_difference: true } : {}) } })).json;
+  assert.equal(hv.status, 'frozen', JSON.stringify(hv).slice(0, 300));
   const cart0 = (await host.req('/api/cart')).json;
   const a1 = await host.req(`/api/groups/${gid}/apply`, { method: 'POST', body: { expected_revision: hv.revision, expected_cart_version: cart0.cart_version } });
   assert.equal(a1.status, 200, a1.text);

@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { cartItems, carts, dishes, profiles, restaurants } from '@/db/schema';
-import { assertCartMeetsConstraints, assertGroupCartUnlocked, loadCartConstraints } from './cart-constraints';
+import { assertCartMeetsConstraints, assertGroupCartUnlocked, constraintDigest, loadCartConstraints } from './cart-constraints';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
@@ -49,9 +49,17 @@ export function computeCartHash(
  * Opaque version of a cart (restaurant + lines + prices). Equal carts give equal versions,
  * so a client can poll cheaply with If-None-Match. REST only; not part of the MCP output.
  */
-export function cartVersion(cart: CartView): string {
+export function cartVersion(cart: CartView, constraintDigest?: string | null): string {
   const lines = cart.items.map((i) => ({ dishId: i.dish_id, quantity: i.quantity, unitPriceInr: i.unit_price_inr }));
-  return `${cart.restaurant_id ?? 'empty'}.${computeCartHash(lines).slice(0, 16)}`;
+  const base = `${cart.restaurant_id ?? 'empty'}.${computeCartHash(lines).slice(0, 16)}`;
+  // Attaching or leaving a plan changes the version even when every line is identical.
+  return constraintDigest && constraintDigest !== 'none' ? `${base}.c${constraintDigest.slice(0, 10)}` : base;
+}
+
+/** Version of the cart as the web app sees it: lines plus any attached plan/group rules. */
+export async function currentCartVersion(ctx: DomainContext, cart: CartView): Promise<string> {
+  const row = await loadCartConstraints(ctx.db, ctx.userId);
+  return cartVersion(cart, row ? constraintDigest(row) : null);
 }
 
 export async function viewCart(ctx: DomainContext): Promise<CartView> {

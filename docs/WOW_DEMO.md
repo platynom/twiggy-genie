@@ -32,7 +32,7 @@ failure and say what the server refused.
 | | Browser B: request **1× Jeera Rice D1201**. | Host page shows "Ravi: 1× Jeera Rice" without reload (~3–5 s). |
 | | Browser B: "Also avoid" **dairy** → Save. | Host page: **"Host's Paneer Butter Masala: does not suit at least one diner (lists dairy)"**; Approve stays disabled. Say: no checkout has happened (orders: 0). |
 | | Host: **Suggest a plan that suits everyone** → **Use this plan**. | **R049: 4× Jeera Rice (Large) D1222 = ₹736** (only Jain + dairy-free + peanut-free dishes left at R049; the group stays at its restaurant). Paneer is gone from the host's requests. |
-| 85–120 s | Browser B: **I'm happy with vN**. Host: **Approve vN** → **Review import into my cart**. | Review: "Your cart now 2× Mysore Masala Dosa ₹686 (Chaat Hub 1)" → "Becomes 1× Jeera Rice ₹184 + 4× Jeera Rice (Large) ₹736 = ₹920". This is the explicit restaurant change away from R001. |
+| 85–120 s | Browser B: **I'm happy with vN**. Host: the portion check reads "Requests add up to 5 portions; 4 were planned (2 joined, 2 reserved)" — tick **Order 5 portions anyway**, then **Approve vN** → **Review import into my cart**. | Review: "Your cart now 2× Mysore Masala Dosa ₹686 (Chaat Hub 1)" → "Becomes 1× Jeera Rice ₹184 + 4× Jeera Rice (Large) ₹736 = ₹920". This is the explicit restaurant change away from R001. |
 | | **Replace my cart with this**. | "Web action: group order imported … No order was placed." |
 | | Genie: **preview order** → **Confirm order · ₹920**. | Genuine preview + receipt, then "Order ord-… placed with Chaat House 49 for ₹920". |
 | | Other assistant: `track_order` with that id. | **PLACED** (do not claim delivery). Browser B shows only "Order placed." |
@@ -58,6 +58,9 @@ tools are unaffected.
 - Timing risk: the guest's "ready" must be for the latest version. If the host edits after the guest
   marks ready, the server answers "The group changed — review the latest plan" and the guest clicks
   ready again. That is the intended behaviour; show it rather than hide it.
+- Approval is bound to the exact lines, prices and total. If a price changes after **Approve**, the
+  import answers with what changed (old → new price and total), reopens the group, keeps the cart,
+  and everyone marks ready again. Rehearsed 25 Dec 2026 on the final-pass build (28 s, one order).
 
 ## Five-minute technical walkthrough
 

@@ -325,11 +325,13 @@ export default function ChatPage() {
             setPlanProposal(payload.proposal);
             setPlanKey((k) => k + 1);
             setPlanOpen(true);
+            retirePreview(); // planning is an intervening request: no earlier Confirm button stays live
           } else if (payload.type === 'plan_form' && payload.prefill) {
             setPlanInitial(payload.prefill);
             setPlanProposal(null);
             setPlanKey((k) => k + 1);
             setPlanOpen(true);
+            retirePreview(); // planning is an intervening request: no earlier Confirm button stays live
           } else if (payload.type === 'order_placed' && payload.order?.order_id) {
             subscribeOrderStream(payload.order.order_id);
           } else if (payload.type === 'text_delta' && payload.text) {
@@ -389,7 +391,7 @@ export default function ChatPage() {
             </div>
             <div className="flex flex-wrap gap-1.5 text-xs">
               {flags.planner && (
-                <button type="button" onClick={() => { setPlanProposal(null); setPlanKey((k) => k + 1); setPlanOpen(true); }} className="rounded-full border border-sky-500/50 bg-sky-950/40 px-2.5 py-1 text-sky-200 hover:border-sky-300">
+                <button type="button" onClick={() => { retirePreview(); setPlanProposal(null); setPlanKey((k) => k + 1); setPlanOpen(true); }} className="rounded-full border border-sky-500/50 bg-sky-950/40 px-2.5 py-1 text-sky-200 hover:border-sky-300">
                   Plan a meal
                 </button>
               )}

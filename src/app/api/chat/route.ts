@@ -19,8 +19,10 @@ import { buildAssistantView, buildPreviewEvidence, restaurantIdsInTraces } from 
 import type { ToolTraceEntry } from '@/agent/types';
 import { isEnabled } from '@/lib/flags';
 import { parsePlanRequest } from '@/agent/plan-request';
+import { retirePendingApproval } from '@/agent/turn-state';
 import { formatPlanReply } from '@/agent/plan-reply';
 import { proposePlan } from '@/domain/plan-service';
+import { MAX_PORTIONS, unverifiableMessage } from '@/domain/planner';
 import { createApiToken, extractBearerToken, requireAuth } from '@/lib/auth';
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit';
 
@@ -92,12 +94,20 @@ export async function POST(req: NextRequest) {
     const started = Date.now();
     const events: unknown[] = [];
     let reply: string;
-    if (planAsk.portions === null) {
+    if (planAsk.unrecognizedAllergens.length) {
+      // Ask one focused question before anything actionable: an unknown name is never assumed safe.
+      reply = unverifiableMessage(planAsk.unrecognizedAllergens);
+      events.push({ type: 'plan_form', prefill: { portions: planAsk.portions, cap_inr: planAsk.capInr, extra_diners: planAsk.extraDiners, cuisine: planAsk.cuisine, max_spice: planAsk.maxSpice, max_eta_minutes: planAsk.maxEtaMinutes }, unrecognized_allergens: planAsk.unrecognizedAllergens });
+    } else if (planAsk.portions !== null && planAsk.portions > MAX_PORTIONS) {
+      // Never downsize silently: explain the limit and ask, with nothing actionable.
+      reply = `Plans cover up to ${MAX_PORTIONS} portions, and you asked for ${planAsk.portions}. Should I plan for a smaller party (up to ${MAX_PORTIONS}), or would you rather split this into two orders? Nothing was added to your cart.`;
+      events.push({ type: 'plan_form', prefill: { portions: null, cap_inr: planAsk.capInr, extra_diners: planAsk.extraDiners, cuisine: planAsk.cuisine, max_spice: planAsk.maxSpice, max_eta_minutes: planAsk.maxEtaMinutes }, requested_portions: planAsk.portions });
+    } else if (planAsk.portions === null) {
       reply = 'How many people should I plan for? Fill in the plan card and I\'ll check every open restaurant in your city.';
       events.push({ type: 'plan_form', prefill: { portions: null, cap_inr: planAsk.capInr, extra_diners: planAsk.extraDiners, cuisine: planAsk.cuisine, max_spice: planAsk.maxSpice, max_eta_minutes: planAsk.maxEtaMinutes } });
     } else {
       const planInput = {
-        portions: Math.min(planAsk.portions, 20), cap_inr: planAsk.capInr, extra_diners: planAsk.extraDiners,
+        portions: planAsk.portions, cap_inr: planAsk.capInr, extra_diners: planAsk.extraDiners,
         cuisine: planAsk.cuisine, max_spice: planAsk.maxSpice, max_eta_minutes: planAsk.maxEtaMinutes,
       };
       const proposal = await proposePlan({ db, userId: auth.user.id, profile: auth.profile }, planInput);
@@ -106,7 +116,10 @@ export async function POST(req: NextRequest) {
     }
     const body = [...events, { type: 'text_delta', text: reply }, {
       type: 'done', reply, provider: 'planner', model: 'deterministic', toolCalls: 0, inputTokens: 0, outputTokens: 0,
-      estimatedCostUsd: 0, latencyMs: Date.now() - started, state: input.state, traces: [],
+      estimatedCostUsd: 0, latencyMs: Date.now() - started,
+      // A planning message is an intervening request: any earlier preview or pending second
+      // confirmation is retired, exactly as in the agent loop.
+      state: retirePendingApproval(input.state as AgentSessionState), traces: [],
     }].map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
     return new Response(body, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform' } });
   }

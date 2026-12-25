@@ -12,6 +12,14 @@ import { sanitizeDisplayName } from './sanitizer';
 import { getNow, type DomainContext } from './types';
 import type { PlannerRestaurant } from './planner';
 
+/** Travel minutes from a restaurant to this user, the same rule menus and previews use. */
+export function travelMinutesFor(profile: DomainContext['profile'], r: { city: string; lat: number; lng: number; prepTimeMin: number }): number {
+  const userCoords = profile.lat !== null && profile.lng !== null
+    ? { lat: profile.lat, lng: profile.lng }
+    : getStaticCityCentroid(r.city) ?? { lat: r.lat, lng: r.lng };
+  return calculateEtaMinutes(r.prepTimeMin, { lat: r.lat, lng: r.lng }, userCoords).travel_min;
+}
+
 export async function loadPlanningCatalog(ctx: DomainContext, city: string): Promise<PlannerRestaurant[]> {
   const now = getNow(ctx);
   const rs = await ctx.db.select().from(restaurants).where(eq(restaurants.cityNormalized, normalizeCity(city)));
@@ -20,10 +28,7 @@ export async function loadPlanningCatalog(ctx: DomainContext, city: string): Pro
   const byRestaurant = new Map<string, typeof ds>();
   for (const d of ds) byRestaurant.set(d.restaurantId, [...(byRestaurant.get(d.restaurantId) ?? []), d]);
   return rs.map((r) => {
-    const userCoords = ctx.profile.lat !== null && ctx.profile.lng !== null
-      ? { lat: ctx.profile.lat, lng: ctx.profile.lng }
-      : getStaticCityCentroid(r.city) ?? { lat: r.lat, lng: r.lng };
-    const eta = calculateEtaMinutes(r.prepTimeMin, { lat: r.lat, lng: r.lng }, userCoords);
+    const travel = travelMinutesFor(ctx.profile, r);
     return {
       id: r.id,
       name: sanitizeDisplayName(r.name).clean_name,
@@ -31,7 +36,7 @@ export async function loadPlanningCatalog(ctx: DomainContext, city: string): Pro
       cuisine: (r.cuisines ?? []).join(', '),
       rating: r.rating,
       isOpen: isRestaurantOpen(r, now).is_open,
-      travelMinutes: eta.travel_min,
+      travelMinutes: travel,
       dishes: (byRestaurant.get(r.id) ?? []).map((d) => ({
         id: d.id, name: sanitizeDisplayName(d.name).clean_name, priceInr: d.priceInr, rating: d.rating,
         prepMinutes: d.prepMinutes, spiceLevel: d.spiceLevel, isAvailable: d.isAvailable,

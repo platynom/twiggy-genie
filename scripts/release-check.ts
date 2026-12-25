@@ -3,6 +3,9 @@
  * Why: "Deployed" must mean the server runs the intended commit with the full catalog
  *      and the exact MCP contract, not just that some deployment is up.
  * Called by: DEPLOY_CHECKLIST.md (owner step after each production deploy).
+ * Side effects: creates ONE disposable eval user (POST /api/eval/token: fresh profile, empty cart),
+ *      adds one dish to that user's cart and requests one preview. It never places an order and
+ *      touches no other user's data. It cannot run against a database without write access.
  */
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -48,8 +51,12 @@ async function main() {
       requestInit: { headers: { Authorization: `Bearer ${token}` } },
     }));
     const tools = (await client.listTools()).tools.map((t) => t.name);
+    // Exactly the eight public tools: none missing, none extra, no duplicate names.
     const missing = REQUIRED_TOOLS.filter((t) => !tools.includes(t));
-    checks.push({ name: '8 MCP tools', ok: missing.length === 0, detail: missing.length ? `missing ${missing.join(',')}` : tools.join(',') });
+    const extra = [...new Set(tools)].filter((t) => !REQUIRED_TOOLS.includes(t));
+    const exact = missing.length === 0 && extra.length === 0 && tools.length === REQUIRED_TOOLS.length && new Set(tools).size === tools.length;
+    checks.push({ name: 'exactly 8 unique MCP tools', ok: exact,
+      detail: exact ? tools.join(',') : `count=${tools.length} unique=${new Set(tools).size}${missing.length ? ` missing ${missing.join(',')}` : ''}${extra.length ? ` extra ${extra.join(',')}` : ''}` });
     const cap = tools.length ? (await client.listTools()).tools.find((t) => t.name === 'preview_order') : undefined;
     checks.push({
       name: 'max_total_inr deployed',

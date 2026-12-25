@@ -32,6 +32,7 @@ export default function GroupPage() {
   const [extrasAllergens, setExtrasAllergens] = useState<string | null>(null);
   const [cart, setCart] = useState<Cart | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  const [acceptPortions, setAcceptPortions] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<string>('');
   type Suggestion = { ok: boolean; primary: { restaurant_id: string; restaurant_name: string; total_inr: number; eta_minutes: number; lines: Array<{ dish_id: string; name: string; quantity: number; line_total_inr: number }> } | null; infeasible: { message: string } | null };
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
@@ -81,7 +82,12 @@ export default function GroupPage() {
     try {
       const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expected_revision: view.revision, ...body }) });
       const data = (await res.json().catch(() => ({}))) as Record<string, unknown> & { message?: string; next_step?: string; group?: GroupView };
-      if (res.status === 409 && data.group) { setView(data.group); setError('The group changed — review the latest plan, then try again.'); return null; }
+      if (res.status === 409 && data.group) {
+        setView(data.group); setReviewing(false); setAcceptPortions(false);
+        // A price or rule change after approval: say exactly what changed (the cart was not touched).
+        setError(data.error_code === 'GROUP_REVIEW_REQUIRED' ? [data.message, data.next_step].filter(Boolean).join(' ') : 'The group changed — review the latest plan, then try again.');
+        return null;
+      }
       if (!res.ok) { setError([data.message, data.next_step].filter(Boolean).join(' ')); return null; }
       if ('id' in data && 'revision' in data) setView(data as unknown as GroupView);
       else if (data.view && typeof data.view === 'object') setView(data.view as GroupView);
@@ -284,7 +290,15 @@ export default function GroupPage() {
                   {view.blockers.length > 0 ? (
                     <ul className="list-disc pl-4 text-slate-300" aria-label="Before approving">{view.blockers.map((b) => <li key={b}>{b}</li>)}</ul>
                   ) : <p className="text-emerald-200">Everyone is ready and nothing conflicts.</p>}
-                  <button type="button" disabled={busy || view.blockers.length > 0} onClick={() => void act({ action: 'freeze' })} className="mt-1 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50">Approve v{view.revision}</button>
+                  {view.portion_mismatch && (
+                    <div className="mt-1 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-amber-100" aria-label="Portion check">
+                      <p>Requests add up to <strong>{view.portion_mismatch.requested}</strong> portions; <strong>{view.portion_mismatch.planned}</strong> were planned ({view.joined_count} joined{view.reserved_portions ? `, ${view.reserved_portions} reserved` : ''}).</p>
+                      <label className="mt-1 flex items-center gap-1"><input type="checkbox" checked={acceptPortions} onChange={(e) => setAcceptPortions(e.target.checked)} /> Order {view.portion_mismatch.requested} portions anyway</label>
+                    </div>
+                  )}
+                  <button type="button" disabled={busy || view.blockers.length > 0 || (!!view.portion_mismatch && !acceptPortions)}
+                    onClick={() => void act({ action: 'freeze', ...(view.portion_mismatch ? { accept_portion_difference: acceptPortions } : {}) }).then(() => setAcceptPortions(false))}
+                    className="mt-1 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50">Approve v{view.revision}</button>
                 </div>
               )}
               {view.status === 'frozen' && (

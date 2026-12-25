@@ -36,6 +36,13 @@
       "when": 1798037671921,
       "tag": "0004_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798050963353,
+      "tag": "0005_review_bindings",
+      "breakpoints": true
     }
   ]
 }

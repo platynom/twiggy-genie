@@ -41,6 +41,23 @@ it('concurrent runs apply each file exactly once', async () => {
 it('the real migrations apply cleanly to an empty database and report no pending files', async () => {
   const db = await emptyDb();
   const applied = await ensureMigrated(db);
-  expect(applied.at(-1)).toBe('0004_groups.sql');
+  expect(applied.at(-1)).toBe('0005_review_bindings.sql');
+  expect((await migrationStatus(db)).pending).toEqual([]);
+});
+
+it('0005 upgrades a populated 0004 database without touching existing rows, and a rerun is a no-op', async () => {
+  const db = await emptyDb();
+  const real = path.resolve(process.cwd(), 'drizzle');
+  const upTo4 = dirWith(Object.fromEntries(fs.readdirSync(real).filter((f) => /^000[0-4]_.*\.sql$/.test(f)).map((f) => [f, fs.readFileSync(path.join(real, f), 'utf8')])));
+  await ensureMigrated(db, upTo4);
+  await db.execute(`INSERT INTO users (id, email, password_hash, name) VALUES ('u_old', 'old@example.test', 'x', 'Old')`);
+  await db.execute(`INSERT INTO groups (id, owner_id, status, city, restaurant_id, planned_portions, cap_inr, revision, frozen_revision, expires_at, created_at, updated_at)
+    VALUES ('grp_old', 'u_old', 'frozen', 'Bengaluru', NULL, 4, 900, 3, 3, now() + interval '1 day', now(), now())`);
+  const before = extractRows(await db.execute(`SELECT id, status, planned_portions, cap_inr, revision, frozen_revision FROM groups`));
+  expect(await ensureMigrated(db)).toEqual(['0005_review_bindings.sql']);
+  expect(extractRows(await db.execute(`SELECT id, status, planned_portions, cap_inr, revision, frozen_revision FROM groups`))).toEqual(before);
+  const g = extractRows<{ frozen_snapshot: unknown; max_spice: unknown }>(await db.execute(`SELECT frozen_snapshot, max_spice FROM groups`))[0];
+  expect(g).toEqual({ frozen_snapshot: null, max_spice: null }); // an old frozen group has no snapshot: apply asks for a fresh review
+  expect(await ensureMigrated(db)).toEqual([]);
   expect((await migrationStatus(db)).pending).toEqual([]);
 });

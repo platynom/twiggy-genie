@@ -27,12 +27,14 @@ npx vercel env add GROQ_MODEL --environment production --type config
 
 ## 3. Deploy the submission revision
 
-> **This release adds two additive migrations (`0003_cart_constraints`, `0004_groups`). Apply them FIRST,**
-> **with the migration-only command and a backup, following [docs/MIGRATION_RUNBOOK.md](docs/MIGRATION_RUNBOOK.md).**
-> (`npm run seed:demo` in step 4 also migrates, but it resets demo profiles; use it only for that.)
+> **This release needs three additive migrations on production (`0003_cart_constraints`, `0004_groups`,**
+> **`0005_review_bindings`). Apply them FIRST, with the migration-only command and a backup, following**
+> **[docs/MIGRATION_RUNBOOK.md](docs/MIGRATION_RUNBOOK.md).** That is the only database step this release requires.
+> Step 4 (`npm run seed:demo`) is an optional demo reset: it also migrates, but it resets the three demo
+> profiles and carts, so skip it unless you want those accounts reset.
 > Neon production never migrates at runtime. If the new code runs before the migration, every
-> `add_to_cart` fails because it reads `cart_constraints`. The migrations only add tables and one
-> nullable column, so the currently deployed code keeps working on the migrated database.
+> `add_to_cart` fails because it reads `cart_constraints`. The migrations only add tables and nullable
+> columns, so the currently deployed code keeps working on the migrated database.
 
 Use a clean checkout at the final `main` revision. Confirm that Vercel assigns the production alias to this deployment.
 
@@ -41,7 +43,7 @@ $revision = git rev-parse HEAD
 npx vercel deploy --prod --yes --env "APP_REVISION=$revision"
 ```
 
-## 4. Apply migrations and seed the demo users in Neon
+## 4. Optional: reset the demo users in Neon (not required for the migration)
 
 Use the production pooled Neon URL. If Vercel masks the credential and the documented accounts are missing, create them with the public signup flow using the profile values in README, then verify each login. The seed applies the profile budget migration and resets the three public demo carts and profiles. Existing orders are preserved.
 
@@ -71,11 +73,11 @@ npm run release:check -- --url $env:APP_BASE_URL --sha (git rev-parse HEAD)
 if ($LASTEXITCODE) { throw 'Production is not running the intended revision.' }
 ```
 
-Expected health response includes `db: neon`, `restaurants: 120`, `dishes: 3000`, the intended commit in `revision` and `schema: 0004_groups.sql`. The manual CLI deploy supplies `APP_REVISION`; Git-connected deployments can use the [Vercel Git commit variable](https://vercel.com/docs/environment-variables/system-environment-variables#vercel_git_commit_sha). Expect eight tools in the smoke test, 25 passes with one intentional production TTL skip in red-team (26 scenarios), and `Release check PASSED`: the revision matches, the catalog is 120/3000, the schema matches the newest file in `drizzle/`, the `tree-nuts` normaliser and the `max_total_inr` field are live, and an ordinary D0001 preview returns ₹343 on a fresh eval user (no order is placed).
+Expected health response includes `db: neon`, `restaurants: 120`, `dishes: 3000`, the intended commit in `revision` and `schema: 0005_review_bindings.sql`. The manual CLI deploy supplies `APP_REVISION`; Git-connected deployments can use the [Vercel Git commit variable](https://vercel.com/docs/environment-variables/system-environment-variables#vercel_git_commit_sha). Expect exactly eight unique tools (release:check fails on a missing, extra or duplicate name), 25 passes with one intentional production TTL skip in red-team (26 scenarios), and `Release check PASSED`: the revision matches, the catalog is 120/3000, the schema matches the newest file in `drizzle/`, the `tree-nuts` normaliser and the `max_total_inr` field are live, and an ordinary D0001 preview returns ₹343 on a fresh eval user. release:check creates that disposable eval user (fresh profile, empty cart), adds one dish and requests one preview; it never places an order or touches another user.
 
 ### Rollback
 
-- **Code:** redeploy the previous revision (`npx vercel deploy --prod` from that checkout, or promote the previous deployment in Vercel). Migrations 0003/0004 are additive; older code ignores the new tables and column, so no database rollback is needed.
+- **Code:** redeploy the previous revision (`npx vercel deploy --prod` from that checkout, or promote the previous deployment in Vercel). Migrations 0003–0005 are additive (old `d7fd5e7` code was exercised on the 0005 schema); older code ignores the new tables and column, so no database rollback is needed.
 - **One feature:** set `FEATURE_CART_SYNC`, `FEATURE_WHY_THIS`, `FEATURE_ASSISTANT_SAW`, `FEATURE_PLANNER` or `FEATURE_GROUPS` to `0` in Vercel and redeploy. Carts that already carry plan or group rules keep every check, and their owners can still leave the plan or abandon the group.
 - **Never** drop the new tables on production while any cart carries plan or group rules. Rolling the code back to a build older than `a97f5c7` stops enforcing those rules: follow the checks in [MIGRATION_RUNBOOK §2](docs/MIGRATION_RUNBOOK.md#2-roll-back-safely) first.
 

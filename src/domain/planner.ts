@@ -24,6 +24,7 @@
  *   7. restaurant id, then dish ids (stable tie-break)
  * Called by: src/app/api/plan/*, src/domain/groups.ts, tests/domain/planner*.test.ts.
  */
+import { isCatalogCheckable } from './allergens';
 import { checkDishCompliance } from './guards';
 import type { DinerRule } from './cart-constraints';
 
@@ -87,6 +88,7 @@ export interface PlanProposal {
 
 export type Infeasible =
   | { code: 'invalid_request'; message: string }
+  | { code: 'unverifiable_allergen'; message: string; allergens: string[] }
   | { code: 'city_not_served'; message: string }
   | { code: 'no_open_restaurant'; message: string }
   | { code: 'no_eligible_dish'; message: string; removed: Record<string, number> }
@@ -113,6 +115,28 @@ export function baseDishName(name: string): string {
 
 export function isDessertLike(name: string): boolean {
   return DESSERT_LIKE.test(name);
+}
+
+/**
+ * The plan's preference rules for one dish at one restaurant, shared by planMeal and the
+ * validators so a plan can never be applied that the planner itself would have excluded.
+ * Returns the first failed rule, or null.
+ */
+export function preferenceProblem(
+  r: Pick<PlannerRestaurant, 'cuisine' | 'travelMinutes' | 'name'>,
+  d: Pick<PlannerDish, 'name' | 'spiceLevel' | 'prepMinutes'>,
+  prefs: Pick<PlanRequest, 'cuisine' | 'maxSpice' | 'maxEtaMinutes'>,
+): 'cuisine' | 'spice' | 'eta' | null {
+  if (prefs.cuisine && !r.cuisine.toLowerCase().includes(prefs.cuisine.toLowerCase())) return 'cuisine';
+  if (prefs.maxSpice !== null && prefs.maxSpice !== undefined && d.spiceLevel > prefs.maxSpice) return 'spice';
+  if (prefs.maxEtaMinutes && d.prepMinutes + r.travelMinutes > prefs.maxEtaMinutes) return 'eta';
+  return null;
+}
+
+export function preferenceMessage(problem: 'cuisine' | 'spice' | 'eta', r: { name: string; cuisine: string; travelMinutes: number }, d: { name: string; spiceLevel: number; prepMinutes: number }, prefs: Pick<PlanRequest, 'cuisine' | 'maxSpice' | 'maxEtaMinutes'>): string {
+  if (problem === 'cuisine') return `${r.name} serves ${r.cuisine || 'other food'}, not ${prefs.cuisine}.`;
+  if (problem === 'spice') return `${d.name} is spice level ${d.spiceLevel}; the plan allows at most ${prefs.maxSpice}.`;
+  return `${d.name} takes about ${d.prepMinutes + r.travelMinutes} min to arrive; the plan needs it within ${prefs.maxEtaMinutes}.`;
 }
 
 /** Does this dish suit every diner? Uses the same guard as add_to_cart. */
@@ -181,6 +205,15 @@ function toProposal(c: Candidate, req: PlanRequest): PlanProposal {
   };
 }
 
+/** Allergens the catalog cannot vouch for: no dish records them, so "not listed" proves nothing. */
+export function unverifiableAllergens(diners: DinerRule[]): string[] {
+  return [...new Set(diners.flatMap((d) => d.allergens))].filter((a) => !isCatalogCheckable(a)).sort();
+}
+
+export function unverifiableMessage(names: string[]): string {
+  return `I can't check ${names.map((n) => `"${n}"`).join(', ')} against the menu: dishes only record dairy, gluten, soy, peanut, tree nut, egg and shellfish, so I won't treat ${names.length === 1 ? 'it' : 'them'} as safe. Which of those is it, or should I leave ${names.length === 1 ? 'it' : 'them'} out?`;
+}
+
 export function validateRequest(req: PlanRequest): string | null {
   if (!Number.isInteger(req.portions) || req.portions < 1 || req.portions > MAX_PORTIONS) return `Portions must be a whole number from 1 to ${MAX_PORTIONS}.`;
   if (req.capInr !== null && (!Number.isInteger(req.capInr) || req.capInr < 1 || req.capInr > 1_000_000)) return 'The cap must be a whole number of rupees.';
@@ -195,9 +228,12 @@ export function planMeal(req: PlanRequest, catalog: PlannerRestaurant[], cityLab
   const stats = { restaurants_considered: 0, eligible_dishes: 0, candidates_evaluated: 0 };
   const fail = (infeasible: Infeasible): PlanResult => ({ ok: false, primary: null, alternatives: [], infeasible, ...base, stats });
   if (invalid) return fail({ code: 'invalid_request', message: invalid });
+  const unknown = unverifiableAllergens(req.diners);
+  if (unknown.length) return fail({ code: 'unverifiable_allergen', message: unverifiableMessage(unknown), allergens: unknown });
   if (catalog.length === 0) return fail({ code: 'city_not_served', message: `No restaurants deliver in ${cityLabel}.` });
 
   const open = catalog.filter((r) => r.isOpen && (!req.cuisine || r.cuisine.toLowerCase().includes(req.cuisine.toLowerCase())));
+  // (cuisine is also re-checked per dish by preferenceProblem, identically)
   if (open.length === 0) {
     return fail({ code: 'no_open_restaurant', message: req.cuisine ? `No open ${req.cuisine} restaurant in ${cityLabel} right now.` : `No restaurant in ${cityLabel} is open right now.` });
   }
@@ -210,8 +246,10 @@ export function planMeal(req: PlanRequest, catalog: PlannerRestaurant[], cityLab
     for (const d of r.dishes) {
       if (!d.isAvailable) { removed.unavailable += 1; continue; }
       if (!suitsEveryDiner(d, req.diners)) { removed.diet_or_allergen += 1; continue; }
-      if (req.maxSpice !== null && req.maxSpice !== undefined && d.spiceLevel > req.maxSpice) { removed.too_spicy += 1; continue; }
-      if (req.maxEtaMinutes && d.prepMinutes + r.travelMinutes > req.maxEtaMinutes) { removed.too_slow += 1; continue; }
+      const pref = preferenceProblem(r, d, req);
+      if (pref === 'spice') { removed.too_spicy += 1; continue; }
+      if (pref === 'eta') { removed.too_slow += 1; continue; }
+      if (pref === 'cuisine') continue;
       ok.push(d);
     }
     if (ok.length) eligible.set(r, [...ok].sort((a, b) => (a.id < b.id ? -1 : 1)));
@@ -294,6 +332,8 @@ export function validatePlanLines(
   const problems: string[] = [];
   const r = catalog.find((x) => x.id === restaurantId);
   if (!r) return { ok: false, problems: [`Restaurant ${restaurantId} is not in this city's catalog.`], total_inr: 0 };
+  const unknown = unverifiableAllergens(req.diners);
+  if (unknown.length) problems.push(unverifiableMessage(unknown));
   if (!r.isOpen) problems.push(`${r.name} is closed now.`);
   if (lines.length === 0) problems.push('The plan has no dishes.');
   const seen = new Set<string>();
@@ -307,6 +347,8 @@ export function validatePlanLines(
     if (!Number.isInteger(l.quantity) || l.quantity < 1 || l.quantity > MAX_LINE_QTY) problems.push(`${d.name}: quantity must be 1–${MAX_LINE_QTY}.`);
     if (!d.isAvailable) problems.push(`${d.name} is unavailable.`);
     if (!suitsEveryDiner(d, req.diners)) problems.push(`${d.name} does not suit every diner.`);
+    const pref = preferenceProblem(r, d, req);
+    if (pref) problems.push(preferenceMessage(pref, r, d, req));
     total += d.priceInr * l.quantity;
     portions += l.quantity;
   }

@@ -5,7 +5,7 @@
  *      A group-size phrase (people / log / of us / feed N / group of N / for N diners) is required.
  * Called by: src/app/api/chat/route.ts, tests/agent/plan-request.test.ts.
  */
-import { expandAllergen, isRecognizedAllergen } from '@/domain/allergens';
+import { expandAllergen, isCatalogCheckable, isRecognizedAllergen } from '@/domain/allergens';
 import type { Diet } from '@/domain/cart-constraints';
 import { parseSpendCap } from './spend-cap';
 
@@ -26,7 +26,7 @@ const NUM: Record<string, number> = {
   six: 6, chhe: 6, che: 6, seven: 7, saat: 7, eight: 8, aath: 8, nine: 9, nau: 9, ten: 10, das: 10,
 };
 const NUM_WORD = Object.keys(NUM).filter((k) => !['a', 'an', 'do', 'ek'].includes(k)).join('|');
-const COUNT = String.raw`(\d{1,2}|${NUM_WORD}|do|ek)`;
+const COUNT = String.raw`(\d{1,4}|${NUM_WORD}|do|ek)`;
 const PEOPLE = String.raw`(?:people|persons?|pax|guests?|diners?|friends|adults|of us|log|logo|logon|logoon|logoan|jan|jano|janon|bande|bando|bandon)`;
 const GROUP_PATTERNS = [
   new RegExp(String.raw`\b${COUNT}\s+${PEOPLE}\b`, 'i'),
@@ -49,6 +49,78 @@ const CUISINES = ['south indian', 'north indian', 'chinese', 'biryani', 'street 
 function toCount(raw: string): number | null {
   const n = /^\d+$/.test(raw) ? Number(raw) : NUM[raw.toLowerCase()];
   return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+// ---------- allergy lists ----------
+
+/** Words that end an allergy list: budget, time, counts, other diners, other preferences. */
+const CLAUSE_END = /[.;!?\n]|\b(?:under|within|below|budget|max|upto|up to|tak|ke andar|for|in|by|at|deliver(?:ed|y)?|₹|rs\.?|inr|rupees?|minutes?|mins?|people|persons?|log|logon|jain|vegetarians?|veg|eggetarian|mild|spicy|one|ek|two|do|three|teen|four|char|please|pls|thanks|south|north|chinese|biryani|healthy|seafood|street|plan|dinner|lunch|meal)\b/i;
+const LIST_SPLIT = /\s*(?:,|&|\/|\band\b|\bor\b|\bnor\b|\baur\b|\bya\b|\bplus\b|\bno\b|\bwithout\b)\s*/i;
+const EDGE_WORDS = /^(?:a|an|the|any|all|also|has|have|having|with|severe|mild|is|are|someone|somebody|person|one|ek|ko|hai|se|kisi|their|his|her|my|our)\s+|\s+(?:allergy|allergies|allergic|intolerance|intolerant|hai|food|foods|items?|products?|please|pls)$/i;
+/** "no …" phrases that are not food restrictions. */
+const NOT_FOOD = /^(?:more|preference|preferences|restriction|restrictions|spice|spicy|rush|hurry|problem|problems|issue|issues|worries|worry|limit|budget|onions? or garlic preference|need|idea|clue|change)$/i;
+
+function cleanItem(raw: string): string {
+  let item = raw.trim();
+  for (let i = 0; i < 4; i += 1) item = item.replace(EDGE_WORDS, '').trim();
+  return item.replace(/\s+seeds?$/, '').trim();
+}
+
+/** Every allergen named in the message, through the canonical normaliser. Unknown names are reported. */
+export function extractAllergies(text: string): { allergens: Set<string>; unrecognized: string[] } {
+  const allergens = new Set<string>();
+  const unrecognized: string[] = [];
+  const add = (raw: string, explicit: boolean) => {
+    const item = cleanItem(raw);
+    if (!item || NOT_FOOD.test(item)) return;
+    if (/^(?:meat|non[- ]?veg|chicken|mutton|fish|beef|pork)$/i.test(item)) return; // diet words, handled as diets
+    const tokens = expandAllergen(item);
+    if (tokens.length && tokens.every(isCatalogCheckable)) tokens.forEach((a) => allergens.add(a));
+    else if (explicit || tokens.some(isRecognizedAllergen) || item.split(/\s+/).length <= 2) {
+      // Cannot be checked against the catalog: enforce exact text (fail closed) and ask first.
+      tokens.forEach((a) => allergens.add(a));
+      if (!unrecognized.includes(item)) unrecognized.push(item);
+    }
+  };
+  const listAfter = (from: number): string => {
+    const rest = text.slice(from);
+    const stop = rest.search(CLAUSE_END);
+    return stop >= 0 ? rest.slice(0, stop) : rest;
+  };
+
+  // 1. Trigger first: "allergic to X, Y and Z", "no X or Y", "without X", "avoid X", "bina X aur Y".
+  const forward = /\b(allergic to|allergy to|allergies?(?: to|:|\s-)?|intolerant to|no|without|avoid(?:ing)?|bina|exclude|excluding|free from)\s+/gi;
+  for (const m of text.matchAll(forward)) {
+    const trigger = m[1].toLowerCase();
+    if (/^allerg/.test(trigger) && !/to|:|-/.test(trigger)) continue; // "allergy" alone is handled in 2.
+    const explicit = /allerg|intolerant/.test(trigger);
+    for (const part of listAfter(m.index! + m[0].length).split(LIST_SPLIT)) add(part, explicit);
+  }
+  // 2. Keyword last: "peanut allergy", "peanut and dairy allergies", "nuts se allergy".
+  const backward = /\b(?:allergy|allergies|allergic|intolerance|intolerant)\b/gi;
+  for (const m of text.matchAll(backward)) {
+    if (/^\s*(?:to|:|-)/.test(text.slice(m.index! + m[0].length))) continue; // trigger-first form
+    const before = text.slice(0, m.index!).replace(/\s+se\s*$/, ' ');
+    const words = before.split(/(\s+|,)/).filter((w) => w.trim() && w !== ',');
+    const taken: string[] = [];
+    // Walk back over allergen names and list separators only.
+    for (let i = words.length - 1; i >= 0; i -= 1) {
+      const w = words[i].replace(/[,;]+$/, '').toLowerCase();
+      if (/^(?:and|or|aur|ya|&|\/)$/.test(w)) { taken.unshift(w); continue; }
+      const two = i > 0 ? `${words[i - 1].replace(/[,;]+$/, '').toLowerCase()} ${w}` : '';
+      if (two && expandAllergen(two).every(isRecognizedAllergen) && !expandAllergen(w).every(isRecognizedAllergen)) { taken.unshift(two); i -= 1; continue; }
+      if (expandAllergen(w).every(isRecognizedAllergen)) { taken.unshift(w); continue; }
+      if (taken.length === 0 && !EDGE_WORDS.test(`${w} x`) && /^[a-z][a-z-]{1,20}$/.test(w)) { taken.unshift(w); } // e.g. "kiwi allergy"
+      break;
+    }
+    for (const part of taken.join(' ').split(LIST_SPLIT)) add(part, true);
+  }
+  // 3. "nut-free", "gluten free", "dairy-free and soy-free".
+  for (const m of text.matchAll(/\b([a-z]+(?: nuts?)?)[- ]free\b/gi)) {
+    if (/^(?:hassle|stress|tension|cost|contact|delivery|tax|fee|cash|carefree|worry|sugar|fat|oil)$/i.test(m[1])) continue;
+    add(m[1], true);
+  }
+  return { allergens, unrecognized };
 }
 
 export function looksLikePlanRequest(message: string): boolean {
@@ -82,23 +154,9 @@ export function parsePlanRequest(message: string): ParsedPlanRequest | null {
     // one restricted diner already restricts every dish, so this is the safe reading.
     if (!found && new RegExp(String.raw`\b(?:${re.source})`, 'i').test(dietText)) extraDiners.push({ diet, allergens: [] });
   }
-  // Allergies: "peanut allergy", "allergic to dairy", "no gluten", "without shellfish".
-  const allergens = new Set<string>();
-  const unrecognized: string[] = [];
-  const allergyRe = /\b(?:allergic to|allergy to|no|without|avoid|bina)\s+([a-z][a-z -]{1,20}?)(?=[,.;!]|\s+(?:and|aur|or|please|pls)\b|$)|\b([a-z][a-z-]{2,15}(?: nuts?)?)\s+(?:allergy|allergies|intolerance|se allergy)\b/gi;
-  for (const m of text.matchAll(allergyRe)) {
-    const word = (m[1] ?? m[2] ?? '').trim();
-    if (!word) continue;
-    const tokens = expandAllergen(word);
-    const explicitAllergy = Boolean(m[2]) || /allergic|allergy/.test(m[0]);
-    if (tokens.length && tokens.every(isRecognizedAllergen)) tokens.forEach((a) => allergens.add(a));
-    else if (explicitAllergy) {
-      // Unknown words from an explicit allergy phrase are still enforced (exact match, fail closed)
-      // and reported so the user can correct them.
-      tokens.forEach((a) => allergens.add(a));
-      unrecognized.push(word);
-    }
-  }
+  // Allergies: every item of every list ("allergic to peanuts and dairy", "no peanuts or dairy",
+  // "peanut, soy & dairy allergies", "nut-free", "bina dairy aur gluten").
+  const { allergens, unrecognized } = extractAllergies(text);
   if (allergens.size) extraDiners.push({ diet: 'nonveg', allergens: [...allergens].sort() });
 
   const cuisine = CUISINES.find((c) => text.includes(c)) ?? null;
@@ -106,7 +164,7 @@ export function parsePlanRequest(message: string): ParsedPlanRequest | null {
   const eta = /\b(?:within|in|under)\s+(\d{2,3})\s*(?:min|mins|minutes)\b/.exec(text);
 
   return {
-    portions: portions !== null ? Math.min(portions, 50) : null,
+    portions, // the stated number, never clamped; the caller explains limits
     capInr: cap.kind === 'set' ? Math.round(cap.maxTotalInr) : null,
     extraDiners,
     cuisine,

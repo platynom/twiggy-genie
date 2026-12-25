@@ -8,7 +8,7 @@
  */
 import { eq } from 'drizzle-orm';
 import { cartItems, carts } from '@/db/schema';
-import { cartVersion, viewCart, withCartTransaction, type CartView } from './cart';
+import { currentCartVersion, viewCart, withCartTransaction, type CartView } from './cart';
 import {
   assertCartMeetsConstraints, clearCartConstraints, loadCartConstraints, planLabel, setCartConstraints,
   type CartConstraintsRow, type Diet, type DinerRule,
@@ -86,7 +86,7 @@ export async function proposePlan(ctx: DomainContext, input: PlanInput): Promise
   const cart = await viewCart(ctx);
   return {
     city, request: input, diner_count_with_rules: req.diners.length, result,
-    current_cart: cart, cart_version: cartVersion(cart),
+    current_cart: cart, cart_version: await currentCartVersion(ctx, cart),
     attached_plan: attachedView(await loadCartConstraints(ctx.db, ctx.userId)),
   };
 }
@@ -97,6 +97,8 @@ export interface ApplyInput {
   lines: Array<{ dish_id: string; quantity: number }>;
   expected_cart_version: string;
   on_conflict?: 'replace' | 'keep';
+  /** The total the user reviewed. If the fresh catalog gives a different total, review again. */
+  expected_total_inr?: number;
 }
 
 export interface ApplyResponse {
@@ -115,9 +117,10 @@ export async function applyPlan(ctx: DomainContext, input: ApplyInput): Promise<
       throw new DomainError('GROUP_CART_LOCKED', 'This cart holds an imported group order.',
         'Finish, reopen or abandon the group on its page before applying a separate meal plan.', 409);
     }
-    if (cartVersion(before) !== input.expected_cart_version) {
+    const beforeVersion = await currentCartVersion(locked, before);
+    if (beforeVersion !== input.expected_cart_version) {
       throw new PlanConflictError('CART_CHANGED', 'Your cart changed since you reviewed this plan.',
-        'Review the changes again before applying.', { current_cart: before, cart_version: cartVersion(before) });
+        'Review the changes again before applying.', { current_cart: before, cart_version: beforeVersion });
     }
 
     // Re-derive everything on the server: current profile, fresh catalog, exact lines.
@@ -130,12 +133,16 @@ export async function applyPlan(ctx: DomainContext, input: ApplyInput): Promise<
         'Find a new plan and review it again.', { problems: check.problems });
     }
 
+    if (input.expected_total_inr !== undefined && input.expected_total_inr !== check.total_inr) {
+      throw new PlanConflictError('PLAN_CHANGED', `Prices changed since you reviewed this plan: it now totals ₹${check.total_inr}, not ₹${input.expected_total_inr}.`,
+        'Review the plan again before applying.', { reviewed_total_inr: input.expected_total_inr, current_total_inr: check.total_inr });
+    }
     const keep = input.on_conflict === 'keep';
     if (before.items.length > 0) {
       if (!input.on_conflict) {
         throw new PlanConflictError('CART_CONFLICT', 'Your cart already has items.',
           'Choose whether to replace the cart with this plan or keep the current items (same restaurant only).',
-          { current_cart: before, cart_version: cartVersion(before) });
+          { current_cart: before, cart_version: beforeVersion });
       }
       if (keep && before.restaurant_id !== input.restaurant_id) {
         throw new PlanConflictError('DIFFERENT_RESTAURANT_IN_CART', `Your cart is from ${before.restaurant_name}; this plan is from another restaurant.`,
@@ -162,6 +169,7 @@ export async function applyPlan(ctx: DomainContext, input: ApplyInput): Promise<
 
     const constraints = await setCartConstraints(locked, {
       source: 'plan', portions: req.portions, capInr: req.capInr, diners: req.diners,
+      cuisine: req.cuisine ?? null, maxSpice: req.maxSpice ?? null, maxEtaMinutes: req.maxEtaMinutes ?? null,
     });
     // Kept lines must also suit every diner and fit the cap; otherwise everything rolls back.
     await assertCartMeetsConstraints(locked, constraints);
@@ -174,7 +182,7 @@ export async function applyPlan(ctx: DomainContext, input: ApplyInput): Promise<
     const changes = [...ids].sort().map((id) => ({ dish_id: id, name: names.get(id) ?? id, before: beforeQty.get(id) ?? 0, after: afterQty.get(id) ?? 0 }))
       .filter((c) => c.before !== c.after);
     return {
-      cart: after, cart_version: cartVersion(after), attached_plan: attachedView(constraints)!,
+      cart: after, cart_version: await currentCartVersion(locked, after), attached_plan: attachedView(constraints)!,
       changes, removed: changes.filter((c) => c.after === 0).map((c) => ({ dish_id: c.dish_id, name: c.name, quantity: c.before })),
     };
   });

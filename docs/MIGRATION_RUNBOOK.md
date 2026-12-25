@@ -1,4 +1,4 @@
-# Neon migration runbook (0003_cart_constraints, 0004_groups)
+# Neon migration runbook (0003_cart_constraints, 0004_groups, 0005_review_bindings)
 
 Owner-run only. Nothing in this repository changes production by itself: Neon production never
 migrates at runtime (`createDb` skips `ensureMigrated` when `DATABASE_URL` is set and
@@ -10,7 +10,11 @@ unreachable `DATABASE_URL`), and CI only uses local PGlite.
 Additive only. `0003` creates `cart_constraints` and adds the nullable column
 `order_previews.constraint_digest`. `0004` creates `groups`, `group_members`, `group_contributions`
 and `group_invites` with foreign keys and unique indexes. No existing column, row, index or
-constraint is changed or dropped; no catalog, user, cart or order row is touched. The currently
+constraint is changed or dropped; no catalog, user, cart or order row is touched. `0005` adds seven
+nullable columns and nothing else: `cart_constraints.cuisine / max_spice / max_eta_minutes` (a plan's
+preferences stay enforced on the cart), `groups.max_spice / max_eta_minutes / frozen_snapshot` (group
+preferences and the exact lines, prices and total the host approved) and `group_members.ready_digest`
+(a guest's "ready" is bound to the version they saw). The currently
 deployed code (`4c8012e` / `652d484`) does not reference the new objects and keeps working on the
 migrated schema, which is why the migration can and must run before the new code is deployed.
 
@@ -19,6 +23,18 @@ Each file runs in one transaction behind a Postgres advisory lock (`ensureMigrat
 runs apply each file once. Rehearsed on a populated database created by `652d484` (catalog, a user
 with an allergy, a placed order, an outstanding preview): counts unchanged, the pre-upgrade preview
 still placed its order. Tests: `tests/db/migrations.test.ts`.
+`0005` was rehearsed the same way on a database seeded by `d7fd5e7`: dry run → apply → idempotent rerun →
+`db:verify` PASSED (log: evidence `final-pass/migration-rehearsal-0005.txt`); a unit test upgrades a 0004
+database holding a frozen group and asserts its row is unchanged; the old `d7fd5e7` code applied a
+plan and froze/imported a group on the 0005 schema (code rollback works without undoing 0005).
+
+**Behaviour after 0005 for drafts already in flight:** a group frozen before 0005 has no approved
+snapshot, so its import returns `GROUP_REVIEW_REQUIRED` and reopens it once (host approves again);
+guests marked ready before 0005 must tap "ready" again. Plans attached before 0005 keep their diet,
+allergy and cap rules; they have no cuisine/spice/ETA rule stored (none was enforced then).
+
+**Required for this release: migration only.** `npm run db:migrate` (dry run, then `--apply --confirm
+<host>`) and `npm run db:verify`. Reseeding or the demo reset is optional, never part of the migration.
 
 ## Commands
 
@@ -33,8 +49,8 @@ Use the **direct (non-pooled)** Neon connection string for DDL. PowerShell:
 $env:DATABASE_URL = Read-Host -MaskInput 'Neon DIRECT connection string (production branch)'
 try {
   # 0. Before: record counts and pending files (read-only)
-  npm run db:verify          # expect FAIL on the 0003/0004 lines only; note users/orders counts
-  npm run db:migrate         # dry run: Pending (2): 0003_cart_constraints.sql, 0004_groups.sql
+  npm run db:verify          # expect FAIL on the pending-file lines only; note users/orders counts
+  npm run db:migrate         # dry run: lists every pending file (0005_review_bindings.sql if 0003/0004 are already applied)
 
   # 1. Backup (see next section) — do not skip
 
@@ -47,7 +63,9 @@ try {
 ```
 
 Then deploy (DEPLOY_CHECKLIST §3) and run `npm run release:check -- --url <prod> --sha <commit>`,
-which fails unless `/api/health` reports `schema: 0004_groups.sql`.
+which fails unless `/api/health` reports `schema: 0005_review_bindings.sql`. release:check creates one
+disposable eval user (fresh profile and empty cart), adds one dish and requests one preview; it never
+places an order and touches no other user's data.
 
 ## 1. Back up first
 
@@ -97,12 +115,22 @@ Choose the lightest option that solves the problem:
    Orders, users, the catalog and all other carts are untouched.
 3. **Schema rollback (last resort; not needed for a code rollback).** Only after option 2's checks are
    zero and the old code is live. Reverse order, inside one transaction:
+   For `0005` alone (keeps 0003/0004):
+   ```sql
+   BEGIN;
+   ALTER TABLE cart_constraints DROP COLUMN cuisine, DROP COLUMN max_spice, DROP COLUMN max_eta_minutes;
+   ALTER TABLE groups DROP COLUMN max_spice, DROP COLUMN max_eta_minutes, DROP COLUMN frozen_snapshot;
+   ALTER TABLE group_members DROP COLUMN ready_digest;
+   DELETE FROM "__twiggy_migrations" WHERE name = '0005_review_bindings.sql';
+   COMMIT;
+   ```
+   For everything (drop 0005's columns first, as above):
    ```sql
    BEGIN;
    DROP TABLE group_invites, group_contributions, group_members, groups;
    DROP TABLE cart_constraints;
    ALTER TABLE order_previews DROP COLUMN constraint_digest;
-   DELETE FROM "__twiggy_migrations" WHERE name IN ('0003_cart_constraints.sql', '0004_groups.sql');
+   DELETE FROM "__twiggy_migrations" WHERE name IN ('0003_cart_constraints.sql', '0004_groups.sql', '0005_review_bindings.sql');
    COMMIT;
    ```
    Never run this while any `cart_constraints` row exists or while the new code is deployed.

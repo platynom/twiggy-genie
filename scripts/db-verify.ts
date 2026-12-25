@@ -8,10 +8,10 @@ import { createDb, extractRows, migrationStatus } from '../src/db/client';
 import { getArgValue } from '../src/agent/eval-args';
 
 const REQUIRED: Record<string, string[]> = {
-  cart_constraints: ['user_id', 'source', 'group_id', 'portions', 'cap_inr', 'diners', 'revision'],
+  cart_constraints: ['user_id', 'source', 'group_id', 'portions', 'cap_inr', 'diners', 'revision', 'cuisine', 'max_spice', 'max_eta_minutes'],
   order_previews: ['constraint_digest'],
-  groups: ['id', 'owner_id', 'status', 'restaurant_id', 'planned_portions', 'reserved_diners', 'cap_inr', 'revision', 'frozen_revision', 'applied_revision', 'order_id', 'expires_at'],
-  group_members: ['id', 'group_id', 'user_id', 'role', 'alias', 'extra_diet', 'extra_allergens', 'ready_revision'],
+  groups: ['id', 'owner_id', 'status', 'restaurant_id', 'planned_portions', 'reserved_diners', 'cap_inr', 'revision', 'frozen_revision', 'applied_revision', 'order_id', 'expires_at', 'max_spice', 'max_eta_minutes', 'frozen_snapshot'],
+  group_members: ['id', 'group_id', 'user_id', 'role', 'alias', 'extra_diet', 'extra_allergens', 'ready_revision', 'ready_digest'],
   group_contributions: ['id', 'group_id', 'member_id', 'dish_id', 'quantity', 'status'],
   group_invites: ['id', 'group_id', 'token_hash', 'expires_at', 'revoked_at'],
 };

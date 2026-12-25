@@ -164,3 +164,17 @@ changes show too), not SSE. The existing SSE stream is per-order and short-lived
 on serverless would hold one function open per viewer and still need a change feed we do not have.
 Switch: `FEATURE_GROUPS` turns off creating, inviting and joining; viewing, importing a frozen draft,
 reopening and abandoning keep working, and every cart check stays in force (tested).
+
+## 12. Approvals bind to exactly what was reviewed (final review, 25 Dec 2026)
+
+A plan or group approval is bound to the lines, unit prices, total, diet/allergy rules and the
+cuisine/spice/arrival preferences the person saw. Group approval stores that snapshot
+(`groups.frozen_snapshot`) and each guest's "ready" stores a fingerprint of the version they saw
+(`group_members.ready_digest`); if anything differs at import, the server reopens the group, keeps
+the cart as it is and returns `GROUP_REVIEW_REQUIRED` with old → new prices and totals. A single plan
+sent with `expected_total_inr` returns `PLAN_CHANGED`. Attaching or clearing rules retires every
+outstanding preview (`constraint_digest = 'retired'`) and changes the cart version, so no preview
+outlives the rules it was approved under. Preferences are rechecked with the planner's own function
+(`preferenceProblem`), on apply and on every later cart edit, preview and order. Trade-off: a price
+change, even a ₹1 drop, needs a fresh approval; we chose that over a tolerance because a group
+approval is a promise to several people. Migration 0005 is additive and nullable; old code ignores it.

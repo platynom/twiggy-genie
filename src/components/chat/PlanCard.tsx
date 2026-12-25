@@ -7,7 +7,7 @@
  * Called by: src/app/chat/page.tsx (remounted with a new key when chat supplies a new request).
  */
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CartView } from './types';
 
 type Diet = 'veg' | 'jain' | 'eggetarian' | 'nonveg';
@@ -43,6 +43,12 @@ export interface ApplyResult { cart: CartView & { cart_version?: string }; cart_
 const CUISINES = ['', 'South Indian', 'North Indian', 'Chinese', 'Biryani', 'Street Food', 'Healthy', 'Seafood'];
 const rupees = (paise: number) => `₹${(paise / 100).toFixed(paise % 100 === 0 ? 0 : 2)}`;
 const LABELS: Record<string, string> = { primary: 'Suggested', lower_cost: 'Lower cost', earlier_arrival: 'Earlier arrival' };
+
+function bodyFrom(form: PlanFormValue, avoidText: string): PlanFormValue {
+  const allergens = avoidText.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
+  const diners = form.extra_diners.filter((d) => d.allergens.length === 0);
+  return { ...form, extra_diners: allergens.length ? [...diners, { diet: 'nonveg', allergens }] : diners };
+}
 
 function ProposalView({ p, label, selected, onSelect }: { p: Proposal; label: string; selected: boolean; onSelect: () => void }) {
   return (
@@ -85,6 +91,11 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
+  // Which inputs produced the shown proposal. Any material change makes it stale: nothing based on
+  // it can be reviewed, applied or turned into a group until the plan is recalculated.
+  const inputKey = (f: PlanFormValue, avoid: string) => JSON.stringify(bodyFrom(f, avoid));
+  const [proposalKey, setProposalKey] = useState<string | null>(incoming ? inputKey(initial, initial.extra_diners.flatMap((d) => d.allergens).join(', ')) : null);
+  const requestSeq = useRef(0);
 
 
   const dietCount = (diet: Diet) => form.extra_diners.filter((d) => d.diet === diet && d.allergens.length === 0).length;
@@ -92,24 +103,31 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
     const others = form.extra_diners.filter((d) => !(d.diet === diet && d.allergens.length === 0));
     setForm({ ...form, extra_diners: [...others, ...Array.from({ length: Math.max(0, n) }, () => ({ diet, allergens: [] as string[] }))] });
   }
-  function requestBody(): PlanFormValue {
-    const allergens = avoidText.split(/[,;]/).map((s) => s.trim()).filter(Boolean);
-    const diners = form.extra_diners.filter((d) => d.allergens.length === 0);
-    return { ...form, extra_diners: allergens.length ? [...diners, { diet: 'nonveg', allergens }] : diners };
-  }
+  const fresh = proposal !== null && proposalKey === inputKey(form, avoidText);
 
   async function findPlan() {
     if (!form.portions) { setError('How many portions should I plan?'); return; }
+    if (!Number.isInteger(form.portions) || form.portions < 1 || form.portions > 20) {
+      setError(`Plans cover 1 to 20 portions; you entered ${form.portions}. Choose a smaller party, or split it into two orders.`);
+      setProposal(null); setProposalKey(null);
+      return;
+    }
+    const seq = ++requestSeq.current;
+    const key = inputKey(form, avoidText);
     setBusy(true); setError(null); setReview(false);
+    // The previous result is withdrawn at once; a failure never brings it back.
+    setProposal(null); setProposalKey(null);
     try {
-      const res = await fetch('/api/plan/propose', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody()) });
+      const res = await fetch('/api/plan/propose', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(bodyFrom(form, avoidText)) });
       const body = await res.json();
+      if (seq !== requestSeq.current) return; // a newer request superseded this one
       if (!res.ok) throw new Error(body.message ?? `HTTP ${res.status}`);
       setProposal(body as ProposeResponse);
+      setProposalKey(key);
       setChoice('primary');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally { setBusy(false); }
+      if (seq === requestSeq.current) setError(e instanceof Error ? e.message : String(e));
+    } finally { if (seq === requestSeq.current) setBusy(false); }
   }
 
   const options = proposal?.result.ok && proposal.result.primary
@@ -119,9 +137,35 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
   const cartNow = proposal?.current_cart ?? currentCart;
   const cartHasItems = (cartNow?.items.length ?? 0) > 0;
   const sameRestaurant = cartNow?.restaurant_id === chosen?.restaurant_id;
+  // "Add to my current items": the real merged result, its total and the cap status.
+  const merged = chosen && cartNow && sameRestaurant
+    ? (() => {
+      const qty = new Map(cartNow.items.map((i) => [i.dish_id, { name: i.dish_name, q: i.quantity, unit: i.unit_price_inr }]));
+      for (const l of chosen.lines) {
+        const prev = qty.get(l.dish_id);
+        qty.set(l.dish_id, { name: l.name, q: (prev?.q ?? 0) + l.quantity, unit: l.unit_price_inr });
+      }
+      const rows = [...qty.entries()].map(([id, v]) => ({ id, ...v, line: v.q * v.unit }));
+      return { rows, total: rows.reduce((t, r) => t + r.line, 0) };
+    })()
+    : null;
+
+  /** The review compares against the cart as it is NOW (it may have changed in another client since planning). */
+  async function openReview() {
+    if (!proposal || !fresh) return;
+    setBusy(true); setError(null);
+    try {
+      const res = await fetch('/api/cart', { cache: 'no-store' });
+      if (res.ok) {
+        const cart = (await res.json()) as CartView & { cart_version?: string };
+        setProposal((p) => (p ? { ...p, current_cart: cart, cart_version: cart.cart_version ?? p.cart_version } : p));
+      }
+      setReview(true);
+    } finally { setBusy(false); }
+  }
 
   async function apply(onConflict?: 'replace' | 'keep') {
-    if (!proposal || !chosen) return;
+    if (!proposal || !chosen || !fresh) return;
     setBusy(true); setError(null);
     try {
       const res = await fetch('/api/plan/apply', {
@@ -129,7 +173,7 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
         body: JSON.stringify({
           plan: proposal.request, restaurant_id: chosen.restaurant_id,
           lines: chosen.lines.map((l) => ({ dish_id: l.dish_id, quantity: l.quantity })),
-          expected_cart_version: proposal.cart_version, on_conflict: onConflict,
+          expected_cart_version: proposal.cart_version, on_conflict: onConflict, expected_total_inr: chosen.total_inr,
         }),
       });
       const body = await res.json();
@@ -149,13 +193,14 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
   }
 
   async function startGroup() {
-    if (!proposal || !chosen) return;
+    if (!proposal || !chosen || !fresh) return;
     setBusy(true); setError(null);
     try {
       const res = await fetch('/api/groups', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           planned_portions: chosen.portions, cap_inr: proposal.request.cap_inr, city: proposal.city, cuisine: proposal.request.cuisine ?? null,
+          max_spice: proposal.request.max_spice ?? null, max_eta_minutes: proposal.request.max_eta_minutes ?? null,
           restaurant_id: chosen.restaurant_id, reserved_diners: proposal.request.extra_diners, seed_lines: chosen.lines.map((l) => ({ dish_id: l.dish_id, quantity: l.quantity })),
         }),
       });
@@ -230,21 +275,24 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
               <p className="mt-1 text-red-200/80">Diet and allergy rules are never relaxed. You can raise the cap or plan fewer portions. Nothing was added.</p>
             </div>
           )}
+          {proposal && !fresh && (
+            <p role="status" className="rounded border border-amber-500/40 bg-amber-950/30 p-2 text-amber-100">You changed the inputs. Plan again before reviewing or applying; the options below are for the old inputs.</p>
+          )}
           {options.map((o) => <ProposalView key={o.key} p={o.p} label={o.key} selected={choice === o.key} onSelect={() => { setChoice(o.key); setReview(false); }} />)}
 
-          {chosen && !review && (
+          {chosen && (!review || !fresh) && (
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => setReview(true)} className="rounded-lg border border-amber-400 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-950/40">
+              <button type="button" disabled={!fresh || busy} onClick={() => void openReview()} className="rounded-lg border border-amber-400 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-950/40">
                 Review cart changes
               </button>
               {groupsEnabled && (
-                <button type="button" disabled={busy} onClick={() => void startGroup()} className="rounded-lg border border-sky-400 px-3 py-1.5 text-sky-200 hover:bg-sky-950/40 disabled:opacity-60" title="Friends join with a link and add their own restrictions and requests">
+                <button type="button" disabled={busy || !fresh} onClick={() => void startGroup()} className="rounded-lg border border-sky-400 px-3 py-1.5 text-sky-200 hover:bg-sky-950/40 disabled:opacity-60" title="Friends join with a link and add their own restrictions and requests">
                   Start a group with this plan
                 </button>
               )}
             </div>
           )}
-          {chosen && review && (
+          {chosen && review && fresh && (
             <div className="rounded-lg border border-slate-700 bg-slate-900/70 p-2.5" aria-label="Cart changes">
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -258,11 +306,20 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
                   <ul>{chosen.lines.map((l) => <li key={l.dish_id}>{l.quantity}× {l.name} (₹{l.line_total_inr})</li>)}<li className="text-slate-400">{chosen.restaurant_name} · ₹{chosen.total_inr}{cartHasItems && sameRestaurant ? ' (if replacing)' : ''}</li></ul>
                 </div>
               </div>
+              {merged && cartHasItems && (
+                <div className="mt-1.5" aria-label="If added to current items">
+                  <p className="font-semibold text-slate-200">If added to your current items</p>
+                  <ul>{merged.rows.map((r) => <li key={r.id}>{r.q}× {r.name} (₹{r.line})</li>)}</ul>
+                  <p className={proposal.request.cap_inr !== null && merged.total > proposal.request.cap_inr ? 'text-red-300' : 'text-slate-400'}>
+                    Combined ₹{merged.total}{proposal.request.cap_inr !== null ? (merged.total > proposal.request.cap_inr ? ` — over the ₹${proposal.request.cap_inr} cap by ₹${merged.total - proposal.request.cap_inr}; the server will refuse it` : ` — within the ₹${proposal.request.cap_inr} cap`) : ''}
+                  </p>
+                </div>
+              )}
               <p className="mt-1.5 text-slate-400">The plan&apos;s restrictions stay attached to the cart until you order or leave the plan. This does not place an order.</p>
               <div className="mt-2 flex flex-wrap gap-2">
-                {!cartHasItems && <button type="button" disabled={busy} onClick={() => void apply()} className="rounded-lg bg-amber-400 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60">Apply plan to cart</button>}
-                {cartHasItems && <button type="button" disabled={busy} onClick={() => void apply('replace')} className="rounded-lg bg-amber-400 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60">Replace my cart with this plan</button>}
-                {cartHasItems && sameRestaurant && <button type="button" disabled={busy} onClick={() => void apply('keep')} className="rounded-lg border border-amber-400 px-3 py-1.5 text-amber-200 disabled:opacity-60">Add to my current items</button>}
+                {!cartHasItems && <button type="button" disabled={busy || !fresh} onClick={() => void apply()} className="rounded-lg bg-amber-400 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60">Apply {chosen.restaurant_name} plan (₹{chosen.total_inr})</button>}
+                {cartHasItems && <button type="button" disabled={busy || !fresh} onClick={() => void apply('replace')} className="rounded-lg bg-amber-400 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60">Replace my cart with this plan (₹{chosen.total_inr})</button>}
+                {cartHasItems && sameRestaurant && merged && <button type="button" disabled={busy || !fresh} onClick={() => void apply('keep')} className="rounded-lg border border-amber-400 px-3 py-1.5 text-amber-200 disabled:opacity-60">Add to my current items (₹{merged.total})</button>}
                 <button type="button" onClick={() => setReview(false)} className="px-2 text-slate-300 hover:text-white">{cartHasItems ? 'Keep my cart as it is' : 'Back'}</button>
               </div>
             </div>

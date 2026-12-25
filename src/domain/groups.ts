@@ -13,15 +13,16 @@
  * Called by: src/app/api/groups/*, src/domain/cart-constraints.ts, src/domain/order.ts.
  */
 import crypto from 'node:crypto';
+import type { GroupSnapshot } from '@/db/schema';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { cartItems, carts, dishes, groupContributions, groupInvites, groupMembers, groups, profiles, restaurants } from '@/db/schema';
 import { normalizeAllergenList } from './allergens';
-import { cartVersion, viewCart, withCartTransaction, type CartView } from './cart';
+import { currentCartVersion, viewCart, withCartTransaction, type CartView } from './cart';
 import { loadCartConstraints, setCartConstraints, clearCartConstraints, type CartConstraintsRow, type Diet, type DinerRule } from './cart-constraints';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
-import { MAX_LINE_QTY, MAX_PORTIONS, planMeal, suitsEveryDiner, validatePlanLines, type PlannerDish, type PlanResult } from './planner';
-import { loadPlanningCatalog } from './planner-catalog';
+import { MAX_LINE_QTY, MAX_PORTIONS, planMeal, preferenceMessage, preferenceProblem, unverifiableAllergens, unverifiableMessage, suitsEveryDiner, validatePlanLines, type PlannerDish, type PlanResult } from './planner';
+import { loadPlanningCatalog, travelMinutesFor } from './planner-catalog';
 import { sanitizeDisplayName } from './sanitizer';
 import { getNow, type DomainContext } from './types';
 
@@ -32,8 +33,9 @@ type GroupRow = typeof groups.$inferSelect;
 type MemberRow = typeof groupMembers.$inferSelect;
 
 export class GroupChangedError extends DomainError {
-  constructor(readonly view: GroupView | null, message = 'The group changed — review the latest plan.') {
-    super('GROUP_CHANGED', message, 'Reload the group, check the latest plan, then try again.', 409);
+  constructor(readonly view: GroupView | null, message = 'The group changed — review the latest plan.',
+    code = 'GROUP_CHANGED', next = 'Reload the group, check the latest plan, then try again.', readonly diff: ReviewDiff | null = null) {
+    super(code, message, next, 409);
   }
 }
 
@@ -51,6 +53,8 @@ export function memberRules(profile: { diet: string; allergens: string[] }, m: P
 interface LoadedGroup {
   group: GroupRow;
   members: Array<MemberRow & { profile: { diet: string; allergens: string[] }; rules: DinerRule[] }>;
+  /** The host's own profile (for arrival times: the order is delivered to the host). */
+  hostProfile: (typeof profiles.$inferSelect) | null;
   contributions: Array<typeof groupContributions.$inferSelect & { dish: typeof dishes.$inferSelect }>;
   restaurant: (typeof restaurants.$inferSelect) | null;
   menu: Array<typeof dishes.$inferSelect>;
@@ -63,6 +67,7 @@ async function loadGroup(db: Db, groupId: string, lock: boolean): Promise<Loaded
   const memberRows = await db.select({ m: groupMembers, p: profiles }).from(groupMembers)
     .innerJoin(profiles, eq(profiles.userId, groupMembers.userId))
     .where(eq(groupMembers.groupId, groupId));
+  const hostProfile = memberRows.find(({ m }) => m.userId === group.ownerId)?.p ?? null;
   const members = memberRows.map(({ m, p }) => ({ ...m, profile: { diet: p.diet, allergens: p.allergens }, rules: memberRules(p, m) }))
     .sort((a, b) => (a.role === b.role ? a.joinedAt.getTime() - b.joinedAt.getTime() : a.role === 'host' ? -1 : 1));
   const contributionRows = await db.select({ c: groupContributions, d: dishes }).from(groupContributions)
@@ -71,7 +76,7 @@ async function loadGroup(db: Db, groupId: string, lock: boolean): Promise<Loaded
   const [restaurant] = group.restaurantId ? await db.select().from(restaurants).where(eq(restaurants.id, group.restaurantId)) : [];
   const menu = group.restaurantId ? await db.select().from(dishes).where(eq(dishes.restaurantId, group.restaurantId)) : [];
   return {
-    group, members, restaurant: restaurant ?? null, menu: menu.sort((a, b) => (a.id < b.id ? -1 : 1)),
+    group, members, hostProfile, restaurant: restaurant ?? null, menu: menu.sort((a, b) => (a.id < b.id ? -1 : 1)),
     contributions: contributionRows.map(({ c, d }) => ({ ...c, dish: d })).sort((a, b) => (a.id < b.id ? -1 : 1)),
   };
 }
@@ -90,6 +95,8 @@ export interface GroupProposal {
   contributionConflicts: Map<string, string[]>;
   rules: DinerRule[];
   guestsReady: boolean;
+  /** Fingerprint of lines, unit prices, total, rules and preferences: what "ready" and "approve" bind to. */
+  digest: string;
 }
 
 /** Combined meal from active requests, with every conflict made explicit (nothing dropped). */
@@ -105,6 +112,9 @@ export function computeProposal(g: LoadedGroup, now: Date): GroupProposal {
   const contributionConflicts = new Map<string, string[]>();
   const conflicts: string[] = [];
   const open = g.restaurant ? isRestaurantOpen(g.restaurant, now).is_open : false;
+  const unknown = unverifiableAllergens(rules);
+  // Shown without saying whose restriction it is; blocks approval until changed.
+  if (unknown.length) conflicts.push(`A restriction in this group can't be checked: ${unverifiableMessage(unknown)}`);
   if (!g.restaurant) conflicts.push('No restaurant chosen yet.');
   else if (!open) conflicts.push(`${sanitizeDisplayName(g.restaurant.name).clean_name} is closed right now.`);
 
@@ -115,6 +125,13 @@ export function computeProposal(g: LoadedGroup, now: Date): GroupProposal {
     const name = sanitizeDisplayName(c.dish.name).clean_name;
     if (c.dish.restaurantId !== g.group.restaurantId) problems.push('not on this restaurant\'s menu');
     if (!c.dish.isAvailable) problems.push('unavailable');
+    if (g.restaurant && c.dish.restaurantId === g.group.restaurantId) {
+      const prefs = { cuisine: g.group.cuisine, maxSpice: g.group.maxSpice, maxEtaMinutes: g.group.maxEtaMinutes };
+      const r = { name: sanitizeDisplayName(g.restaurant.name).clean_name, cuisine: (g.restaurant.cuisines ?? []).join(', '),
+        travelMinutes: g.hostProfile ? travelMinutesFor({ ...g.hostProfile, diet: g.hostProfile.diet as Diet }, g.restaurant) : 0 };
+      const pref = preferenceProblem(r, { name, spiceLevel: c.dish.spiceLevel, prepMinutes: c.dish.prepMinutes }, prefs);
+      if (pref) problems.push(preferenceMessage(pref, r, { name, spiceLevel: c.dish.spiceLevel, prepMinutes: c.dish.prepMinutes }, prefs).replace(/\.$/, ''));
+    }
     if (!suitsEveryDiner(asPlannerDish(c.dish), rules)) {
       const listed = c.dish.allergens === null ? 'no allergen data' : c.dish.allergens.length ? `lists ${c.dish.allergens.join(', ')}` : `${c.dish.vegType ?? 'unknown'} dish`;
       problems.push(`does not suit at least one diner (${listed})`);
@@ -134,8 +151,22 @@ export function computeProposal(g: LoadedGroup, now: Date): GroupProposal {
   for (const l of lines) if (l.quantity > MAX_LINE_QTY) conflicts.push(`${l.name}: ${l.quantity} requested; the maximum is ${MAX_LINE_QTY} per dish.`);
   const total = lines.reduce((s, l) => s + l.line_total_inr, 0);
   if (g.group.capInr !== null && total > g.group.capInr) conflicts.push(`Total ₹${total} is over the shared ₹${g.group.capInr} budget by ₹${total - g.group.capInr}.`);
-  const guestsReady = g.members.filter((m) => m.role === 'guest').every((m) => m.readyRevision === g.group.revision);
-  return { lines, total_inr: total, portions_requested: lines.reduce((s, l) => s + l.quantity, 0), conflicts, contributionConflicts, rules, guestsReady };
+  const digest = proposalDigest(lines, total, rules, g.group);
+  const guestsReady = g.members.filter((m) => m.role === 'guest').every((m) => isReady(m, g.group, digest));
+  return { lines, total_inr: total, portions_requested: lines.reduce((s, l) => s + l.quantity, 0), conflicts, contributionConflicts, rules, guestsReady, digest };
+}
+
+function proposalDigest(lines: GroupProposal['lines'], total: number, rules: DinerRule[], G: GroupRow): string {
+  const canonical = JSON.stringify({
+    l: lines.map((l) => [l.dish_id, l.quantity, l.unit_price_inr]), t: total, r: digestRules(rules),
+    p: [G.restaurantId, G.capInr, G.cuisine, G.maxSpice, G.maxEtaMinutes, G.plannedPortions],
+  });
+  return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex').slice(0, 32);
+}
+
+/** Ready = approved THIS version AND these exact lines, prices and rules (a price change expires it). */
+function isReady(m: Pick<MemberRow, 'readyRevision' | 'readyDigest'>, G: GroupRow, digest: string): boolean {
+  return m.readyRevision === G.revision && m.readyDigest === digest;
 }
 
 export interface GroupView {
@@ -164,6 +195,10 @@ export interface GroupView {
   remaining_inr: number | null;
   portions_requested: number;
   conflicts: string[];
+  /** Requested portions differ from the planned headcount: the host must decide explicitly. */
+  portion_mismatch: { planned: number; requested: number } | null;
+  preferences: { cuisine: string | null; max_spice: number | null; max_eta_minutes: number | null };
+  proposal_digest: string;
   blockers: string[];
   menu: Array<{ dish_id: string; name: string; price_inr: number; veg_type: string | null; allergens: string[] | null; is_available: boolean; suits_everyone: boolean }>;
   order: { placed: true; order_id?: string } | null;
@@ -174,7 +209,7 @@ function freezeBlockers(g: LoadedGroup, p: GroupProposal, now: Date): string[] {
   if (g.group.expiresAt <= now) b.push('This draft has expired.');
   if (p.lines.length === 0) b.push('No dishes requested yet.');
   b.push(...p.conflicts);
-  const notReady = g.members.filter((m) => m.role === 'guest' && m.readyRevision !== g.group.revision).map((m) => m.alias);
+  const notReady = g.members.filter((m) => m.role === 'guest' && !isReady(m, g.group, p.digest)).map((m) => m.alias);
   if (notReady.length) b.push(`Waiting for ${notReady.join(', ')} to mark ready for this version.`);
   return b;
 }
@@ -186,7 +221,7 @@ export function buildView(g: LoadedGroup, viewerId: string, now: Date): GroupVie
   const isHost = g.group.ownerId === viewerId;
   return {
     id: g.group.id, status: g.group.status, expired: g.group.expiresAt <= now, is_host: isHost,
-    you: { member_id: me.id, alias: me.alias, ready: me.readyRevision === g.group.revision, extra_diet: me.extraDiet, extra_allergens: me.extraAllergens ?? [] },
+    you: { member_id: me.id, alias: me.alias, ready: me.role === 'host' || isReady(me, g.group, p.digest), extra_diet: me.extraDiet, extra_allergens: me.extraAllergens ?? [] },
     city: g.group.city,
     restaurant: g.restaurant ? { id: g.restaurant.id, name: sanitizeDisplayName(g.restaurant.name).clean_name, is_open: isRestaurantOpen(g.restaurant, now).is_open } : null,
     cap_inr: g.group.capInr, planned_portions: g.group.plannedPortions, joined_count: g.members.length,
@@ -194,7 +229,7 @@ export function buildView(g: LoadedGroup, viewerId: string, now: Date): GroupVie
     revision: g.group.revision, frozen_revision: g.group.frozenRevision, applied_revision: g.group.appliedRevision,
     updated_at: g.group.updatedAt.toISOString(), expires_at: g.group.expiresAt.toISOString(),
     members: g.members.map((m) => ({
-      alias: m.alias, role: m.role, ready: m.role === 'host' || m.readyRevision === g.group.revision,
+      alias: m.alias, role: m.role, ready: m.role === 'host' || isReady(m, g.group, p.digest),
       has_restrictions: m.rules.some((r) => r.diet !== 'nonveg' || r.allergens.length > 0), is_you: m.userId === viewerId,
     })),
     reserved_rules: {
@@ -208,6 +243,9 @@ export function buildView(g: LoadedGroup, viewerId: string, now: Date): GroupVie
     }),
     lines: p.lines, total_inr: p.total_inr, remaining_inr: g.group.capInr !== null ? g.group.capInr - p.total_inr : null,
     portions_requested: p.portions_requested, conflicts: p.conflicts,
+    portion_mismatch: p.lines.length && p.portions_requested !== g.group.plannedPortions ? { planned: g.group.plannedPortions, requested: p.portions_requested } : null,
+    preferences: { cuisine: g.group.cuisine, max_spice: g.group.maxSpice, max_eta_minutes: g.group.maxEtaMinutes },
+    proposal_digest: p.digest,
     blockers: g.group.status === 'open' ? freezeBlockers(g, p, now) : [],
     menu: g.menu.map((d) => ({ dish_id: d.id, name: sanitizeDisplayName(d.name).clean_name, price_inr: d.priceInr, veg_type: d.vegType,
       allergens: d.allergens, is_available: d.isAvailable, suits_everyone: d.isAvailable && suitsEveryDiner(asPlannerDish(d), p.rules) })),
@@ -236,6 +274,7 @@ function cleanAlias(raw: string): string {
 
 export async function createGroup(ctx: DomainContext, input: {
   city?: string | null; planned_portions: number; cap_inr: number | null; cuisine?: string | null; restaurant_id: string;
+  max_spice?: number | null; max_eta_minutes?: number | null;
   alias?: string | null; seed_lines?: Array<{ dish_id: string; quantity: number }>;
   reserved_diners?: Array<{ diet: Diet; allergens: string[] }>;
 }): Promise<{ id: string }> {
@@ -250,6 +289,7 @@ export async function createGroup(ctx: DomainContext, input: {
     await db.insert(groups).values({
       id, ownerId: ctx.userId, status: 'open', city: input.city?.trim() || r.city, restaurantId: r.id,
       plannedPortions: input.planned_portions, capInr: input.cap_inr, cuisine: input.cuisine ?? null,
+      maxSpice: input.max_spice ?? null, maxEtaMinutes: input.max_eta_minutes ?? null,
       reservedDiners: (input.reserved_diners ?? []).slice(0, MAX_PORTIONS).map((d) => ({ diet: d.diet, allergens: normalizeAllergenList(d.allergens) })),
       revision: 1, expiresAt: new Date(now.getTime() + GROUP_TTL_MS), createdAt: now, updatedAt: now,
     });
@@ -301,7 +341,7 @@ export type MemberAction =
   | { action: 'decline' | 'restore'; contribution_id: string }
   | { action: 'settings'; cap_inr?: number | null; planned_portions?: number; clear_reserved_rules?: boolean }
   | { action: 'adopt_plan'; restaurant_id: string; lines: Array<{ dish_id: string; quantity: number }> }
-  | { action: 'freeze' }
+  | { action: 'freeze'; accept_portion_difference?: boolean }
   | { action: 'reopen' };
 
 export async function groupAction(ctx: DomainContext, groupId: string, expectedRevision: number, a: MemberAction): Promise<GroupView | null> {
@@ -332,7 +372,8 @@ export async function groupAction(ctx: DomainContext, groupId: string, expectedR
       }
       case 'ready': {
         requireOpen(G, now);
-        await db.update(groupMembers).set({ readyRevision: a.ready ? G.revision : null }).where(eq(groupMembers.id, me.id));
+        const digest = computeProposal(g, now).digest;
+        await db.update(groupMembers).set({ readyRevision: a.ready ? G.revision : null, readyDigest: a.ready ? digest : null }).where(eq(groupMembers.id, me.id));
         return db.update(groups).set({ updatedAt: now }).where(eq(groups.id, G.id)); // readiness is not a plan change
       }
       case 'leave': {
@@ -364,7 +405,7 @@ export async function groupAction(ctx: DomainContext, groupId: string, expectedR
         requireHost(G, ctx.userId); requireOpen(G, now);
         const catalog = await loadPlanningCatalog({ ...ctx, db, now }, G.city);
         const portions = a.lines.reduce((n, l) => n + l.quantity, 0);
-        const check = validatePlanLines({ portions, capInr: G.capInr, diners: groupRules(g) }, catalog, a.restaurant_id, a.lines);
+        const check = validatePlanLines({ portions, capInr: G.capInr, diners: groupRules(g), cuisine: G.cuisine, maxSpice: G.maxSpice, maxEtaMinutes: G.maxEtaMinutes }, catalog, a.restaurant_id, a.lines);
         if (!check.ok) throw new DomainError('PLAN_INVALID', `That plan no longer fits the group: ${check.problems.join(' ')}`, 'Ask for a new suggestion.', 409);
         await db.delete(groupContributions).where(eq(groupContributions.memberId, me.id));
         for (const l of a.lines) {
@@ -374,15 +415,23 @@ export async function groupAction(ctx: DomainContext, groupId: string, expectedR
       }
       case 'freeze': {
         requireHost(G, ctx.userId); requireOpen(G, now);
-        const blockers = freezeBlockers(g, computeProposal(g, now), now);
+        const p = computeProposal(g, now);
+        const blockers = freezeBlockers(g, p, now);
         if (blockers.length) throw new DomainError('GROUP_NOT_READY', blockers.join(' '), 'Resolve these first; nothing was frozen.', 409);
-        return db.update(groups).set({ status: 'frozen', frozenRevision: G.revision, updatedAt: now }).where(eq(groups.id, G.id));
+        if (p.portions_requested !== G.plannedPortions && a.accept_portion_difference !== true) {
+          throw new DomainError('PORTION_DECISION_REQUIRED',
+            `The requests add up to ${p.portions_requested} portions, but ${G.plannedPortions} were planned.`,
+            `Confirm ordering ${p.portions_requested} portions, or adjust the requests or the planned count. Nothing was frozen.`, 409);
+        }
+        // Approval is bound to exactly these lines, prices, total and rules.
+        const snapshot: GroupSnapshot = { lines: p.lines.map((l) => ({ dish_id: l.dish_id, quantity: l.quantity, unit_price_inr: l.unit_price_inr })), total_inr: p.total_inr, digest: p.digest };
+        return db.update(groups).set({ status: 'frozen', frozenRevision: G.revision, frozenSnapshot: snapshot, updatedAt: now }).where(eq(groups.id, G.id));
       }
       case 'reopen': {
         requireHost(G, ctx.userId);
         if (G.status !== 'frozen' && G.status !== 'applied') throw new DomainError('GROUP_NOT_FROZEN', 'Only a frozen or imported group can be reopened.', 'Reload the group.', 409);
         // The imported cart stays locked with the group's rules; checkout is blocked until re-applied or abandoned.
-        return bump(db, G, now, { status: 'open', frozenRevision: null });
+        return bump(db, G, now, { status: 'open', frozenRevision: null, frozenSnapshot: null });
       }
     }
   });
@@ -398,7 +447,7 @@ export async function suggestForGroup(ctx: DomainContext, groupId: string): Prom
   if (!g || !g.members.some((m) => m.userId === ctx.userId)) throw notFound();
   requireHost(g.group, ctx.userId);
   const catalog = await loadPlanningCatalog(ctx, g.group.city);
-  return planMeal({ portions: g.group.plannedPortions, capInr: g.group.capInr, diners: groupRules(g), cuisine: g.group.cuisine, preferRestaurantId: g.group.restaurantId }, catalog, g.group.city);
+  return planMeal({ portions: g.group.plannedPortions, capInr: g.group.capInr, diners: groupRules(g), cuisine: g.group.cuisine, maxSpice: g.group.maxSpice, maxEtaMinutes: g.group.maxEtaMinutes, preferRestaurantId: g.group.restaurantId }, catalog, g.group.city);
 }
 
 // ---------- Invites ----------
@@ -472,7 +521,7 @@ export interface GroupApplyResult { cart: CartView; cart_version: string; alread
 export async function applyGroupToCart(ctx: DomainContext, groupId: string, input: {
   expected_revision: number; expected_cart_version: string; on_conflict?: 'replace';
 }): Promise<GroupApplyResult> {
-  const result = await withCartTransaction(ctx, async (locked) => {
+  const result = await withCartTransaction(ctx, async (locked): Promise<{ already: boolean; review?: ReviewDiff }> => {
     const now = getNow(locked);
     const g = await loadGroup(locked.db, groupId, true); // lock order: host profile -> group
     if (!g || !g.members.some((m) => m.userId === locked.userId)) throw notFound();
@@ -490,9 +539,17 @@ export async function applyGroupToCart(ctx: DomainContext, groupId: string, inpu
     const blockers = [...p.conflicts, ...(p.guestsReady ? [] : ['Not every guest is ready for this version.'])];
     if (p.lines.length === 0) blockers.push('No dishes to import.');
     if (blockers.length) throw new DomainError('GROUP_NOT_READY', blockers.join(' '), 'Reopen the group and resolve these; nothing was imported.', 409);
+    // Approval covers exactly the reviewed lines, prices, total and rules. Any difference reopens the
+    // group (readiness expires with the new revision), keeps the cart as it is and asks for a new review.
+    const snap = g.group.frozenSnapshot;
+    if (!snap || snap.digest !== p.digest) {
+      await locked.db.update(groups).set({ status: 'open', frozenRevision: null, frozenSnapshot: null, revision: g.group.revision + 1, updatedAt: now })
+        .where(eq(groups.id, groupId));
+      return { already: false, review: snapshotDiff(snap, p) };
+    }
 
     const before = await viewCart(locked);
-    if (cartVersion(before) !== input.expected_cart_version) {
+    if (await currentCartVersion(locked, before) !== input.expected_cart_version) {
       throw new DomainError('CART_CHANGED', 'Your cart changed since you reviewed the import.', 'Review the change again.', 409);
     }
     if (existing && existing.source === 'plan' && input.on_conflict !== 'replace') {
@@ -509,12 +566,49 @@ export async function applyGroupToCart(ctx: DomainContext, groupId: string, inpu
     for (const l of p.lines) {
       await locked.db.insert(cartItems).values({ userId: locked.userId, dishId: l.dish_id, quantity: l.quantity, unitPriceInr: l.unit_price_inr });
     }
-    await setCartConstraints(locked, { source: 'group', groupId, portions: p.portions_requested, capInr: g.group.capInr, diners: p.rules });
+    await setCartConstraints(locked, {
+      source: 'group', groupId, portions: p.portions_requested, capInr: g.group.capInr, diners: p.rules,
+      cuisine: g.group.cuisine, maxSpice: g.group.maxSpice, maxEtaMinutes: g.group.maxEtaMinutes,
+    });
     await locked.db.update(groups).set({ status: 'applied', appliedRevision: g.group.revision, updatedAt: now }).where(eq(groups.id, groupId));
     return { already: false };
   });
+  if (result.review) {
+    const d = result.review;
+    const parts = [
+      ...d.price_changes.map((c) => `${c.name}: ₹${c.old_unit_price_inr} → ₹${c.new_unit_price_inr} each`),
+      ...d.quantity_changes.map((c) => `${c.name}: ${c.old_quantity ?? 0} → ${c.new_quantity ?? 0}`),
+      ...(d.rules_changed ? ['the group\'s rules or preferences changed'] : []),
+    ];
+    const totals = d.old_total_inr === null ? '' : ` The total is now ₹${d.new_total_inr} (approved ₹${d.old_total_inr}).`;
+    throw new GroupChangedError(await getGroupView(ctx, groupId),
+      `The group order changed after it was approved${parts.length ? `: ${parts.join('; ')}` : ''}.${totals} Your cart was not changed.`,
+      'GROUP_REVIEW_REQUIRED', 'The group was reopened: everyone must mark ready again, and the host must freeze and apply the new version.', d);
+  }
   const cart = await viewCart(ctx);
-  return { cart, cart_version: cartVersion(cart), already_applied: result.already, view: await getGroupView(ctx, groupId) };
+  return { cart, cart_version: await currentCartVersion(ctx, cart), already_applied: result.already, view: await getGroupView(ctx, groupId) };
+}
+
+export interface ReviewDiff {
+  old_total_inr: number | null; new_total_inr: number;
+  price_changes: Array<{ dish_id: string; name: string; old_unit_price_inr: number; new_unit_price_inr: number }>;
+  quantity_changes: Array<{ dish_id: string; name: string; old_quantity: number | null; new_quantity: number | null }>;
+  rules_changed: boolean;
+}
+
+function snapshotDiff(snap: GroupSnapshot | null, p: GroupProposal): ReviewDiff {
+  const old = new Map((snap?.lines ?? []).map((l) => [l.dish_id, l]));
+  const now = new Map(p.lines.map((l) => [l.dish_id, l]));
+  const price_changes: ReviewDiff['price_changes'] = [];
+  const quantity_changes: ReviewDiff['quantity_changes'] = [];
+  for (const l of p.lines) {
+    const o = old.get(l.dish_id);
+    if (o && o.unit_price_inr !== l.unit_price_inr) price_changes.push({ dish_id: l.dish_id, name: l.name, old_unit_price_inr: o.unit_price_inr, new_unit_price_inr: l.unit_price_inr });
+    if (!o || o.quantity !== l.quantity) quantity_changes.push({ dish_id: l.dish_id, name: l.name, old_quantity: o?.quantity ?? null, new_quantity: l.quantity });
+  }
+  for (const o of old.values()) if (!now.has(o.dish_id)) quantity_changes.push({ dish_id: o.dish_id, name: o.dish_id, old_quantity: o.quantity, new_quantity: null });
+  const linesSame = price_changes.length === 0 && quantity_changes.length === 0;
+  return { old_total_inr: snap?.total_inr ?? null, new_total_inr: p.total_inr, price_changes, quantity_changes, rules_changed: !!snap && linesSame };
 }
 
 /** Host ends the draft. An imported group cart is cleared with it; an unrelated cart is untouched. */

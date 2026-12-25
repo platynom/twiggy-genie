@@ -10,6 +10,7 @@ import { extractQuantity, formatPreviewReply, type PreviewReplyInput } from './m
 import { decideCartEdit } from './cart-edit';
 import { evaluatePlaceOrderGate, isExplicitAffirmative } from './policy';
 import { CAP_AWARE_TOOLS, parseSpendCap } from './spend-cap';
+import { retirePendingApproval } from './turn-state';
 import type { ModelCapacity } from './model-capacity';
 import { estimateCostUsd } from './pricing';
 import {
@@ -99,11 +100,14 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   const confirming = isExplicitAffirmative(opts.userMessage) && state.previewShownInPriorTurn && state.previewConfirmationId;
   // An intervening request ends the previous approval exchange.
   if (!confirming) {
-    state.previewConfirmationId = null;
-    state.previewShownInPriorTurn = false;
-    state.highValueAskedInPriorTurn = false;
-    state.previewRequiresHighValueAck = false;
-    state.previewTotalInr = null;
+    // Shared with the planner path (src/agent/turn-state.ts). Pending one-turn actions
+    // (alternative, quantity, clarification) are read below before being cleared.
+    const retired = retirePendingApproval(state);
+    state.previewConfirmationId = retired.previewConfirmationId;
+    state.previewShownInPriorTurn = retired.previewShownInPriorTurn;
+    state.highValueAskedInPriorTurn = retired.highValueAskedInPriorTurn;
+    state.previewRequiresHighValueAck = retired.previewRequiresHighValueAck;
+    state.previewTotalInr = retired.previewTotalInr;
   }
   // A stated limit stays active until the user changes it or an order completes the task.
   const capUpdate = parseSpendCap(opts.userMessage);

@@ -39,3 +39,46 @@ describe('parsePlanRequest', () => {
     expect(parsePlanRequest(msg)).toBeNull();
   });
 });
+
+describe('every stated allergy is captured (final review)', () => {
+  const cases: Array<[string, string[]]> = [
+    ['Feed four people under ₹1000, allergic to peanuts and dairy', ['dairy', 'peanut']],
+    ['Plan dinner for 4 people, no peanuts or dairy', ['dairy', 'peanut']],
+    ['dinner for 3 people, allergic to peanuts, soy and dairy within 45 minutes', ['dairy', 'peanut', 'soy']],
+    ['4 people, no peanuts, no dairy, no egg under ₹900', ['dairy', 'egg', 'peanut']],
+    ['5 log, peanut aur dairy se allergy, 1000 tak', ['dairy', 'peanut']],
+    ['feed 4 people, one person has peanut and dairy allergies, budget 1200', ['dairy', 'peanut']],
+    ['plan a meal for 4 people, nut-free and dairy-free', ['dairy', 'peanut', 'tree_nut']],
+    ['meal for 2, allergic to tree nuts or shell fish', ['shellfish', 'tree_nut']],
+    ['6 people bina dairy aur gluten ke, under 2000', ['dairy', 'gluten']],
+    ['4 logon ke liye ₹1000 ke andar, ek Jain, peanut allergy', ['peanut']],
+  ];
+  it.each(cases)('%s', (msg, expected) => {
+    const r = parsePlanRequest(msg)!;
+    expect(r).not.toBeNull();
+    const all = [...new Set(r.extraDiners.flatMap((d) => d.allergens))].sort();
+    expect(all).toEqual(expected);
+    expect(r.unrecognizedAllergens).toEqual([]);
+  });
+
+  it.each([
+    ['4 people, allergic to sesame and dairy', 'sesame'],
+    ['dinner for 3 people, kiwi allergy', 'kiwi'],
+    ['plan a meal for 4 people, no mustard or peanuts', 'mustard'],
+  ])('unsupported names are reported so the planner asks first: %s', (msg, name) => {
+    const r = parsePlanRequest(msg)!;
+    expect(r.unrecognizedAllergens).toContain(name);
+  });
+
+  it('non-food "no" phrases are not allergies', () => {
+    expect(parsePlanRequest('dinner for 4 people, no spicy food, no rush')!.unrecognizedAllergens).toEqual([]);
+  });
+});
+
+it('the checkable allergen list matches exactly what the organizer catalog records', async () => {
+  const { loadDataset } = await import('@/data/adapter');
+  const { isCatalogCheckable } = await import('@/domain/allergens');
+  const recorded = [...new Set(loadDataset('real').dishes.flatMap((d) => d.allergens ?? []))].sort();
+  expect(recorded.every(isCatalogCheckable)).toBe(true);
+  for (const a of ['sesame', 'fish', 'kiwi']) expect(isCatalogCheckable(a)).toBe(false);
+});

@@ -49,7 +49,7 @@ export async function withPlanAuth(
     return await work({ db: await getDb(), userId: auth.user.id, profile: auth.profile });
   } catch (err) {
     if (err instanceof GroupChangedError) {
-      return NextResponse.json({ error_code: err.errorCode, message: err.message, next_step: err.nextStep, group: err.view }, { status: 409, headers: { 'Cache-Control': 'no-store' } });
+      return NextResponse.json({ error_code: err.errorCode, message: err.message, next_step: err.nextStep, group: err.view, ...(err.diff ? { diff: err.diff } : {}) }, { status: 409, headers: { 'Cache-Control': 'no-store' } });
     }
     if (err instanceof PlanConflictError) {
       return NextResponse.json({ error_code: err.errorCode, message: err.message, next_step: err.nextStep, ...err.details }, { status: 409 });

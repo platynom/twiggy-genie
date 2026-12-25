@@ -53,11 +53,17 @@ reach only the user's panel. Six organizer restaurants (R023, R041, R058, R096, 
 instruction-like text; tests prove none of it reaches the model. Tests: `tests/agent/evidence.test.ts`, red-team.
 
 **Rollback.**
-Code: redeploy the previous revision; migrations 0003/0004 are additive, so old code runs on the new
-schema. Feature: `FEATURE_*=0`; carts that already carry plan/group rules keep every check and can be
+Code: redeploy the previous revision; migrations 0003–0005 are additive, so old code runs on the new
+schema (old `d7fd5e7` code was exercised on the 0005 schema). Feature: `FEATURE_*=0`; carts that already carry plan/group rules keep every check and can be
 left/abandoned. Data: an import that fails on any line rolls back entirely, including the old-cart
 replacement (tested with an injected DB trigger). Neon is migrated by the migration-only `npm run db:migrate` before deploy
 (atomic per file), never at runtime; `/api/health` reports `schema` and `release:check` fails if it lags.
+
+**Approvals bind to what was reviewed.**
+A ₹830 group approval cannot import at ₹868 after a price change: the server reopens the group,
+keeps the cart and shows old → new prices. Changing plan rules retires every outstanding preview.
+"Within 120 minutes" is a deadline, never a ₹120 cap; 21 people is never planned as 20.
+Tests: `tests/domain/release-review.test.ts` (the reviewer's 11 cases, verbatim) and its variants.
 
 **One honest trade-off per feature.**
 - Continuity: polling every 4.5 s instead of push. Cheap (304s, ~0 bytes idle) and serverless-safe, but up to ~4.5 s behind.

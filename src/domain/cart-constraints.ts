@@ -8,8 +8,11 @@
  * Called by: src/domain/cart.ts, preview.ts, order.ts, src/app/api/plan/*.
  */
 import crypto from 'node:crypto';
-import { eq } from 'drizzle-orm';
-import { cartConstraints, cartItems, dishes } from '@/db/schema';
+import { and, eq, isNull } from 'drizzle-orm';
+import { cartConstraints, cartItems, dishes, orderPreviews, restaurants } from '@/db/schema';
+import { preferenceMessage, preferenceProblem } from './planner';
+import { travelMinutesFor } from './planner-catalog';
+import { sanitizeDisplayName } from './sanitizer';
 import { DomainError } from './errors';
 import { checkDishCompliance } from './guards';
 import type { DomainContext } from './types';
@@ -37,6 +40,7 @@ export function constraintDigest(row: CartConstraintsRow | null): string {
   if (!row) return 'none';
   const canonical = JSON.stringify({
     s: row.source, g: row.groupId ?? null, p: row.portions ?? null, c: row.capInr ?? null, r: row.revision,
+    pref: [row.cuisine ?? null, row.maxSpice ?? null, row.maxEtaMinutes ?? null],
     d: row.diners.map((d) => ({ diet: d.diet, a: [...d.allergens].sort() }))
       .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
   });
@@ -95,36 +99,67 @@ export function assertTotalWithinConstraints(row: CartConstraintsRow | null, tot
 export async function assertCartMeetsConstraints(ctx: DomainContext, row: CartConstraintsRow | null): Promise<void> {
   if (!row) return;
   const lines = await ctx.db
-    .select({ item: cartItems, dish: dishes })
+    .select({ item: cartItems, dish: dishes, restaurant: restaurants })
     .from(cartItems)
     .innerJoin(dishes, eq(cartItems.dishId, dishes.id))
+    .innerJoin(restaurants, eq(dishes.restaurantId, restaurants.id))
     .where(eq(cartItems.userId, ctx.userId));
-  for (const { dish } of lines) {
+  const prefs = { cuisine: row.cuisine ?? null, maxSpice: row.maxSpice ?? null, maxEtaMinutes: row.maxEtaMinutes ?? null };
+  for (const { dish, restaurant } of lines) {
     assertDishMeetsConstraints(row, {
       name: dish.name, vegType: dish.vegType, isVeg: dish.isVeg, isJain: dish.isJain,
       containsEgg: dish.containsEgg, allergens: dish.allergens,
     });
+    // The plan's cuisine / spice / arrival limits stay attached exactly like its diet rules.
+    const r = { name: sanitizeDisplayName(restaurant.name).clean_name, cuisine: (restaurant.cuisines ?? []).join(', '), travelMinutes: travelMinutesFor(ctx.profile, restaurant) };
+    const d = { name: sanitizeDisplayName(dish.name).clean_name, spiceLevel: dish.spiceLevel, prepMinutes: dish.prepMinutes };
+    const problem = preferenceProblem(r, d, prefs);
+    if (problem) {
+      throw new DomainError('PLAN_PREFERENCE_VIOLATION',
+        `This does not fit the ${planLabel(row)} attached to this cart: ${preferenceMessage(problem, r, d, prefs)} Nothing was changed.`,
+        'Pick a dish that fits the plan, or ask the user whether to leave the meal plan on the Twiggy web page first.', 422);
+    }
   }
   assertTotalWithinConstraints(row, lines.reduce((s, l) => s + l.item.quantity * l.item.unitPriceInr, 0));
+}
+
+/** Marker stored in order_previews.constraint_digest for approvals retired by a plan transition. */
+export const RETIRED_DIGEST = 'retired';
+
+/**
+ * Every plan/group transition (attach, replace, leave, import, abandon) ends all of this user's
+ * outstanding approvals in the same transaction. A retired preview can never match a current
+ * digest, so place_order answers CART_MODIFIED; used and expired previews keep their own errors.
+ * This holds even when identical lines and rules are re-applied or the cart returns to "no plan".
+ */
+async function retireOutstandingPreviews(ctx: DomainContext): Promise<void> {
+  await ctx.db.update(orderPreviews).set({ constraintDigest: RETIRED_DIGEST })
+    .where(and(eq(orderPreviews.userId, ctx.userId), isNull(orderPreviews.usedAt)));
 }
 
 /** Insert or replace this user's constraints; the revision always moves forward. */
 export async function setCartConstraints(
   ctx: DomainContext,
-  spec: { source: 'plan' | 'group'; groupId?: string | null; portions: number | null; capInr: number | null; diners: DinerRule[] },
+  spec: {
+    source: 'plan' | 'group'; groupId?: string | null; portions: number | null; capInr: number | null; diners: DinerRule[];
+    cuisine?: string | null; maxSpice?: number | null; maxEtaMinutes?: number | null;
+  },
 ): Promise<CartConstraintsRow> {
   const now = ctx.now ?? new Date();
   const prev = await loadCartConstraints(ctx.db, ctx.userId);
   const values = {
     userId: ctx.userId, source: spec.source, groupId: spec.groupId ?? null, portions: spec.portions,
     capInr: spec.capInr, diners: spec.diners, revision: (prev?.revision ?? 0) + 1, updatedAt: now,
+    cuisine: spec.cuisine ?? null, maxSpice: spec.maxSpice ?? null, maxEtaMinutes: spec.maxEtaMinutes ?? null,
   };
+  await retireOutstandingPreviews(ctx);
   const [row] = await ctx.db.insert(cartConstraints).values({ ...values, createdAt: now })
     .onConflictDoUpdate({ target: cartConstraints.userId, set: values }).returning();
   return row;
 }
 
 export async function clearCartConstraints(ctx: DomainContext): Promise<boolean> {
+  await retireOutstandingPreviews(ctx);
   const removed = await ctx.db.delete(cartConstraints).where(eq(cartConstraints.userId, ctx.userId))
     .returning({ id: cartConstraints.userId });
   return removed.length > 0;

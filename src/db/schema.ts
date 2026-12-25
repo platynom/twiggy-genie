@@ -188,6 +188,10 @@ export const cartConstraints = pgTable('cart_constraints', {
   capInr: integer('cap_inr'),
   /** Every diner's mandatory rules: [{ diet, allergens }]. A dish must satisfy all of them. */
   diners: jsonb('diners').$type<Array<{ diet: string; allergens: string[] }>>().notNull(),
+  /** Plan preferences that stay attached (0005): restaurant cuisine, maximum spice, maximum ETA. */
+  cuisine: text('cuisine'),
+  maxSpice: integer('max_spice'),
+  maxEtaMinutes: integer('max_eta_minutes'),
   revision: integer('revision').notNull().default(1),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -198,6 +202,12 @@ export const cartConstraints = pgTable('cart_constraints', {
  * frozen revision into the host's own cart (with group cart_constraints) and checks out as usual.
  * Status: open -> frozen -> applied -> ordered; reopen goes back to open; abandoned/expired end it.
  */
+export interface GroupSnapshot {
+  lines: Array<{ dish_id: string; quantity: number; unit_price_inr: number }>;
+  total_inr: number;
+  digest: string;
+}
+
 export const groups = pgTable(
   'groups',
   {
@@ -211,6 +221,10 @@ export const groups = pgTable(
     reservedDiners: jsonb('reserved_diners').$type<Array<{ diet: string; allergens: string[] }>>().notNull().default([]),
     capInr: integer('cap_inr'),
     cuisine: text('cuisine'),
+    maxSpice: integer('max_spice'),
+    maxEtaMinutes: integer('max_eta_minutes'),
+    /** Exactly what the host approved at freeze: lines, unit prices, total, rules digest (0005). */
+    frozenSnapshot: jsonb('frozen_snapshot').$type<GroupSnapshot>(),
     revision: integer('revision').notNull().default(1),
     frozenRevision: integer('frozen_revision'),
     appliedRevision: integer('applied_revision'),
@@ -234,6 +248,8 @@ export const groupMembers = pgTable(
     extraDiet: text('extra_diet'),
     extraAllergens: jsonb('extra_allergens').$type<string[]>().notNull().default([]),
     readyRevision: integer('ready_revision'),
+    /** Fingerprint of the proposal (lines, prices, rules) this member approved (0005). */
+    readyDigest: text('ready_digest'),
     joinedAt: timestamp('joined_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex('group_members_group_user_idx').on(t.groupId, t.userId)],
