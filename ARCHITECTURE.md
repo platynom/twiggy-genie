@@ -87,6 +87,7 @@ flowchart TD
 2. **Agent Layer**:
    - Code-level confirmation gate in `src/agent/policy.ts` blocks premature `place_order` even if an LLM tries to skip preview or user confirmation.
    - `src/agent/spend-cap.ts` extracts stated limits (English + Hinglish) into session state; `runAgentTurn` injects them as `max_total_inr` into every cap-aware call regardless of the model's arguments, keeps them across follow-ups, retires approval and asks one question on `BUDGET_EXCEEDED`, and clears them after an order.
+   - `src/agent/plan-request.ts` turns a multi-person request into planner input with deterministic phrase rules (no model call): restrictions first (`extractAllergies`: trigger-first lists, keyword-last lists, `-free`), then a cuisine only from the remaining text, so "no seafood" is never a seafood request. Names outside the catalog's seven allergen labels are kept, enforced and asked about (`/api/chat` returns a question and the plan form, never a plan).
    - `place_order` is never auto-retried on transient transport errors.
 3. **Abuse & Quota Layer**:
    - Per-IP fixed-window rate limiting on `POST /api/eval/token` (60/min) and `POST /mcp` (300/min), plus per-user rate limiting on `POST /api/chat` (20/min), returning HTTP `429` with `{ error_code, message, next_step }`.

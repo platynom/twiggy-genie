@@ -178,3 +178,16 @@ outlives the rules it was approved under. Preferences are rechecked with the pla
 (`preferenceProblem`), on apply and on every later cart edit, preview and order. Trade-off: a price
 change, even a ₹1 drop, needs a fresh approval; we chose that over a tolerance because a group
 approval is a promise to several people. Migration 0005 is additive and nullable; old code ignores it.
+
+## 13. Restriction phrases are read before preferences (planner language review, 25 Dec 2026)
+
+`parsePlanRequest` reads restrictions first (`extractAllergies`: "allergic to / allergy: / no / without /
+avoid / bina / except X, Y and Z", "X and Y allergy", "X nahi chahiye", "X-free"), then blanks those
+phrases and only then looks for a cuisine the user asked FOR. A substring match ("seafood" anywhere)
+turned "no seafood" into a seafood request. Every name goes through the existing normaliser; names
+the catalog cannot check (fish, kiwi, sesame) are still enforced, never dropped, and chat asks one
+question before anything actionable. "No meat" / "no non-veg" map to diets because the catalog
+records veg / egg / non-veg reliably; fish and meat are otherwise unverifiable (no allergen label).
+No model call interprets restrictions. Trade-off: unusual phrasings fall back to a question rather
+than a guess, and "no Chinese" asks instead of filtering (the planner has no exclusion filter).
+The parser only decides what to ask; the domain layer still re-checks every rule on apply, add, preview and order.

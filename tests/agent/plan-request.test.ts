@@ -82,3 +82,101 @@ it('the checkable allergen list matches exactly what the organizer catalog recor
   expect(recorded.every(isCatalogCheckable)).toBe(true);
   for (const a of ['sesame', 'fish', 'kiwi']) expect(isCatalogCheckable(a)).toBe(false);
 });
+
+// Planner-language review (25 Dec 2026): labels with punctuation, every canonical allergen and its
+// aliases, negated cuisines, meat exclusions, and unverifiable names alongside checkable ones.
+describe('restriction phrasing variants', () => {
+  const P = 'Plan dinner for 4 people, ';
+  const ALIASES: Array<[string, string]> = [
+    ['dairy', 'dairy'], ['milk', 'dairy'], ['paneer', 'dairy'], ['lactose', 'dairy'],
+    ['gluten', 'gluten'], ['wheat', 'gluten'],
+    ['soy', 'soy'], ['soya', 'soy'],
+    ['peanut', 'peanut'], ['peanuts', 'peanut'], ['groundnut', 'peanut'],
+    ['tree nuts', 'tree_nut'], ['tree-nut', 'tree_nut'], ['tree_nuts', 'tree_nut'], ['cashew', 'tree_nut'],
+    ['egg', 'egg'], ['eggs', 'egg'],
+    ['shellfish', 'shellfish'], ['shrimp', 'shellfish'], ['prawn', 'shellfish'],
+  ];
+  const FORMS = ['allergy: X', 'Allergy : X', 'allergies: X', 'allergy - X', 'allergy to X', 'allergic to X', 'X allergy', 'no X', 'without X', 'avoid X', 'bina X'];
+  const cases = ALIASES.flatMap(([alias, canon]) => FORMS.map((f) => [f.replace('X', alias), canon] as const));
+  it.each(cases)('"%s" → %s', (phrase, canon) => {
+    const r = parsePlanRequest(P + phrase)!;
+    expect(r.extraDiners.flatMap((d) => d.allergens)).toEqual([canon]);
+    expect(r.unrecognizedAllergens).toEqual([]);
+    expect(r.cuisine).toBeNull();
+  });
+
+  it('"nuts" still means peanut and tree nut; -free forms and intolerance work', () => {
+    const all = (m: string) => [...new Set(parsePlanRequest(P + m)!.extraDiners.flatMap((d) => d.allergens))].sort();
+    expect(all('allergy: nuts')).toEqual(['peanut', 'tree_nut']);
+    expect(all('dairy-free')).toEqual(['dairy']);
+    expect(all('dairy free')).toEqual(['dairy']);
+    expect(all('lactose intolerant')).toEqual(['dairy']);
+    expect(all('allergy: dairy and soy')).toEqual(['dairy', 'soy']);
+    expect(all('allergies: peanuts, dairy')).toEqual(['dairy', 'peanut']);
+    expect(all('allergic to peanuts, dairy and eggs')).toEqual(['dairy', 'egg', 'peanut']);
+    expect(all('peanut and tree nut allergy')).toEqual(['peanut', 'tree_nut']);
+    expect(all('dairy aur peanut allergy')).toEqual(['dairy', 'peanut']);
+    expect(all('no shellfish and no gluten')).toEqual(['gluten', 'shellfish']);
+    expect(all('dairy allergy and no shellfish')).toEqual(['dairy', 'shellfish']);
+  });
+
+  it.each([
+    ['allergic to fish', ['fish'], ['fish']],
+    ['no seafood', ['seafood'], ['fish', 'shellfish']],
+    ['without seafood', ['seafood'], ['fish', 'shellfish']],
+    ['avoid seafood', ['seafood'], ['fish', 'shellfish']],
+    ['anything except seafood', ['seafood'], ['fish', 'shellfish']],
+    ['seafood nahi chahiye', ['seafood'], ['fish', 'shellfish']],
+    ['allergic to seafood and dairy', ['seafood'], ['dairy', 'fish', 'shellfish']],
+    ['fish and dairy allergy', ['fish'], ['dairy', 'fish']],
+    ['allergic to fish, milk and peanuts', ['fish'], ['dairy', 'fish', 'peanut']],
+    ['allergic to seafood, soy and gluten', ['seafood'], ['fish', 'gluten', 'shellfish', 'soy']],
+    ['no seafood or dairy', ['seafood'], ['dairy', 'fish', 'shellfish']],
+    ['no dairy or seafood', ['seafood'], ['dairy', 'fish', 'shellfish']],
+    ['peanut allergy and no seafood', ['seafood'], ['fish', 'peanut', 'shellfish']],
+    ['allergic to kiwi and dairy', ['kiwi'], ['dairy', 'kiwi']],
+  ])('unverifiable names never erase checkable ones: "%s"', (phrase, unknown, enforced) => {
+    const r = parsePlanRequest(P + phrase)!;
+    expect(r.unrecognizedAllergens).toEqual(unknown);
+    expect([...new Set(r.extraDiners.flatMap((d) => d.allergens))].sort()).toEqual(enforced);
+    expect(r.cuisine).toBeNull(); // a restricted "seafood" is never a seafood request
+  });
+
+  it('positive cuisine survives; negated cuisine is never positive', () => {
+    expect(parsePlanRequest('Seafood dinner for four')!.cuisine).toBe('seafood');
+    expect(parsePlanRequest(P + 'south indian, no peanuts')!.cuisine).toBe('south indian');
+    const mixed = parsePlanRequest('Plan dinner for four, no seafood, North Indian preferred')!;
+    expect(mixed.cuisine).toBe('north indian');
+    expect(mixed.unrecognizedAllergens).toEqual(['seafood']);
+    const noChinese = parsePlanRequest('Plan dinner for four, no Chinese food')!;
+    expect(noChinese.cuisine).toBeNull();
+    expect(noChinese.excludedCuisines).toEqual(['chinese']);
+    expect(noChinese.unrecognizedAllergens).toEqual([]);
+  });
+
+  it('meat exclusions use the catalog diet marking; negated words are not requests', () => {
+    expect(parsePlanRequest(P + 'no meat')!.extraDiners).toEqual([{ diet: 'eggetarian', allergens: [] }]);
+    expect(parsePlanRequest(P + 'no non-veg')!.extraDiners).toEqual([{ diet: 'veg', allergens: [] }]);
+    for (const m of ['not vegetarian', 'not too spicy', 'no budget limit', 'north indian preferred']) {
+      const r = parsePlanRequest(P + m)!;
+      expect(r.extraDiners, m).toEqual([]);
+      expect(r.unrecognizedAllergens, m).toEqual([]);
+      expect(r.capInr, m).toBeNull();
+    }
+    expect(parsePlanRequest(P + 'allergic to chicken')!.unrecognizedAllergens).toEqual(['chicken']);
+  });
+
+  it('budget, time and counts stay separate around restrictions', () => {
+    const r = parsePlanRequest(P + 'no seafood, no dairy, under ₹1,000')!;
+    expect(r.capInr).toBe(1000);
+    const h = parsePlanRequest('4 logon ke liye ₹1000 ke andar, ek Jain, peanut allergy')!;
+    expect(h.capInr).toBe(1000);
+    expect(h.extraDiners).toEqual([{ diet: 'jain', allergens: [] }, { diet: 'nonveg', allergens: ['peanut'] }]);
+    const k = parsePlanRequest(P + 'kam spicy, ₹800 ke andar')!;
+    expect([k.capInr, k.maxSpice]).toEqual([800, 1]);
+    const t = parsePlanRequest(P + 'allergy: dairy, within 30 minutes and below ₹500')!;
+    expect([t.capInr, t.maxEtaMinutes, t.extraDiners.flatMap((d) => d.allergens)]).toEqual([500, 30, ['dairy']]);
+    const v = parsePlanRequest('dinner for 4, two vegetarians and one person allergic to dairy')!;
+    expect(v.extraDiners.map((d) => d.diet)).toEqual(['veg', 'veg', 'nonveg']);
+  });
+});

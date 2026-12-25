@@ -98,6 +98,11 @@ export async function POST(req: NextRequest) {
       // Ask one focused question before anything actionable: an unknown name is never assumed safe.
       reply = unverifiableMessage(planAsk.unrecognizedAllergens);
       events.push({ type: 'plan_form', prefill: { portions: planAsk.portions, cap_inr: planAsk.capInr, extra_diners: planAsk.extraDiners, cuisine: planAsk.cuisine, max_spice: planAsk.maxSpice, max_eta_minutes: planAsk.maxEtaMinutes }, unrecognized_allergens: planAsk.unrecognizedAllergens });
+    } else if (planAsk.excludedCuisines.length) {
+      // The planner can prefer a cuisine but has no exclusion filter: ask instead of risking it.
+      const names = planAsk.excludedCuisines.map((c) => c.replace(/\b\w/g, (x) => x.toUpperCase())).join(' or ');
+      reply = `I can't leave out ${names} automatically: the planner can only aim for one cuisine. Which cuisine would you like instead? Choose it in the plan card. Nothing was added to your cart.`;
+      events.push({ type: 'plan_form', prefill: { portions: planAsk.portions, cap_inr: planAsk.capInr, extra_diners: planAsk.extraDiners, cuisine: planAsk.cuisine, max_spice: planAsk.maxSpice, max_eta_minutes: planAsk.maxEtaMinutes } });
     } else if (planAsk.portions !== null && planAsk.portions > MAX_PORTIONS) {
       // Never downsize silently: explain the limit and ask, with nothing actionable.
       reply = `Plans cover up to ${MAX_PORTIONS} portions, and you asked for ${planAsk.portions}. Should I plan for a smaller party (up to ${MAX_PORTIONS}), or would you rather split this into two orders? Nothing was added to your cart.`;

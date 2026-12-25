@@ -19,7 +19,8 @@ const applySchema = z.object({
   lines: z.array(z.object({ dish_id: z.string().regex(/^D\d{4,5}$/), quantity: z.number().int().min(1).max(50) })).min(1).max(10),
   expected_cart_version: z.string().min(1).max(80),
   on_conflict: z.enum(['replace', 'keep']).optional(),
-  expected_total_inr: z.number().int().min(0).max(10_000_000).optional(),
+  // Required on the web route: a plan is applied only at the total the user reviewed.
+  expected_total_inr: z.number().int().min(0).max(10_000_000),
 });
 
 export async function POST(req: NextRequest) {

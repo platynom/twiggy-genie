@@ -205,13 +205,27 @@ function toProposal(c: Candidate, req: PlanRequest): PlanProposal {
   };
 }
 
-/** Allergens the catalog cannot vouch for: no dish records them, so "not listed" proves nothing. */
+/**
+ * Fish and meat have no allergen label in the catalog, but every dish is marked veg / egg / non-veg,
+ * and all fish, seafood and meat dishes are non-veg. So these names are verifiable only when the
+ * shared meal is vegetarian, eggetarian or Jain (one such diner restricts every dish).
+ */
+const ANIMAL_ONLY = /^(?:fish|seafood|sea food|meat|chicken|mutton|beef|pork|lamb|goat)$/i;
+
 export function unverifiableAllergens(diners: DinerRule[]): string[] {
-  return [...new Set(diners.flatMap((d) => d.allergens))].filter((a) => !isCatalogCheckable(a)).sort();
+  const meatFree = diners.some((d) => d.diet !== 'nonveg');
+  return [...new Set(diners.flatMap((d) => d.allergens))]
+    .filter((a) => !isCatalogCheckable(a) && !(meatFree && ANIMAL_ONLY.test(a))).sort();
 }
 
+/** Why we will not plan, without inviting anyone to drop the restriction. */
 export function unverifiableMessage(names: string[]): string {
-  return `I can't check ${names.map((n) => `"${n}"`).join(', ')} against the menu: dishes only record dairy, gluten, soy, peanut, tree nut, egg and shellfish, so I won't treat ${names.length === 1 ? 'it' : 'them'} as safe. Which of those is it, or should I leave ${names.length === 1 ? 'it' : 'them'} out?`;
+  const quoted = names.map((n) => `"${n}"`).join(', ');
+  const base = `I can't check ${quoted} against the menu: dishes only record dairy, gluten, soy, peanut, tree nut, egg and shellfish, and a dish with no label is not proof it is free of ${names.length === 1 ? 'it' : 'them'}, so I won't offer a plan I can't verify.`;
+  if (names.every((n) => ANIMAL_ONLY.test(n))) {
+    return `${base} Vegetarian dishes are marked, so a vegetarian meal reliably leaves out fish, seafood and meat. Would a vegetarian meal work for everyone? If so, set Vegetarian in the plan card.`;
+  }
+  return `${base} Is it one of those seven? If not, I can't verify a safe meal for it here.`;
 }
 
 export function validateRequest(req: PlanRequest): string | null {

@@ -59,10 +59,22 @@ async function main() {
 
   // 4. Apply (web action). Genie's "make it two" changed the cart after the review, so the old
   //    review must be refused; a fresh review then needs an explicit replace decision.
-  const applyWith = (version: string, onConflict?: string) => fetch(`${BASE_URL}/api/plan/apply`, {
+  const applyWith = (version: string, onConflict?: string, total: number | null = p.total_inr) => fetch(`${BASE_URL}/api/plan/apply`, {
     method: 'POST', headers: C,
-    body: JSON.stringify({ plan: proposal.request, restaurant_id: p.restaurant_id, lines: p.lines.map((l: Ev) => ({ dish_id: l.dish_id, quantity: l.quantity })), expected_cart_version: version, on_conflict: onConflict }),
+    body: JSON.stringify({ plan: proposal.request, restaurant_id: p.restaurant_id, lines: p.lines.map((l: Ev) => ({ dish_id: l.dish_id, quantity: l.quantity })), expected_cart_version: version, on_conflict: onConflict, ...(total === null ? {} : { expected_total_inr: total }) }),
   });
+  // The web route applies a plan only at the total the user reviewed: missing or different totals are refused.
+  {
+    const v = (await cart()).cart_version;
+    const missing = await applyWith(v, 'replace', null);
+    assert.equal(missing.status, 400, 'expected_total_inr is required on the web route');
+    for (const wrong of [p.total_inr + 1, p.total_inr - 1]) {
+      const r = await applyWith(v, 'replace', wrong);
+      assert.equal(r.status, 409);
+      assert.equal(((await r.json()) as Ev).error_code, 'PLAN_CHANGED');
+    }
+    console.log('[OK] apply refuses a missing total (400) and a higher or lower total (PLAN_CHANGED); cart unchanged');
+  }
   const before = await cart();
   if (before.items.length > 0) {
     const stale = await applyWith(proposal.cart_version);

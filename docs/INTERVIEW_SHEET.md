@@ -65,6 +65,14 @@ keeps the cart and shows old → new prices. Changing plan rules retires every o
 "Within 120 minutes" is a deadline, never a ₹120 cap; 21 people is never planned as 20.
 Tests: `tests/domain/release-review.test.ts` (the reviewer's 11 cases, verbatim) and its variants.
 
+**Restriction language (planner).**
+"allergy: dairy" was ignored (the pattern only matched "allergie(s)"), "allergic to fish" was dropped,
+and "no seafood" became a seafood request because cuisine was a substring match. Now restrictions are
+read first, their text is blanked before reading a cuisine, and names the catalog cannot check are
+enforced and asked about instead of guessed. The catalog records only seven allergens, so fish is
+verifiable only through the vegetarian marking. Tests: `tests/domain/planner-language*.test.ts`,
+`tests/agent/plan-request.test.ts` (phrasing table).
+
 **One honest trade-off per feature.**
 - Continuity: polling every 4.5 s instead of push. Cheap (304s, ~0 bytes idle) and serverless-safe, but up to ~4.5 s behind.
 - Why this?: evidence is facts we can prove; it never says why a model "preferred" something, because we cannot know.
