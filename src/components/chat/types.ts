@@ -38,6 +38,10 @@ export interface ChatMsg {
   meta?: string;
 }
 
+import type { BudgetSummary } from '@/domain/spend-limit';
+
+export type { BudgetSummary };
+
 export interface CartView {
   restaurant_id: string | null;
   restaurant_name: string | null;
@@ -51,6 +55,8 @@ export interface CartView {
   subtotal_inr: number;
   total_inr: number;
   item_count: number;
+  /** From GET /api/cart: which limit applies, computed by the server that enforces it. */
+  budget?: BudgetSummary;
 }
 
 export interface OrderSummaryView {

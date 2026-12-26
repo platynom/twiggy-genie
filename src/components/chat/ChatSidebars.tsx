@@ -11,7 +11,7 @@
 
 import { useState } from 'react';
 import { Icon, type IconName } from '../ui/Icon';
-import type { CartView, OrderSummaryView, UntrustedDescriptionView } from './types';
+import type { BudgetSummary, CartView, OrderSummaryView, UntrustedDescriptionView } from './types';
 
 interface ChatSidebarsProps {
   cart: CartView | null;
@@ -20,9 +20,9 @@ interface ChatSidebarsProps {
   onLoadUntrustedDescription: (restaurantId: string) => void;
   onWatchOrder: (orderId: string) => void;
   onCancelOrder: (orderId: string) => void;
-  onSetQuantity?: (dishId: string, quantity: number) => Promise<void>;
-  defaultBudget?: number | null;
-  spendCap?: number | null;
+  /** Resolves to an error message when the server refused the change, otherwise null. */
+  onSetQuantity?: (dishId: string, quantity: number) => Promise<string | null>;
+  onRemoveLimit?: () => void;
   planNote?: string | null;
 }
 
@@ -36,23 +36,45 @@ const STEPS: Array<{ status: string; label: string; icon: IconName }> = [
 
 const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
-function BudgetMeter({ total, defaultBudget, spendCap }: { total: number; defaultBudget?: number | null; spendCap?: number | null }) {
-  const limit = spendCap ?? defaultBudget ?? null;
-  if (!limit) return null;
-  const pct = Math.min(100, Math.round((total / limit) * 100));
-  const over = total > limit;
-  const isCap = spendCap != null;
+/**
+ * Shows the server's budget summary (GET /api/cart `budget`). The binding hard limit (order limit,
+ * meal-plan or group budget) always wins over the profile's default budget, which is only a guide.
+ * Nothing is recomputed here except presentation, so the meter and the server never disagree.
+ */
+export function BudgetMeter({ budget, onRemoveLimit }: { budget?: BudgetSummary | null; onRemoveLimit?: () => void }) {
+  if (!budget || budget.kind === 'none' || budget.limit_inr === null) return null;
+  const hard = budget.kind === 'hard';
+  const over = budget.over_inr > 0;
+  const name = budget.label ?? 'Budget';
+  const status = over
+    ? hard ? `${inr(budget.over_inr)} over the ${name.toLowerCase()}. Preview and checkout stay blocked until the cart is reduced.`
+           : `${inr(budget.over_inr)} above your preferred budget. This is a guide, not a limit.`
+    : `${inr(budget.remaining_inr)} remaining`;
+  const others = budget.hard_limits.filter((l) => l.source !== budget.source);
   return (
-    <div className="mt-3 rounded-xl bg-white/[0.03] p-3">
-      <div className="flex items-center justify-between text-xs">
-        <span className="font-medium text-muted">{isCap ? 'Order cap (hard limit)' : 'Default budget (a guide)'}</span>
-        <span className={over ? 'font-semibold text-warn' : 'text-muted'}>{inr(total)} of {inr(limit)}</span>
+    <div className={`mt-3 rounded-xl p-3 ${over && hard ? 'bg-bad/[0.07] ring-1 ring-bad/30' : 'bg-white/[0.03]'}`} data-testid="budget-meter">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs">
+        <span className="flex items-center gap-1.5 font-medium text-muted">
+          {name}
+          <span className={`rounded-full px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide ${hard ? 'bg-brand-500/15 text-brand-200' : 'bg-white/[0.06] text-subtle'}`}>{hard ? 'Hard limit' : 'Guide'}</span>
+        </span>
+        <span className={`tabular-nums ${over ? (hard ? 'font-semibold text-bad' : 'font-semibold text-warn') : 'text-muted'}`}>{inr(budget.total_inr)} of {inr(budget.limit_inr)}</span>
       </div>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink-700" role="progressbar" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={total}
-        aria-label={isCap ? 'Spending against your order cap' : 'Spending against your default budget'}>
-        <div className={`h-full rounded-full transition-[width] duration-300 ${over ? 'bg-warn' : pct > 85 ? 'bg-brand-400' : 'bg-ok'}`} style={{ width: `${pct}%` }} />
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-ink-700" role="progressbar" aria-valuemin={0} aria-valuemax={budget.limit_inr} aria-valuenow={Math.min(budget.total_inr, budget.limit_inr)}
+        aria-valuetext={`${inr(budget.total_inr)} of ${inr(budget.limit_inr)} ${name.toLowerCase()}${hard ? ' (hard limit)' : ' (guide)'}: ${status}`} aria-label={`Spending against your ${name.toLowerCase()}`}>
+        <div className={`h-full rounded-full transition-[width] duration-300 ${over ? (hard ? 'bg-bad' : 'bg-warn') : budget.percent > 85 ? 'bg-brand-400' : 'bg-ok'}`} style={{ width: `${budget.percent}%` }} />
       </div>
-      <p className="mt-1.5 text-[11px] text-subtle">{over ? `${inr(total - limit)} over` : `${inr(limit - total)} remaining`}</p>
+      <p className={`mt-1.5 flex gap-1.5 text-[11px] ${over && hard ? 'text-red-200' : 'text-subtle'}`}>
+        {over && <Icon name="alert" size={13} className="mt-px flex-none" />}<span>{status}</span>
+      </p>
+      {others.length > 0 && (
+        <p className="mt-1 text-[11px] text-subtle">Also applies: {others.map((l) => `${l.label} ${inr(l.limit_inr)}`).join(' · ')}. The lowest one binds.</p>
+      )}
+      {budget.order_limit_inr !== null && onRemoveLimit && (
+        <button type="button" onClick={onRemoveLimit} className="mt-1.5 text-[11px] font-medium text-brand-300 underline-offset-2 hover:underline">
+          Remove the {inr(budget.order_limit_inr)} order limit
+        </button>
+      )}
     </div>
   );
 }
@@ -82,17 +104,18 @@ function Timeline({ o }: { o: OrderSummaryView }) {
 
 export function ChatSidebars({
   cart, untrustedDesc, orders, onLoadUntrustedDescription, onWatchOrder, onCancelOrder,
-  onSetQuantity, defaultBudget, spendCap, planNote,
+  onSetQuantity, onRemoveLimit, planNote,
 }: ChatSidebarsProps) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const count = cart?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
   const active = orders.find((o) => !['DELIVERED', 'CANCELLED'].includes(o.status));
 
   async function setQty(dishId: string, q: number) {
     if (!onSetQuantity) return;
     setBusy(dishId);
-    try { await onSetQuantity(dishId, q); } finally { setBusy(null); }
+    try { setNotice(await onSetQuantity(dishId, q)); } finally { setBusy(null); }
   }
 
   return (
@@ -120,6 +143,12 @@ export function ChatSidebars({
               <svg viewBox="0 0 64 48" className="h-12 w-16 text-ink-600" aria-hidden="true"><path d="M8 38h48M14 37a18 18 0 0 1 36 0" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" /><circle cx="32" cy="17" r="2.5" fill="currentColor" /><path d="M48 8l1.2 2.8 2.8 1.2-2.8 1.2-1.2 2.8-1.2-2.8-2.8-1.2 2.8-1.2z" fill="#ffa347" /></svg>
               <p className="mt-2 text-sm font-semibold text-fg">Your cart is empty</p>
               <p className="mt-0.5 text-xs text-subtle">Ask Genie for a dish, or plan a meal.</p>
+              {cart?.budget && cart.budget.hard_limits.length > 0 && (
+                <p className="mt-3 text-[11px] text-subtle" data-testid="empty-cart-limits">
+                  Hard limit for this order: {cart.budget.hard_limits.map((l) => `${l.label} ${inr(l.limit_inr)}`).join(' · ')}
+                  {cart.budget.order_limit_inr !== null && onRemoveLimit && (<> · <button type="button" onClick={onRemoveLimit} className="font-medium text-brand-300 hover:underline">Remove order limit</button></>)}
+                </p>
+              )}
             </div>
           ) : (
             <>
@@ -163,7 +192,13 @@ export function ChatSidebars({
                 <div className="flex justify-between font-display text-base font-bold text-fg"><span>Total</span><span key={cart.total_inr} className="tabular-nums animate-pop">{inr(cart.total_inr)}</span></div>
                 <p className="text-[11px] text-subtle">No delivery fee or taxes are added in this simulation.</p>
               </div>
-              <BudgetMeter total={cart.total_inr} defaultBudget={defaultBudget} spendCap={spendCap} />
+              {notice && (
+                <p role="alert" className="mt-3 flex gap-2 rounded-xl bg-bad/[0.08] p-2.5 text-[12px] leading-relaxed text-red-100 ring-1 ring-bad/30">
+                  <Icon name="alert" size={14} className="mt-0.5 flex-none text-bad" /><span className="flex-1">{notice}</span>
+                  <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss" className="flex-none text-subtle hover:text-fg"><Icon name="x" size={14} /></button>
+                </p>
+              )}
+              <BudgetMeter budget={cart.budget?.total_inr === cart.total_inr ? cart.budget : null} onRemoveLimit={onRemoveLimit} />
               {planNote && <p className="mt-3 flex gap-2 rounded-xl bg-brand-500/[0.07] p-2.5 text-[11px] leading-relaxed text-brand-200"><Icon name="leaf" size={14} className="mt-px" />{planNote}</p>}
             </>
           )}

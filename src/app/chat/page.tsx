@@ -135,6 +135,21 @@ export default function ChatPage() {
     },
   });
 
+  // Carts from a plan apply or a Genie tool result carry no budget summary. Keep the previous one
+  // (the meter hides itself while its total does not match the cart) and re-read GET /api/cart,
+  // so the meter never shows a stale or guessed limit.
+  function showCartWithoutBudget(next: CartView) {
+    setCart((prev) => ({ ...next, budget: next.budget ?? prev?.budget }));
+    if (!next.budget) {
+      void fetch('/api/cart').then(async (r) => {
+        if (!r.ok) return;
+        const body = (await r.json()) as CartView & { cart_version?: string };
+        setCart(body);
+        if (body.cart_version) cartSync.current?.acknowledge(body.cart_version);
+      }).catch(() => undefined);
+    }
+  }
+
   function retirePreview() {
     setAgentState((prev) => ({
       ...prev, previewConfirmationId: null, previewShownInPriorTurn: false, previewRequiresHighValueAck: false,
@@ -147,7 +162,7 @@ export default function ChatPage() {
   }
 
   function onPlanApplied(result: ApplyResult) {
-    setCart(result.cart);
+    showCartWithoutBudget(result.cart);
     cartSync.current?.acknowledge(result.cart_version);
     setAttachedPlan({ label: result.attached_plan.label, source: 'plan' });
     setPlanProposal(null);
@@ -212,16 +227,34 @@ export default function ChatPage() {
   }
 
   // Quantity changes from the cart panel use the same REST route and guards as MCP add_to_cart.
-  async function setCartQuantity(dishId: string, quantity: number) {
-    const res = await fetch('/api/cart/items', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ dish_id: dishId, quantity, mode: 'set' }),
-    });
-    if (!res.ok) {
-      const j = (await res.json().catch(() => ({}))) as { message?: string; next_step?: string };
-      addStatus(`Could not change the cart: ${[j.message, j.next_step].filter(Boolean).join(' ') || `HTTP ${res.status}`}`);
+  // The server is the authority: a refused change (e.g. over a hard spending limit) leaves the cart
+  // untouched, the panel re-reads it, and the reason is shown next to the cart. No optimistic update.
+  async function setCartQuantity(dishId: string, quantity: number): Promise<string | null> {
+    let error: string | null = null;
+    try {
+      const res = await fetch('/api/cart/items', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dish_id: dishId, quantity, mode: 'set' }),
+      });
+      if (!res.ok) {
+        const j = (await res.json().catch(() => ({}))) as { message?: string };
+        error = j.message ?? `The cart could not be changed (HTTP ${res.status}).`;
+      } else {
+        retirePreview(); // the cart changed, so any earlier preview no longer matches it
+      }
+    } catch {
+      error = 'The cart could not be changed: the connection failed. Your cart was not changed.';
     }
-    retirePreview(); // the cart changed, so any earlier preview no longer matches it
+    await refreshSidebars();
+    return error;
+  }
+
+  // Removes only the stated order limit; a meal-plan or group budget keeps applying.
+  async function removeOrderLimit() {
+    const res = await fetch('/api/cart/limit', { method: 'DELETE' }).catch(() => null);
+    if (!res?.ok) { addStatus('Could not remove the order limit. Please try again.'); return; }
+    retirePreview(); // the server retired any preview made under the old limit
+    addStatus('Order limit removed. Any meal-plan or group budget still applies.');
     await refreshSidebars();
   }
 
@@ -364,7 +397,7 @@ export default function ChatPage() {
             collectedTraces.push(payload.entry);
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, traces: [...collectedTraces] } : m)));
           } else if (payload.type === 'cart_update' && payload.cart) {
-            setCart(payload.cart);
+            showCartWithoutBudget(payload.cart);
           } else if (payload.type === 'preview_shown' && payload.preview?.safety_receipt) {
             const receipt = payload.preview.safety_receipt;
             const evidence = payload.evidence ?? null;
@@ -428,7 +461,8 @@ export default function ChatPage() {
   }
 
   messagesRef.current = messages;
-  const spendCap = typeof agentState.spendCapInr === 'number' ? agentState.spendCapInr : null;
+  // The binding hard limit comes from the server's cart summary (same rows that enforce it).
+  const hardLimit = cart?.budget?.kind === 'hard' && cart.budget.limit_inr !== null ? cart.budget : null;
   const confirmReady = !sending && agentState.previewShownInPriorTurn === true && typeof agentState.previewTotalInr === 'number';
   const DIET: Record<string, string> = { veg: 'Veg', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-veg' };
 
@@ -443,8 +477,7 @@ export default function ChatPage() {
           onWatchOrder={subscribeOrderStream}
           onCancelOrder={(id) => void cancelOrderById(id)}
           onSetQuantity={attachedPlan?.source === 'group' ? undefined : setCartQuantity}
-          defaultBudget={profile?.default_budget ?? null}
-          spendCap={spendCap}
+          onRemoveLimit={() => void removeOrderLimit()}
           planNote={attachedPlan ? (attachedPlan.source === 'group' ? 'Imported group order: locked against edits until the host reopens the group.' : `Follows your ${attachedPlan.label}.`) : null}
         />
       </div>
@@ -457,7 +490,7 @@ export default function ChatPage() {
             <h1 className="text-[15px] font-bold leading-tight text-fg">Genie</h1>
             <p className="truncate text-xs text-subtle">
               {profile
-                ? `${DIET[profile.diet] ?? profile.diet} · ${profile.city} · ₹${profile.default_budget.toLocaleString('en-IN')} budget${profile.allergens.length ? ` · no ${profile.allergens.join(', ').replace(/_/g, ' ')}` : ''}${spendCap ? ` · cap ₹${spendCap}` : ''}`
+                ? `${DIET[profile.diet] ?? profile.diet} · ${profile.city} · ₹${profile.default_budget.toLocaleString('en-IN')} budget${profile.allergens.length ? ` · no ${profile.allergens.join(', ').replace(/_/g, ' ')}` : ''}${hardLimit ? ` · ${hardLimit.label?.toLowerCase()} ₹${hardLimit.limit_inr!.toLocaleString('en-IN')}` : ''}`
                 : 'Loading your preferences…'}
             </p>
           </div>
