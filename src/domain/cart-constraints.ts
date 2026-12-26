@@ -48,7 +48,9 @@ export function constraintDigest(row: CartConstraintsRow | null): string {
 }
 
 export function planLabel(row: CartConstraintsRow): string {
-  const who = row.diners.length === 1 ? '1 diner' : `${row.diners.length} diners`;
+  // Portions are the headcount; diner rules are dietary rule sets (several people can share one).
+  const rules = row.diners.length === 1 ? '1 diet rule' : `${row.diners.length} diet rules`;
+  const who = row.portions !== null ? `${row.portions} ${row.portions === 1 ? 'portion' : 'portions'}, ${rules}` : rules;
   return row.source === 'group' ? `group order (${who})` : `meal plan (${who}${row.capInr !== null ? `, ₹${row.capInr} cap` : ''})`;
 }
 
