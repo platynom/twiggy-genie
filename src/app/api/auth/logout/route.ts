@@ -1,7 +1,7 @@
 /**
  * What: POST /api/auth/logout session revocation route.
  * Why: Deletes the active session row and clears the auth cookie.
- * Called by: src/components/NavBar.tsx.
+ * Called by: src/components/HeaderNav.tsx.
  */
 
 import { NextRequest, NextResponse } from 'next/server';

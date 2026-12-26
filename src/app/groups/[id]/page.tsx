@@ -9,9 +9,9 @@
  * Called by: invite join flow and the planner's "Start a group".
  */
 import Link from 'next/link';
+import { Icon } from '@/components/ui/Icon';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import { NavBar } from '@/components/NavBar';
 import { CartSyncController } from '@/components/chat/cart-sync';
 import type { GroupView } from '@/domain/groups';
 
@@ -102,23 +102,33 @@ export default function GroupPage() {
   }
 
   if (gone) {
-    return (<div className="min-h-screen bg-slate-950 text-slate-100"><NavBar /><main className="mx-auto max-w-2xl px-4 py-8 text-sm"><p>This group isn&apos;t available to you.</p><Link href="/chat" className="text-amber-300">Back to chat</Link></main></div>);
+    return (<main id="main" className="mx-auto max-w-xl px-4 py-16 text-center"><div className="surface p-8"><Icon name="users" size={28} className="mx-auto text-subtle" /><p className="mt-3 font-semibold text-fg">This group isn&apos;t available to you.</p><Link href="/chat" className="btn btn-secondary mt-5 h-10 px-4">Back to chat</Link></div></main>);
   }
-  if (!view) return (<div className="min-h-screen bg-slate-950 text-slate-100"><NavBar /><main className="mx-auto max-w-2xl px-4 py-8 text-sm text-slate-400">Loading group…</main></div>);
+  if (!view) return (<main id="main" className="mx-auto max-w-6xl px-4 py-8"><div className="surface h-28 animate-pulse" /><p className="sr-only" role="status">Loading group…</p></main>);
 
   const open = view.status === 'open' && !view.expired;
   const myRequests = new Map(view.contributions.filter((c) => c.is_yours).map((c) => [c.dish_id, c.quantity]));
   const statusLabel: Record<string, string> = { open: 'Collecting requests', frozen: 'Approved, ready to import', applied: 'In the host\'s cart', ordered: 'Order placed', abandoned: 'Abandoned' };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <NavBar />
-      <main className="mx-auto grid max-w-6xl gap-4 px-4 py-4 text-sm lg:grid-cols-3">
+    <main id="main" className="mx-auto grid max-w-6xl gap-4 px-4 py-6 text-sm text-slate-200 sm:px-6 lg:grid-cols-3">
         <section className="space-y-3 lg:col-span-2">
-          <header className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h1 className="text-base font-semibold text-white">Group order · {view.restaurant?.name ?? 'no restaurant'} · {view.city}</h1>
-              <span className="rounded-full border border-amber-500/40 px-2 py-0.5 text-xs text-amber-200">{view.expired ? 'Expired' : statusLabel[view.status] ?? view.status} · v{view.revision}</span>
+          <header className="surface relative overflow-hidden p-5">
+            <div className="absolute -right-16 -top-16 h-48 w-48 rounded-full bg-sky-500/10 blur-3xl" />
+            <div className="relative flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <span className="flex h-11 w-11 flex-none items-center justify-center rounded-xl bg-sky-500/10 text-sky-300 ring-1 ring-sky-400/30"><Icon name="users" size={22} /></span>
+                <div>
+                  <p className="eyebrow text-sky-300">Group order</p>
+                  <h1 className="mt-0.5 font-display text-xl font-bold text-fg">Group order · {view.restaurant?.name ?? 'no restaurant'} · {view.city}</h1>
+                </div>
+              </div>
+              <span className={`chip ${view.status === 'open' && !view.expired ? 'border-sky-400/40 text-sky-200' : view.status === 'frozen' || view.status === 'applied' || view.status === 'ordered' ? 'border-ok/40 text-ok' : ''}`}>{view.expired ? 'Expired' : statusLabel[view.status] ?? view.status} · v{view.revision}</span>
+            </div>
+            <div className="relative mt-4 grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-white/[0.03] px-2 py-2.5"><p className="font-display text-lg font-bold text-fg">{view.portions_requested}</p><p className="text-[11px] text-subtle">portions requested</p></div>
+              <div className="rounded-xl bg-white/[0.03] px-2 py-2.5"><p className="font-display text-lg font-bold text-fg">{view.joined_count}<span className="text-sm text-subtle">/{view.planned_portions}</span></p><p className="text-[11px] text-subtle">joined of planned</p></div>
+              <div className="rounded-xl bg-white/[0.03] px-2 py-2.5"><p className="font-display text-lg font-bold text-fg">{view.members.filter((m) => m.role !== 'host' && m.ready).length}<span className="text-sm text-subtle">/{view.members.filter((m) => m.role !== 'host').length}</span></p><p className="text-[11px] text-subtle">guests ready</p></div>
             </div>
             <p className="mt-1 text-xs text-slate-400">
               {view.joined_count} joined of {view.planned_portions} planned
@@ -134,14 +144,14 @@ export default function GroupPage() {
           </header>
 
           {view.order && (
-            <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-4 text-emerald-100">
+            <div className="surface border-ok/30 bg-ok/[0.07] p-4 text-emerald-100">
               <p className="font-semibold">Order placed.</p>
               {view.is_host && view.order.order_id && <p className="text-xs">Order {view.order.order_id}: track or cancel it from <Link href="/chat" className="underline">your orders</Link>.</p>}
             </div>
           )}
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <h2 className="font-semibold text-white">Combined meal</h2>
+          <div className="surface p-4 sm:p-5">
+            <h2 className="text-sm font-bold text-fg">Combined meal</h2>
             {view.lines.length === 0 ? <p className="mt-1 text-slate-400">No requests yet.</p> : (
               <table className="mt-2 w-full text-left text-xs">
                 <thead className="text-slate-400"><tr><th className="py-1">Dish</th><th>Qty</th><th>From</th><th className="text-right">Line</th></tr></thead>
@@ -157,8 +167,8 @@ export default function GroupPage() {
             )}
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <h2 className="font-semibold text-white">Requests</h2>
+          <div className="surface p-4 sm:p-5">
+            <h2 className="text-sm font-bold text-fg">Requests</h2>
             <ul className="mt-1 divide-y divide-slate-800 text-xs" aria-label="Requests">
               {view.contributions.map((c) => (
                 <li key={c.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
@@ -168,9 +178,9 @@ export default function GroupPage() {
                     {c.conflicts.length > 0 && <span className="ml-1 text-red-300">· {c.conflicts.join('; ')}</span>}
                   </span>
                   <span className="flex gap-1">
-                    {c.is_yours && open && <button type="button" disabled={busy} onClick={() => void act({ action: 'contribute', dish_id: c.dish_id, quantity: 0 })} className="rounded border border-slate-700 px-1.5 py-0.5 hover:border-red-400">Remove</button>}
+                    {c.is_yours && open && <button type="button" disabled={busy} onClick={() => void act({ action: 'contribute', dish_id: c.dish_id, quantity: 0 })} className="rounded-lg px-2 py-1 ring-1 ring-white/10 hover:ring-bad/50 hover:text-bad">Remove</button>}
                     {view.is_host && !c.is_yours && open && (
-                      <button type="button" disabled={busy} onClick={() => void act({ action: c.status === 'declined' ? 'restore' : 'decline', contribution_id: c.id })} className="rounded border border-slate-700 px-1.5 py-0.5 hover:border-amber-400">
+                      <button type="button" disabled={busy} onClick={() => void act({ action: c.status === 'declined' ? 'restore' : 'decline', contribution_id: c.id })} className="rounded-lg px-2 py-1 ring-1 ring-white/10 hover:ring-brand-400/60">
                         {c.status === 'declined' ? 'Restore' : 'Decline'}
                       </button>
                     )}
@@ -181,8 +191,8 @@ export default function GroupPage() {
           </div>
 
           {open && (
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <h2 className="font-semibold text-white">Request dishes</h2>
+            <div className="surface p-4 sm:p-5">
+              <h2 className="text-sm font-bold text-fg">Request dishes</h2>
               <ul className="mt-1 max-h-80 divide-y divide-slate-800 overflow-y-auto text-xs" aria-label="Menu">
                 {view.menu.filter((d) => d.is_available).map((d) => (
                   <li key={d.dish_id} className="flex items-center justify-between gap-2 py-1">
@@ -190,8 +200,8 @@ export default function GroupPage() {
                       {d.suits_everyone ? <span className="ml-1 text-emerald-300">suits everyone</span> : <span className="ml-1 text-red-300">not for everyone</span>}</span>
                     <span className="flex items-center gap-1">
                       <input aria-label={`Quantity of ${d.name}`} type="number" min={0} max={50} value={qty[d.dish_id] ?? myRequests.get(d.dish_id) ?? 0}
-                        onChange={(e) => setQty({ ...qty, [d.dish_id]: Number(e.target.value) })} className="w-12 rounded border border-slate-700 bg-slate-950 px-1 py-0.5" />
-                      <button type="button" disabled={busy} onClick={() => void act({ action: 'contribute', dish_id: d.dish_id, quantity: qty[d.dish_id] ?? myRequests.get(d.dish_id) ?? 1 })} className="rounded border border-slate-700 px-1.5 py-0.5 hover:border-amber-400">Request</button>
+                        onChange={(e) => setQty({ ...qty, [d.dish_id]: Number(e.target.value) })} className="w-14 rounded-lg bg-ink-950 px-1.5 py-1 ring-1 ring-white/10" />
+                      <button type="button" disabled={busy} onClick={() => void act({ action: 'contribute', dish_id: d.dish_id, quantity: qty[d.dish_id] ?? myRequests.get(d.dish_id) ?? 1 })} className="rounded-lg px-2 py-1 ring-1 ring-white/10 hover:ring-brand-400/60">Request</button>
                     </span>
                   </li>
                 ))}
@@ -201,18 +211,19 @@ export default function GroupPage() {
         </section>
 
         <aside className="space-y-3">
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-xs">
-            <h2 className="text-sm font-semibold text-white">People</h2>
-            <ul className="mt-1 space-y-1">
+          <div className="surface p-4 text-xs sm:p-5">
+            <h2 className="text-sm font-bold text-fg">People</h2>
+            <ul className="mt-3 space-y-2">
               {view.members.map((m) => (
-                <li key={`${m.alias}-${m.role}`} className="flex justify-between">
-                  <span>{m.alias}{m.is_you ? ' (you)' : ''} <span className="text-slate-500">{m.role}{m.has_restrictions ? ' · has restrictions' : ''}</span></span>
-                  <span className={m.ready ? 'text-emerald-300' : 'text-slate-500'}>{m.role === 'host' ? 'host' : m.ready ? 'ready' : 'not ready'}</span>
+                <li key={`${m.alias}-${m.role}`} className="flex items-center gap-2.5">
+                  <span className={`flex h-8 w-8 flex-none items-center justify-center rounded-full text-[11px] font-bold ring-1 ${m.role === 'host' ? 'bg-brand-500/15 text-brand-200 ring-brand-400/40' : m.ready ? 'bg-ok/15 text-ok ring-ok/40' : 'bg-ink-800 text-muted ring-white/10'}`} aria-hidden="true">{m.alias.slice(0, 2).toUpperCase()}</span>
+                  <span className="min-w-0 flex-1"><span className="font-semibold text-fg">{m.alias}{m.is_you ? ' (you)' : ''}</span> <span className="text-subtle">{m.role}{m.has_restrictions ? ' · has restrictions' : ''}</span></span>
+                  <span className={`chip ${m.role === 'host' ? 'border-brand-400/30 text-brand-200' : m.ready ? 'border-ok/30 text-ok' : ''}`}>{m.role === 'host' ? 'host' : m.ready ? 'ready' : 'not ready'}</span>
                 </li>
               ))}
             </ul>
             {!view.is_host && open && (
-              <button type="button" disabled={busy} onClick={() => void act({ action: 'ready', ready: !view.you.ready })} className="mt-2 w-full rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-60">
+              <button type="button" disabled={busy} onClick={() => void act({ action: 'ready', ready: !view.you.ready })} className="mt-2 w-full btn btn-primary h-9 px-3 text-xs">
                 {view.you.ready ? `Ready for v${view.revision} ✓ (undo)` : `I'm happy with v${view.revision}`}
               </button>
             )}
@@ -220,36 +231,36 @@ export default function GroupPage() {
           </div>
 
           {open && (
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-xs">
-              <h2 className="text-sm font-semibold text-white">My restrictions for this meal</h2>
+            <div className="surface p-4 text-xs sm:p-5">
+              <h2 className="text-sm font-bold text-fg">My restrictions for this meal</h2>
               <p className="text-slate-400">Your saved profile always applies. You can only make it stricter here.</p>
               <div className="mt-1 grid grid-cols-2 gap-2">
-                <select aria-label="Stricter diet for this meal" value={extrasDiet ?? view.you.extra_diet ?? ''} onChange={(e) => setExtrasDiet(e.target.value)} className="rounded border border-slate-700 bg-slate-950 px-1 py-1">
+                <select aria-label="Stricter diet for this meal" value={extrasDiet ?? view.you.extra_diet ?? ''} onChange={(e) => setExtrasDiet(e.target.value)} className="field py-1.5 text-xs">
                   <option value="">As my profile</option><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option>
                 </select>
-                <input aria-label="Also avoid" value={extrasAllergens ?? view.you.extra_allergens.join(', ')} onChange={(e) => setExtrasAllergens(e.target.value)} placeholder="also avoid…" className="rounded border border-slate-700 bg-slate-950 px-1 py-1" />
+                <input aria-label="Also avoid" value={extrasAllergens ?? view.you.extra_allergens.join(', ')} onChange={(e) => setExtrasAllergens(e.target.value)} placeholder="also avoid…" className="field py-1.5 text-xs" />
               </div>
               <button type="button" disabled={busy} onClick={() => void act({ action: 'set_extras', extra_diet: (extrasDiet ?? view.you.extra_diet) || null,
                 extra_allergens: (extrasAllergens ?? view.you.extra_allergens.join(',')).split(/[,;]/).map((s) => s.trim()).filter(Boolean) }).then(() => { setExtrasDiet(null); setExtrasAllergens(null); })}
-                className="mt-1 rounded border border-slate-700 px-2 py-1 hover:border-amber-400">Save restrictions</button>
+                className="btn btn-secondary mt-2 h-9 px-3 text-xs">Save restrictions</button>
               {!view.is_host && <button type="button" disabled={busy} onClick={() => void act({ action: 'leave' }).then((r) => r && router.push('/chat'))} className="ml-2 text-slate-400 hover:text-red-300">Leave group</button>}
             </div>
           )}
 
           {view.is_host && view.status !== 'ordered' && view.status !== 'abandoned' && (
-            <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-950/10 p-4 text-xs">
-              <h2 className="text-sm font-semibold text-white">Host controls</h2>
+            <div className="surface space-y-3 border-brand-400/25 p-4 text-xs sm:p-5">
+              <h2 className="text-sm font-bold text-fg">Host controls</h2>
               {open && (
                 <div>
                   <button type="button" disabled={busy} onClick={async () => {
                     const r = (await act({}, `/api/groups/${id}/invites`)) as { url?: string } | null;
                     if (r?.url) { setInviteUrl(r.url); setCopied(false); }
-                  }} className="rounded border border-amber-400 px-2 py-1 text-amber-200">Create invite link</button>
+                  }} className="btn btn-secondary h-9 px-3 text-xs">Create invite link</button>
                   <button type="button" disabled={busy} onClick={async () => { await fetch(`/api/groups/${id}/invites`, { method: 'DELETE' }); setInviteUrl(null); setNotice('All invite links were revoked. Members stay in the group.'); }} className="ml-2 text-slate-400 hover:text-red-300">Revoke links</button>
                   {inviteUrl && (
                     <div className="mt-1 flex gap-1">
-                      <input readOnly aria-label="Invite link" value={inviteUrl} className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1 py-1" />
-                      <button type="button" onClick={() => { void navigator.clipboard?.writeText(inviteUrl).then(() => setCopied(true)).catch(() => setCopied(false)); }} className="rounded bg-amber-500 px-2 font-semibold text-slate-950">{copied ? 'Copied' : 'Copy'}</button>
+                      <input readOnly aria-label="Invite link" value={inviteUrl} className="min-w-0 flex-1 field py-1.5 text-xs" />
+                      <button type="button" onClick={() => { void navigator.clipboard?.writeText(inviteUrl).then(() => setCopied(true)).catch(() => setCopied(false)); }} className="btn btn-primary h-9 px-3 text-xs">{copied ? 'Copied' : 'Copy'}</button>
                     </div>
                   )}
                   <p className="mt-1 text-slate-500">Links expire in 24 hours. Opening one doesn&apos;t join anyone: guests sign in and choose to join.</p>
@@ -262,9 +273,9 @@ export default function GroupPage() {
                     const res = await fetch(`/api/groups/${id}/suggest`, { cache: 'no-store' });
                     const b = (await res.json()) as Suggestion & { message?: string };
                     if (!res.ok) setError(b.message ?? 'Could not plan.'); else setSuggestion(b);
-                  }} className="rounded border border-sky-400 px-2 py-1 text-sky-200">Suggest a plan that suits everyone</button>
+                  }} className="btn btn-secondary h-9 px-3 text-xs">Suggest a plan that suits everyone</button>
                   {suggestion && (
-                    <div className="mt-1 rounded border border-slate-700 p-2" aria-label="Suggested plan">
+                    <div className="mt-2 rounded-xl bg-ink-950/60 p-3 ring-1 ring-white/[0.06]" aria-label="Suggested plan">
                       {suggestion.primary ? (
                         <>
                           <p className="font-semibold text-slate-200">{suggestion.primary.restaurant_name}: ₹{suggestion.primary.total_inr} · ETA ~{suggestion.primary.eta_minutes} min</p>
@@ -274,7 +285,7 @@ export default function GroupPage() {
                             const p = suggestion.primary!;
                             if (p.restaurant_id !== view.restaurant?.id && !window.confirm(`Switch the group to ${p.restaurant_name}?`)) return;
                             void act({ action: 'adopt_plan', restaurant_id: p.restaurant_id, lines: p.lines.map((l) => ({ dish_id: l.dish_id, quantity: l.quantity })) }).then((r) => r && setSuggestion(null));
-                          }} className="mt-1 rounded bg-sky-500 px-2 py-1 font-semibold text-slate-950">Use this plan (replaces your own requests)</button>
+                          }} className="btn btn-primary mt-2 h-9 px-3 text-xs">Use this plan (replaces your own requests)</button>
                         </>
                       ) : <p className="text-red-200">{suggestion.infeasible?.message} Nothing was changed.</p>}
                     </div>
@@ -291,20 +302,20 @@ export default function GroupPage() {
                     <ul className="list-disc pl-4 text-slate-300" aria-label="Before approving">{view.blockers.map((b) => <li key={b}>{b}</li>)}</ul>
                   ) : <p className="text-emerald-200">Everyone is ready and nothing conflicts.</p>}
                   {view.portion_mismatch && (
-                    <div className="mt-1 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-amber-100" aria-label="Portion check">
+                    <div className="mt-2 rounded-xl border border-warn/40 bg-warn/10 p-3 text-amber-100" aria-label="Portion check">
                       <p>Requests add up to <strong>{view.portion_mismatch.requested}</strong> portions; <strong>{view.portion_mismatch.planned}</strong> were planned ({view.joined_count} joined{view.reserved_portions ? `, ${view.reserved_portions} reserved` : ''}).</p>
                       <label className="mt-1 flex items-center gap-1"><input type="checkbox" checked={acceptPortions} onChange={(e) => setAcceptPortions(e.target.checked)} /> Order {view.portion_mismatch.requested} portions anyway</label>
                     </div>
                   )}
                   <button type="button" disabled={busy || view.blockers.length > 0 || (!!view.portion_mismatch && !acceptPortions)}
                     onClick={() => void act({ action: 'freeze', ...(view.portion_mismatch ? { accept_portion_difference: acceptPortions } : {}) }).then(() => setAcceptPortions(false))}
-                    className="mt-1 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50">Approve v{view.revision}</button>
+                    className="mt-1 btn btn-primary h-9 px-3 text-xs">Approve v{view.revision}</button>
                 </div>
               )}
               {view.status === 'frozen' && (
                 <div>
                   {!reviewing ? (
-                    <button type="button" onClick={() => { setCart(null); setReviewing(true); void loadCart(); }} className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950">Review import into my cart</button>
+                    <button type="button" onClick={() => { setCart(null); setReviewing(true); void loadCart(); }} className="btn btn-primary h-9 px-3 text-xs">Review import into my cart</button>
                   ) : (
                     <div className="space-y-1" aria-label="Import review">
                       <p className="font-semibold text-slate-200">Your cart now</p>
@@ -317,7 +328,7 @@ export default function GroupPage() {
                       <button type="button" disabled={busy || !cart} onClick={async () => {
                         const r = (await act({ expected_cart_version: cart!.cart_version, ...(cart!.items.length ? { on_conflict: 'replace' } : {}) }, `/api/groups/${id}/apply`)) as { cart?: Cart } | null;
                         if (r?.cart) { setReviewing(false); setNotice(`Web action: group order imported into your cart (₹${r.cart.total_inr}). No order was placed. Open chat and say "preview order".`); }
-                      }} className="rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 disabled:opacity-50">{!cart ? 'Loading…' : cart.items.length ? 'Replace my cart with this' : 'Apply to my cart'}</button>
+                      }} className="btn btn-primary h-9 px-3 text-xs">{!cart ? 'Loading…' : cart.items.length ? 'Replace my cart with this' : 'Apply to my cart'}</button>
                       <button type="button" onClick={() => setReviewing(false)} className="ml-2 text-slate-400">Keep my cart</button>
                     </div>
                   )}
@@ -325,7 +336,7 @@ export default function GroupPage() {
               )}
               {view.status === 'applied' && <p className="text-emerald-200">In your cart. <Link href="/chat" className="underline">Open chat</Link> to preview and confirm.</p>}
               {(view.status === 'frozen' || view.status === 'applied') && (
-                <button type="button" disabled={busy} onClick={() => void act({ action: 'reopen' })} className="rounded border border-slate-600 px-2 py-1">Reopen for changes</button>
+                <button type="button" disabled={busy} onClick={() => void act({ action: 'reopen' })} className="btn btn-secondary h-9 px-3 text-xs">Reopen for changes</button>
               )}
               <button type="button" disabled={busy} onClick={async () => {
                 if (!window.confirm('Abandon this group? Its imported cart (if any) is cleared; any other cart stays.')) return;
@@ -336,7 +347,6 @@ export default function GroupPage() {
             </div>
           )}
         </aside>
-      </main>
-    </div>
+    </main>
   );
 }

@@ -9,6 +9,7 @@
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import type { CartView } from './types';
+import { Icon, type IconName } from '../ui/Icon';
 
 type Diet = 'veg' | 'jain' | 'eggetarian' | 'nonveg';
 export interface PlanFormValue {
@@ -50,29 +51,52 @@ function bodyFrom(form: PlanFormValue, avoidText: string): PlanFormValue {
   return { ...form, extra_diners: allergens.length ? [...diners, { diet: 'nonveg', allergens }] : diners };
 }
 
+const BADGE: Record<string, { icon: IconName; cls: string }> = {
+  primary: { icon: 'sparkle', cls: 'bg-brand-500/15 text-brand-200 ring-brand-400/40' },
+  lower_cost: { icon: 'wallet', cls: 'bg-ok/10 text-ok ring-ok/30' },
+  earlier_arrival: { icon: 'clock', cls: 'bg-sky-500/10 text-sky-200 ring-sky-400/30' },
+};
+
 function ProposalView({ p, label, selected, onSelect }: { p: Proposal; label: string; selected: boolean; onSelect: () => void }) {
+  const badge = BADGE[label] ?? BADGE.primary;
   return (
-    <label className={`block cursor-pointer rounded-lg border p-2.5 ${selected ? 'border-amber-400 bg-amber-950/20' : 'border-slate-700 bg-slate-950/60'}`}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-2">
-          <input type="radio" name="plan-option" checked={selected} onChange={onSelect} />
-          <span className="font-semibold text-white">{LABELS[label] ?? label}: {p.restaurant_name}</span>
-        </span>
-        <span className="font-semibold text-amber-300">₹{p.total_inr}</span>
+    <label className={`relative block cursor-pointer rounded-2xl p-4 ring-1 transition ${selected ? 'bg-brand-500/[0.06] ring-brand-400/70 shadow-[0_10px_30px_-18px_rgba(255,138,31,0.8)]' : 'bg-ink-900 ring-white/[0.07] hover:ring-white/20'}`}>
+      <input type="radio" name="plan-option" checked={selected} onChange={onSelect} className="peer sr-only" />
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <span className="flex items-center gap-1.5">
+            <span className={`flex h-4 w-4 items-center justify-center rounded-full ring-1 ${selected ? 'bg-brand-500 text-[#1a0d00] ring-brand-400' : 'ring-white/25'}`} aria-hidden="true">{selected && <Icon name="check" size={10} strokeWidth={3} />}</span>
+            <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${badge.cls}`}><Icon name={badge.icon} size={12} />{LABELS[label] ?? label}</span>
+          </span>
+          <p className="mt-2 truncate font-display text-[15px] font-bold text-fg"><span className="sr-only">{LABELS[label] ?? label}: </span>{p.restaurant_name}</p>
+        </div>
+        <div className="text-right">
+          <p className="font-display text-lg font-extrabold tabular-nums text-fg">₹{p.total_inr.toLocaleString('en-IN')}</p>
+          <p className="text-[11px] text-subtle">{rupees(p.per_person_paise)} per portion</p>
+        </div>
       </div>
-      <ul className="mt-1 text-slate-300">
-        {p.lines.map((l) => <li key={l.dish_id}>{l.quantity}× {l.name} <span className="text-slate-500">({l.dish_id}, ₹{l.unit_price_inr})</span>{l.dessert_like ? <span className="text-amber-300"> · dessert-like</span> : null}</li>)}
+      <ul className="mt-3 space-y-1">
+        {p.lines.map((l) => (
+          <li key={l.dish_id} className="flex items-baseline justify-between gap-2 text-[13px]">
+            <span className="min-w-0 text-slate-200"><span className="font-semibold tabular-nums text-brand-300">{l.quantity}×</span> {l.name}{l.dessert_like ? <span className="text-warn"> · dessert-like</span> : null} <span className="text-[11px] text-subtle">({l.dish_id}, ₹{l.unit_price_inr})</span></span>
+            <span className="flex-none tabular-nums text-muted">₹{l.line_total_inr}</span>
+          </li>
+        ))}
       </ul>
-      <p className="mt-1 text-slate-400">
-        {rupees(p.per_person_paise)} per portion{p.remaining_inr !== null ? ` · ₹${p.remaining_inr} left of the cap` : ''} · ETA ~{p.eta_minutes} min
-      </p>
-      <details className="mt-1">
-        <summary className="cursor-pointer text-slate-400 hover:text-white">Why this?</summary>
-        <ul className="mt-1 list-disc pl-4 text-slate-300">{p.reasons.map((r) => <li key={r}>{r}</li>)}</ul>
+      <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
+        <span className="chip"><Icon name="clock" size={12} />ETA ~{p.eta_minutes} min</span>
+        {p.remaining_inr !== null && <span className="chip"><Icon name="wallet" size={12} />₹{p.remaining_inr} left of the cap</span>}
+        <span className="chip"><Icon name="users" size={12} />{p.portions} portions</span>
+      </div>
+      <details className="group mt-2.5 text-[12px]" onClick={(e) => e.stopPropagation()}>
+        <summary className="cursor-pointer list-none font-medium text-muted hover:text-fg"><span className="mr-1 inline-block transition group-open:rotate-90">›</span>Why this?</summary>
+        <ul className="mt-1.5 space-y-1 pl-3 text-muted">{p.reasons.map((r) => <li key={r} className="flex gap-1.5"><Icon name="check" size={12} className="mt-0.5 text-ok" />{r}</li>)}</ul>
       </details>
     </label>
   );
 }
+
+const ALLERGEN_CHIPS = ['dairy', 'gluten', 'peanut', 'tree_nut', 'egg', 'soy', 'shellfish'];
 
 export function PlanCard({ initial, proposal: incoming, currentCart, onClose, onApplied, onNotice, groupsEnabled = false }: {
   initial: PlanFormValue;
@@ -213,119 +237,170 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
   }
 
   const inf = proposal?.result.infeasible;
+  const avoidList = avoidText.split(/[,;]/).map((x) => x.trim()).filter(Boolean);
+  const vegN = dietCount('veg');
+  const jainN = dietCount('jain');
+  const toggleAllergen = (a: string) => {
+    const has = avoidList.some((x) => x.toLowerCase().replace(/[\s-]/g, '_') === a);
+    setAvoidText((has ? avoidList.filter((x) => x.toLowerCase().replace(/[\s-]/g, '_') !== a) : [...avoidList, a]).join(', '));
+  };
   return (
-    <section aria-labelledby="plan-card-title" className="border-t border-slate-800 bg-slate-950/80 px-4 py-3 text-xs text-slate-300">
-      <div className="flex items-center justify-between">
-        <h2 id="plan-card-title" className="text-sm font-semibold text-white">Plan a meal</h2>
-        <button type="button" onClick={onClose} className="text-slate-400 hover:text-white">Close</button>
-      </div>
-      <p className="mt-0.5 text-slate-400">Every dish must suit every diner; one restaurant; one portion per person (you can change the count). Your own profile rules always apply.</p>
-
-      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <label className="flex flex-col gap-0.5">Portions
-          <input type="number" min={1} max={20} value={form.portions ?? ''} onChange={(e) => setForm({ ...form, portions: e.target.value ? Number(e.target.value) : null })} className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
-        </label>
-        <label className="flex flex-col gap-0.5">Total cap (₹)
-          <input type="number" min={1} value={form.cap_inr ?? ''} onChange={(e) => setForm({ ...form, cap_inr: e.target.value ? Number(e.target.value) : null })} placeholder="none" className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
-        </label>
-        <label className="flex flex-col gap-0.5">City
-          <input value={form.city ?? ''} onChange={(e) => setForm({ ...form, city: e.target.value || null })} placeholder="your profile city" className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
-        </label>
-        <label className="flex flex-col gap-0.5">Cuisine
-          <select value={form.cuisine ?? ''} onChange={(e) => setForm({ ...form, cuisine: e.target.value || null })} className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white">
-            {CUISINES.map((c) => <option key={c} value={c}>{c || 'Any'}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-0.5">Jain diners
-          <input type="number" min={0} max={20} value={dietCount('jain')} onChange={(e) => setDietCount('jain', Number(e.target.value))} className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
-        </label>
-        <label className="flex flex-col gap-0.5">Vegetarian diners
-          <input type="number" min={0} max={20} value={dietCount('veg')} onChange={(e) => setDietCount('veg', Number(e.target.value))} className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
-        </label>
-        <label className="flex flex-col gap-0.5">Avoid (allergens)
-          <input value={avoidText} onChange={(e) => setAvoidText(e.target.value)} placeholder="peanut, dairy" className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-white" />
-        </label>
-        <label className="flex flex-col gap-0.5">Spice / arrive within
-          <span className="flex gap-1">
-            <select aria-label="Maximum spice" value={form.max_spice ?? ''} onChange={(e) => setForm({ ...form, max_spice: e.target.value === '' ? null : Number(e.target.value) })} className="w-1/2 rounded border border-slate-700 bg-slate-950 px-1 py-1 text-white">
-              <option value="">Any</option><option value="1">Mild</option><option value="2">Medium</option>
-            </select>
-            <input aria-label="Arrive within minutes" type="number" min={10} max={240} value={form.max_eta_minutes ?? ''} onChange={(e) => setForm({ ...form, max_eta_minutes: e.target.value ? Number(e.target.value) : null })} placeholder="min" className="w-1/2 rounded border border-slate-700 bg-slate-950 px-1 py-1 text-white" />
-          </span>
-        </label>
-      </div>
-      <button type="button" disabled={busy} onClick={() => void findPlan()} className="mt-2 rounded-lg bg-amber-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60">
-        {busy && !review ? 'Checking…' : proposal ? 'Plan again' : 'Find a plan'}
-      </button>
-
-      {error && <p role="alert" className="mt-2 text-red-300">{error}</p>}
-
-      {proposal && (
-        <div className="mt-2 space-y-2" aria-live="polite">
-          <p className="text-slate-400">
-            Checked {proposal.result.stats.restaurants_considered} open restaurants in {proposal.city} ({proposal.result.stats.eligible_dishes} dishes suit everyone). Scope: {proposal.result.scope}
-          </p>
-          {inf && (
-            <div className="rounded-lg border border-red-500/40 bg-red-950/20 p-2.5 text-red-100">
-              <p className="font-semibold">That won&apos;t fit.</p>
-              <p>{inf.message}</p>
-              {inf.cheapest && (
-                <p className="mt-1">Cheapest safe option: {inf.cheapest.lines.map((l) => `${l.quantity}× ${l.name}`).join(', ')} from {inf.cheapest.restaurant_name} at ₹{inf.cheapest.total_inr} (₹{inf.gap_inr} over).</p>
-              )}
-              <p className="mt-1 text-red-200/80">Diet and allergy rules are never relaxed. You can raise the cap or plan fewer portions. Nothing was added.</p>
-            </div>
-          )}
-          {proposal && !fresh && (
-            <p role="status" className="rounded border border-amber-500/40 bg-amber-950/30 p-2 text-amber-100">You changed the inputs. Plan again before reviewing or applying; the options below are for the old inputs.</p>
-          )}
-          {options.map((o) => <ProposalView key={o.key} p={o.p} label={o.key} selected={choice === o.key} onSelect={() => { setChoice(o.key); setReview(false); }} />)}
-
-          {chosen && (!review || !fresh) && (
-            <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={!fresh || busy} onClick={() => void openReview()} className="rounded-lg border border-amber-400 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-950/40">
-                Review cart changes
-              </button>
-              {groupsEnabled && (
-                <button type="button" disabled={busy || !fresh} onClick={() => void startGroup()} className="rounded-lg border border-sky-400 px-3 py-1.5 text-sky-200 hover:bg-sky-950/40 disabled:opacity-60" title="Friends join with a link and add their own restrictions and requests">
-                  Start a group with this plan
-                </button>
-              )}
-            </div>
-          )}
-          {chosen && review && fresh && (
-            <div className="rounded-lg border border-slate-700 bg-slate-900/70 p-2.5" aria-label="Cart changes">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <p className="font-semibold text-slate-200">Your cart now</p>
-                  {cartHasItems
-                    ? <ul>{cartNow!.items.map((i) => <li key={i.dish_id}>{i.quantity}× {i.dish_name} (₹{i.line_total_inr})</li>)}<li className="text-slate-400">{cartNow!.restaurant_name} · ₹{cartNow!.total_inr}</li></ul>
-                    : <p className="text-slate-500">Empty</p>}
-                </div>
-                <div>
-                  <p className="font-semibold text-slate-200">After applying this plan</p>
-                  <ul>{chosen.lines.map((l) => <li key={l.dish_id}>{l.quantity}× {l.name} (₹{l.line_total_inr})</li>)}<li className="text-slate-400">{chosen.restaurant_name} · ₹{chosen.total_inr}{cartHasItems && sameRestaurant ? ' (if replacing)' : ''}</li></ul>
-                </div>
-              </div>
-              {merged && cartHasItems && (
-                <div className="mt-1.5" aria-label="If added to current items">
-                  <p className="font-semibold text-slate-200">If added to your current items</p>
-                  <ul>{merged.rows.map((r) => <li key={r.id}>{r.q}× {r.name} (₹{r.line})</li>)}</ul>
-                  <p className={proposal.request.cap_inr !== null && merged.total > proposal.request.cap_inr ? 'text-red-300' : 'text-slate-400'}>
-                    Combined ₹{merged.total}{proposal.request.cap_inr !== null ? (merged.total > proposal.request.cap_inr ? ` — over the ₹${proposal.request.cap_inr} cap by ₹${merged.total - proposal.request.cap_inr}; the server will refuse it` : ` — within the ₹${proposal.request.cap_inr} cap`) : ''}
-                  </p>
-                </div>
-              )}
-              <p className="mt-1.5 text-slate-400">The plan&apos;s restrictions stay attached to the cart until you order or leave the plan. This does not place an order.</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {!cartHasItems && <button type="button" disabled={busy || !fresh} onClick={() => void apply()} className="rounded-lg bg-amber-400 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60">Apply {chosen.restaurant_name} plan (₹{chosen.total_inr})</button>}
-                {cartHasItems && <button type="button" disabled={busy || !fresh} onClick={() => void apply('replace')} className="rounded-lg bg-amber-400 px-3 py-1.5 font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-60">Replace my cart with this plan (₹{chosen.total_inr})</button>}
-                {cartHasItems && sameRestaurant && merged && <button type="button" disabled={busy || !fresh} onClick={() => void apply('keep')} className="rounded-lg border border-amber-400 px-3 py-1.5 text-amber-200 disabled:opacity-60">Add to my current items (₹{merged.total})</button>}
-                <button type="button" onClick={() => setReview(false)} className="px-2 text-slate-300 hover:text-white">{cartHasItems ? 'Keep my cart as it is' : 'Back'}</button>
-              </div>
-            </div>
-          )}
+    <section aria-labelledby="plan-card-title" className="overflow-hidden rounded-2xl bg-ink-900/95 text-xs text-muted ring-1 ring-white/[0.08] shadow-lift animate-rise">
+      <div className="flex items-start justify-between gap-3 border-b border-white/[0.06] bg-gradient-to-r from-brand-500/[0.08] to-transparent px-4 py-3.5">
+        <div className="flex items-start gap-3">
+          <span className="flex h-9 w-9 flex-none items-center justify-center rounded-xl bg-brand-500/15 text-brand-300 ring-1 ring-brand-400/30"><Icon name="plan" size={18} /></span>
+          <div>
+            <h2 id="plan-card-title" className="text-base font-bold text-fg">Plan a meal</h2>
+            <p className="mt-0.5 leading-relaxed text-subtle">One restaurant, one portion per person. Every dish must suit every diner, and your own profile rules always apply.</p>
+          </div>
         </div>
-      )}
+        <button type="button" onClick={onClose} aria-label="Close" className="flex h-8 w-8 flex-none items-center justify-center rounded-lg text-muted hover:bg-white/[0.06] hover:text-fg"><Icon name="x" size={16} /></button>
+      </div>
+
+      <div className="px-4 py-4">
+        {/* What Genie understood (the current inputs) */}
+        <ul className="flex flex-wrap gap-1.5" aria-label="Current plan request">
+          <li className="chip border-brand-400/30 text-brand-200"><Icon name="users" size={12} />{form.portions ?? '?'} portions</li>
+          <li className="chip"><Icon name="wallet" size={12} />{form.cap_inr ? `₹${form.cap_inr.toLocaleString('en-IN')} total cap` : 'No cap'}</li>
+          <li className="chip"><Icon name="home" size={12} />{form.city || 'Your profile city'}</li>
+          {form.cuisine && <li className="chip">{form.cuisine}</li>}
+          {vegN > 0 && <li className="chip"><span className="veg-dot text-ok" />{vegN} vegetarian</li>}
+          {jainN > 0 && <li className="chip"><span className="veg-dot text-ok" />{jainN} Jain</li>}
+          {avoidList.map((a) => <li key={a} className="chip border-bad/30 text-bad/90"><Icon name="alert" size={12} />Avoid {a.replace(/_/g, ' ')}</li>)}
+          {form.max_spice != null && <li className="chip">{form.max_spice === 1 ? 'Mild' : 'Up to medium'} spice</li>}
+          {form.max_eta_minutes != null && <li className="chip"><Icon name="clock" size={12} />Within {form.max_eta_minutes} min</li>}
+        </ul>
+
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <label className="flex flex-col"><span className="label">Portions</span>
+            <input type="number" min={1} max={20} value={form.portions ?? ''} onChange={(e) => setForm({ ...form, portions: e.target.value ? Number(e.target.value) : null })} className="field py-2" />
+          </label>
+          <label className="flex flex-col"><span className="label">Total cap (₹)</span>
+            <input type="number" min={1} value={form.cap_inr ?? ''} onChange={(e) => setForm({ ...form, cap_inr: e.target.value ? Number(e.target.value) : null })} placeholder="none" className="field py-2" />
+          </label>
+          <label className="flex flex-col"><span className="label">City</span>
+            <input value={form.city ?? ''} onChange={(e) => setForm({ ...form, city: e.target.value || null })} placeholder="your profile city" className="field py-2" />
+          </label>
+          <label className="flex flex-col"><span className="label">Cuisine</span>
+            <select value={form.cuisine ?? ''} onChange={(e) => setForm({ ...form, cuisine: e.target.value || null })} className="field py-2">
+              {CUISINES.map((c) => <option key={c} value={c}>{c || 'Any'}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-col"><span className="label">Vegetarian diners</span>
+            <input type="number" min={0} max={20} value={vegN} onChange={(e) => setDietCount('veg', Number(e.target.value))} className="field py-2" />
+          </label>
+          <label className="flex flex-col"><span className="label">Jain diners</span>
+            <input type="number" min={0} max={20} value={jainN} onChange={(e) => setDietCount('jain', Number(e.target.value))} className="field py-2" />
+          </label>
+          <label className="col-span-2 flex flex-col"><span className="label">Avoid (allergens)</span>
+            <input value={avoidText} onChange={(e) => setAvoidText(e.target.value)} placeholder="peanut, dairy" className="field py-2" />
+          </label>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Quick allergens">
+          <span className="text-[11px] text-subtle">Quick add:</span>
+          {ALLERGEN_CHIPS.map((a) => {
+            const on = avoidList.some((x) => x.toLowerCase().replace(/[\s-]/g, '_') === a);
+            return (
+              <button key={a} type="button" aria-pressed={on} onClick={() => toggleAllergen(a)}
+                className={`chip chip-action ${on ? 'border-bad/40 bg-bad/10 text-bad' : ''}`}>{on ? <Icon name="check" size={11} /> : null}{a.replace('_', ' ')}</button>
+            );
+          })}
+        </div>
+        <details className="group mt-3">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-[12px] font-medium text-muted hover:text-fg"><Icon name="chevron" size={13} className="transition group-open:rotate-90" />Spice and arrival time</summary>
+          <div className="mt-2 grid grid-cols-2 gap-3 sm:max-w-sm">
+            <label className="flex flex-col"><span className="label">Maximum spice</span>
+              <select aria-label="Maximum spice" value={form.max_spice ?? ''} onChange={(e) => setForm({ ...form, max_spice: e.target.value === '' ? null : Number(e.target.value) })} className="field py-2">
+                <option value="">Any</option><option value="1">Mild</option><option value="2">Medium</option>
+              </select>
+            </label>
+            <label className="flex flex-col"><span className="label">Arrive within (min)</span>
+              <input aria-label="Arrive within minutes" type="number" min={10} max={240} value={form.max_eta_minutes ?? ''} onChange={(e) => setForm({ ...form, max_eta_minutes: e.target.value ? Number(e.target.value) : null })} placeholder="any" className="field py-2" />
+            </label>
+          </div>
+        </details>
+
+        <div className="mt-4 flex items-center gap-3">
+          <button type="button" disabled={busy} onClick={() => void findPlan()} className="btn btn-primary h-10 px-4">
+            {busy && !review ? 'Checking…' : proposal ? 'Plan again' : 'Find a plan'}
+          </button>
+          {busy && !review && <span className="text-[11px] text-subtle" role="status">Checking open restaurants and every dish against these rules…</span>}
+        </div>
+
+        {error && <p role="alert" className="mt-3 flex items-start gap-2 rounded-xl bg-bad/10 p-3 text-bad"><Icon name="alert" size={14} className="mt-px" />{error}</p>}
+
+        {proposal && (
+          <div className="mt-4 space-y-3" aria-live="polite">
+            <p className="flex items-start gap-2 text-[12px] leading-relaxed text-subtle">
+              <Icon name="search" size={13} className="mt-0.5" />
+              <span>Checked {proposal.result.stats.restaurants_considered} open restaurants in {proposal.city} ({proposal.result.stats.eligible_dishes} dishes suit everyone). Scope: {proposal.result.scope}</span>
+            </p>
+            {inf && (
+              <div className="rounded-xl border border-bad/30 bg-bad/[0.07] p-3.5 text-[13px] leading-relaxed text-red-100">
+                <p className="flex items-center gap-2 font-semibold text-bad"><Icon name="alert" size={15} />That won&apos;t fit.</p>
+                <p className="mt-1">{inf.message}</p>
+                {inf.cheapest && (
+                  <p className="mt-1.5">Cheapest safe option: {inf.cheapest.lines.map((l) => `${l.quantity}× ${l.name}`).join(', ')} from {inf.cheapest.restaurant_name} at ₹{inf.cheapest.total_inr} (₹{inf.gap_inr} over).</p>
+                )}
+                <p className="mt-1.5 text-[12px] text-red-200/80">Diet and allergy rules are never relaxed. You can raise the cap or plan fewer portions. Nothing was added.</p>
+              </div>
+            )}
+            {proposal && !fresh && (
+              <p role="status" className="flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/[0.08] p-3 text-[13px] text-amber-100"><Icon name="info" size={15} className="mt-px text-warn" />You changed the inputs. Plan again before reviewing or applying; the options below are for the old inputs.</p>
+            )}
+            <div className={`grid gap-2.5 ${options.length > 1 ? 'xl:grid-cols-2' : ''} ${!fresh ? 'opacity-55' : ''}`}>
+              {options.map((o) => <ProposalView key={o.key} p={o.p} label={o.key} selected={choice === o.key} onSelect={() => { setChoice(o.key); setReview(false); }} />)}
+            </div>
+            {options.length > 0 && <p className="text-[11px] text-subtle">Matches the dietary and allergen labels recorded in our menu data; it is not a certification.</p>}
+
+            {chosen && (!review || !fresh) && (
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={!fresh || busy} onClick={() => void openReview()} className="btn btn-primary h-10 px-4">
+                  Review cart changes
+                </button>
+                {groupsEnabled && (
+                  <button type="button" disabled={busy || !fresh} onClick={() => void startGroup()} className="btn btn-secondary h-10 px-4" title="Friends join with a link and add their own restrictions and requests">
+                    <Icon name="users" size={16} className="text-sky-300" />Start a group with this plan
+                  </button>
+                )}
+              </div>
+            )}
+            {chosen && review && fresh && (
+              <div className="rounded-2xl bg-ink-850 p-4 ring-1 ring-white/[0.08] animate-rise" aria-label="Cart changes">
+                <p className="flex items-center gap-2 text-sm font-bold text-fg"><Icon name="cart" size={16} className="text-brand-300" />Review cart changes</p>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl bg-ink-950/60 p-3">
+                    <p className="font-semibold text-slate-200">Your cart now</p>
+                    {cartHasItems
+                      ? <ul className="mt-1.5 space-y-0.5">{cartNow!.items.map((i) => <li key={i.dish_id}>{i.quantity}× {i.dish_name} (₹{i.line_total_inr})</li>)}<li className="pt-1 text-subtle">{cartNow!.restaurant_name} · ₹{cartNow!.total_inr}</li></ul>
+                      : <p className="mt-1.5 text-subtle">Empty</p>}
+                  </div>
+                  <div className="rounded-xl bg-brand-500/[0.06] p-3 ring-1 ring-brand-400/20">
+                    <p className="font-semibold text-slate-200">After applying this plan</p>
+                    <ul className="mt-1.5 space-y-0.5">{chosen.lines.map((l) => <li key={l.dish_id}>{l.quantity}× {l.name} (₹{l.line_total_inr})</li>)}<li className="pt-1 text-subtle">{chosen.restaurant_name} · ₹{chosen.total_inr}{cartHasItems && sameRestaurant ? ' (if replacing)' : ''}</li></ul>
+                  </div>
+                </div>
+                {merged && cartHasItems && (
+                  <div className="mt-3 rounded-xl bg-ink-950/60 p-3" aria-label="If added to current items">
+                    <p className="font-semibold text-slate-200">If added to your current items</p>
+                    <ul className="mt-1.5 space-y-0.5">{merged.rows.map((r) => <li key={r.id}>{r.q}× {r.name} (₹{r.line})</li>)}</ul>
+                    <p className={`mt-1.5 ${proposal.request.cap_inr !== null && merged.total > proposal.request.cap_inr ? 'text-bad' : 'text-subtle'}`}>
+                      Combined ₹{merged.total}{proposal.request.cap_inr !== null ? (merged.total > proposal.request.cap_inr ? ` — over the ₹${proposal.request.cap_inr} cap by ₹${merged.total - proposal.request.cap_inr}; the server will refuse it` : ` — within the ₹${proposal.request.cap_inr} cap`) : ''}
+                    </p>
+                  </div>
+                )}
+                <p className="mt-3 flex items-start gap-2 text-[12px] text-subtle"><Icon name="info" size={13} className="mt-0.5" />This only changes your cart; it does not place an order. The plan&apos;s restrictions stay attached until you order or leave the plan.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {!cartHasItems && <button type="button" disabled={busy || !fresh} onClick={() => void apply()} className="btn btn-primary h-10 px-4">Apply {chosen.restaurant_name} plan (₹{chosen.total_inr})</button>}
+                  {cartHasItems && <button type="button" disabled={busy || !fresh} onClick={() => void apply('replace')} className="btn btn-primary h-10 px-4">Replace my cart with this plan (₹{chosen.total_inr})</button>}
+                  {cartHasItems && sameRestaurant && merged && <button type="button" disabled={busy || !fresh} onClick={() => void apply('keep')} className="btn btn-secondary h-10 px-4">Add to my current items (₹{merged.total})</button>}
+                  <button type="button" onClick={() => setReview(false)} className="btn btn-ghost h-10 px-3">{cartHasItems ? 'Keep my cart as it is' : 'Back'}</button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </section>
   );
 }

@@ -7,8 +7,7 @@
  */
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { NavBar } from '@/components/NavBar';
+import { useEffect, useRef, useState } from 'react';
 import { ChatSidebars } from '@/components/chat/ChatSidebars';
 import { MessageFeed } from '@/components/chat/MessageFeed';
 import type {
@@ -25,6 +24,11 @@ import type {
 import { PlanCard, type ApplyResult, type PlanFormValue, type ProposeResponse } from '@/components/chat/PlanCard';
 import { useCartSync } from '@/components/chat/useCartSync';
 import { useVoice } from '@/components/chat/useVoice';
+import { Composer } from '@/components/chat/Composer';
+import { WelcomeState, type ProfileSummary } from '@/components/chat/WelcomeState';
+import { PENDING_PROMPT_KEY } from '@/components/home/HeroComposer';
+import { GenieAvatar } from '@/components/brand/Brand';
+import { Icon } from '@/components/ui/Icon';
 
 export default function ChatPage() {
   const router = useRouter();
@@ -44,7 +48,12 @@ export default function ChatPage() {
   const [usual, setUsual] = useState<UsualSuggestionView | null>(null);
   const [expandedTrace, setExpandedTrace] = useState<Record<string, boolean>>({});
   const [untrustedDesc, setUntrustedDesc] = useState<UntrustedDescriptionView | null>(null);
-  const [profileLabel, setProfileLabel] = useState('');
+  const [profile, setProfile] = useState<ProfileSummary | null>(null);
+  const [planAnchor, setPlanAnchor] = useState<string>('welcome');
+  const [atBottom, setAtBottom] = useState(true);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const lastUserText = useRef('');
+  const pendingSent = useRef(false);
   const [flags, setFlags] = useState<Record<string, boolean>>({});
   const [syncNotice, setSyncNotice] = useState('');
   const [offline, setOffline] = useState(false);
@@ -55,6 +64,7 @@ export default function ChatPage() {
   const [planKey, setPlanKey] = useState(0);
   const [attachedPlan, setAttachedPlan] = useState<{ label: string; source: string; group_id?: string | null } | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const messagesRef = useRef<ChatMsg[]>([]);
   const streamRef = useRef<EventSource | null>(null);
   const voice = useVoice((transcript) =>
     setInput((prev) => (prev ? `${prev} ${transcript}` : transcript)),
@@ -73,14 +83,11 @@ export default function ChatPage() {
     }
     if (pRes.ok) {
       const pj = (await pRes.json()) as {
+        user?: { name: string };
         profile: { diet: string; city: string; default_budget: number; allergens: string[] };
       };
       const p = pj.profile;
-      setProfileLabel(
-        `${p.diet.toUpperCase()} · ${p.city} · ₹${p.default_budget}${
-          p.allergens.length ? ` · No ${p.allergens.join('/')}` : ''
-        }`,
-      );
+      setProfile({ name: pj.user?.name ?? '', diet: p.diet, city: p.city, default_budget: p.default_budget, allergens: p.allergens });
     }
     if (cRes.ok) {
       const body = (await cRes.json()) as CartView & { cart_version?: string };
@@ -166,15 +173,57 @@ export default function ChatPage() {
   }
 
   useEffect(() => {
-    void fetch('/api/flags').then(async (r) => (r.ok ? setFlags(await r.json()) : undefined)).catch(() => undefined);
+    void fetch('/api/flags').then(async (r) => {
+      if (!r.ok) return;
+      const f = (await r.json()) as Record<string, boolean>;
+      setFlags(f);
+      // Entry points from the header and home page: ?plan=1 opens the planner, ?q= or a request kept
+      // from the home page (sessionStorage, this tab only) is sent once. Sending never places an order.
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('plan') === '1' && f.planner) openPlanner();
+      let pending = params.get('q');
+      try { pending = pending ?? sessionStorage.getItem(PENDING_PROMPT_KEY); sessionStorage.removeItem(PENDING_PROMPT_KEY); } catch { /* storage unavailable */ }
+      if (params.has('q') || params.has('plan')) window.history.replaceState(null, '', '/chat');
+      if (pending && !pendingSent.current) { pendingSent.current = true; void sendMessage(pending.slice(0, 500)); }
+    }).catch(() => undefined);
     void refreshSidebars();
     return () => streamRef.current?.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Follow new messages only while the reader is already at the bottom.
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (atBottom) endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages]);
+
+  function onFeedScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 80);
+  }
+
+  function openPlanner() {
+    retirePreview();
+    setPlanProposal(null);
+    setPlanAnchor((prev) => messagesRef.current[messagesRef.current.length - 1]?.id ?? prev);
+    setPlanKey((k) => k + 1);
+    setPlanOpen(true);
+  }
+
+  // Quantity changes from the cart panel use the same REST route and guards as MCP add_to_cart.
+  async function setCartQuantity(dishId: string, quantity: number) {
+    const res = await fetch('/api/cart/items', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dish_id: dishId, quantity, mode: 'set' }),
+    });
+    if (!res.ok) {
+      const j = (await res.json().catch(() => ({}))) as { message?: string; next_step?: string };
+      addStatus(`Could not change the cart: ${[j.message, j.next_step].filter(Boolean).join(' ') || `HTTP ${res.status}`}`);
+    }
+    retirePreview(); // the cart changed, so any earlier preview no longer matches it
+    await refreshSidebars();
+  }
 
   function subscribeOrderStream(orderId: string) {
     if (watchedOrderRef.current === orderId && streamRef.current?.readyState !== EventSource.CLOSED) return;
@@ -241,6 +290,8 @@ export default function ChatPage() {
   async function sendMessage(text: string) {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
+    lastUserText.current = trimmed;
+    setAtBottom(true);
     setSending(true);
     setSyncNotice('');
     setAgentState({}); // Hide the previous approval action, including on a failed request.
@@ -321,12 +372,14 @@ export default function ChatPage() {
             const withheldFlags = payload.withheld_description_flags ?? [];
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, receipt, evidence, assistantSaw, withheldFlags } : m)));
           } else if (payload.type === 'plan_proposed' && payload.proposal) {
+            setPlanAnchor(assistantId);
             setPlanInitial({ ...payload.proposal.request });
             setPlanProposal(payload.proposal);
             setPlanKey((k) => k + 1);
             setPlanOpen(true);
             retirePreview(); // planning is an intervening request: no earlier Confirm button stays live
           } else if (payload.type === 'plan_form' && payload.prefill) {
+            setPlanAnchor(assistantId);
             setPlanInitial(payload.prefill);
             setPlanProposal(null);
             setPlanKey((k) => k + 1);
@@ -374,147 +427,14 @@ export default function ChatPage() {
     }
   }
 
-  function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    void sendMessage(input);
-  }
+  messagesRef.current = messages;
+  const spendCap = typeof agentState.spendCapInr === 'number' ? agentState.spendCapInr : null;
+  const confirmReady = !sending && agentState.previewShownInPriorTurn === true && typeof agentState.previewTotalInr === 'number';
+  const DIET: Record<string, string> = { veg: 'Veg', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-veg' };
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
-      <NavBar />
-      <main className="mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 gap-4 px-4 py-4 lg:grid-cols-3">
-        <section className="flex min-h-[75vh] min-w-0 flex-col rounded-xl border border-slate-800 bg-slate-900/50 lg:col-span-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-4 py-3">
-            <div>
-              <h1 className="text-sm font-semibold text-white">Genie Ordering Chat</h1>
-              <p className="text-xs text-amber-300">{profileLabel || 'Loading profile...'}</p>
-            </div>
-            <div className="flex flex-wrap gap-1.5 text-xs">
-              {flags.planner && (
-                <button type="button" onClick={() => { retirePreview(); setPlanProposal(null); setPlanKey((k) => k + 1); setPlanOpen(true); }} className="rounded-full border border-sky-500/50 bg-sky-950/40 px-2.5 py-1 text-sky-200 hover:border-sky-300">
-                  Plan a meal
-                </button>
-              )}
-              {usual && usual.is_open && (
-                <button type="button" onClick={() => void sendMessage('Order my usual')} className="rounded-full border border-emerald-500/50 bg-emerald-950/50 px-2.5 py-1 text-emerald-200 hover:border-emerald-400">
-                  Your usual from {usual.restaurant_name}?
-                </button>
-              )}
-              <button type="button" onClick={() => void sendMessage('Find spicy veg dinner under ₹400')} className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:border-amber-400">
-                Spicy veg under ₹400
-              </button>
-              <button type="button" onClick={() => void sendMessage('Find a mild vegetarian meal under ₹350')} className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:border-amber-400">
-                Mild veg under ₹350
-              </button>
-              <button type="button" onClick={() => void sendMessage('make it two')} className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-300 hover:border-amber-400">
-                Make it two
-              </button>
-            </div>
-          </div>
-
-          {(syncNotice || offline) && (
-            <div role="status" aria-live="polite" className="border-b border-sky-500/30 bg-sky-950/40 px-4 py-1.5 text-xs text-sky-200">
-              {offline ? 'Offline. Showing the last confirmed cart; it will refresh when you reconnect.' : syncNotice}
-            </div>
-          )}
-
-          {attachedPlan && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-950/20 px-4 py-1.5 text-xs text-amber-100">
-              <span>
-                {attachedPlan.source === 'group'
-                  ? 'Your cart holds an imported group order. It is locked until you reopen or abandon the group; preview and confirm it here as usual.'
-                  : `Cart follows a ${attachedPlan.label}: every dish must suit every diner${attachedPlan.label.includes('cap') ? ' and fit the cap' : ''}.`}
-              </span>
-              {attachedPlan.source === 'group' && attachedPlan.group_id && (
-                <a href={`/groups/${attachedPlan.group_id}`} className="rounded border border-amber-400/60 px-2 py-0.5 hover:bg-amber-900/40">Open group</a>
-              )}
-              {attachedPlan.source === 'plan' && (
-                <button type="button" onClick={() => void leaveAttachedPlan()} className="rounded border border-amber-400/60 px-2 py-0.5 hover:bg-amber-900/40">Leave plan</button>
-              )}
-            </div>
-          )}
-
-          <MessageFeed
-            messages={messages}
-            expandedTrace={expandedTrace}
-            onToggleTrace={(id) => setExpandedTrace((prev) => ({ ...prev, [id]: !prev[id] }))}
-            onShowRestaurantText={(id) => void loadUntrustedDescription(id)}
-            endRef={endRef}
-          />
-
-          {!sending && agentState.previewShownInPriorTurn === true && typeof agentState.previewTotalInr === 'number' && (
-            <div className="flex flex-wrap items-center gap-3 border-t border-slate-800 px-4 py-3 text-sm">
-              <button
-                type="button"
-                onClick={() => void sendMessage(agentState.highValueAskedInPriorTurn
-                  ? `yes, confirm ₹${agentState.previewTotalInr}` : 'yes')}
-                className="rounded-lg bg-amber-400 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-300"
-              >
-                {agentState.previewRequiresHighValueAck && !agentState.highValueAskedInPriorTurn
-                  ? 'Review high-value order' : 'Confirm order'} · ₹{agentState.previewTotalInr}
-              </button>
-              <button type="button" onClick={() => void sendMessage('No')} className="text-slate-300 hover:text-white">
-                Keep in cart
-              </button>
-            </div>
-          )}
-
-          {planOpen && flags.planner && (
-            <PlanCard
-              key={planKey}
-              initial={planInitial}
-              proposal={planProposal}
-              currentCart={cart}
-              onClose={() => setPlanOpen(false)}
-              onApplied={onPlanApplied}
-              onNotice={addStatus}
-              groupsEnabled={flags.groups === true}
-            />
-          )}
-
-          {voice.voiceNotice && (
-            <div className="border-t border-amber-500/30 bg-amber-950/30 px-3 py-1.5 text-[11px] text-amber-200">
-              {voice.voiceNotice}
-            </div>
-          )}
-          <form onSubmit={onSubmit} className="flex items-center gap-2 border-t border-slate-800 p-3">
-            <button
-              type="button"
-              onClick={voice.toggleVoiceInput}
-              title={voice.voiceInSupported ? 'Speak your order' : 'Voice not supported in this browser'}
-              className={`rounded-lg border px-2.5 py-2 text-xs font-medium ${
-                voice.listening
-                  ? 'border-red-400 bg-red-950/60 text-red-200'
-                  : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-amber-400'
-              }`}
-            >
-              {voice.listening ? 'Stop' : 'Mic'}
-            </button>
-            <button
-              type="button"
-              onClick={voice.toggleSpeakReplies}
-              title={voice.voiceOutSupported ? 'Toggle spoken replies' : 'Voice not supported in this browser'}
-              className={`rounded-lg border px-2.5 py-2 text-xs font-medium ${
-                voice.speakReplies
-                  ? 'border-emerald-400 bg-emerald-950/60 text-emerald-200'
-                  : 'border-slate-700 bg-slate-950 text-slate-400 hover:border-amber-400'
-              }`}
-            >
-              {voice.speakReplies ? 'TTS On' : 'TTS'}
-            </button>
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              aria-label="Message Genie"
-              placeholder='Ask Genie... ("kuch spicy veg under 300 chahiye", "make it two", "haan")'
-              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white outline-none focus:border-amber-400"
-            />
-            <button type="submit" disabled={sending} className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60">
-              {sending ? '...' : 'Send'}
-            </button>
-          </form>
-        </section>
-
+    <main id="main" className="mx-auto grid h-[calc(100dvh-3.5rem)] w-full max-w-[1500px] grid-rows-[auto_minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_390px] lg:grid-rows-1">
+      <div className="min-h-0 lg:order-2 lg:overflow-y-auto scroll-thin">
         <ChatSidebars
           cart={cart}
           untrustedDesc={untrustedDesc}
@@ -522,8 +442,151 @@ export default function ChatPage() {
           onLoadUntrustedDescription={(id) => void loadUntrustedDescription(id)}
           onWatchOrder={subscribeOrderStream}
           onCancelOrder={(id) => void cancelOrderById(id)}
+          onSetQuantity={attachedPlan?.source === 'group' ? undefined : setCartQuantity}
+          defaultBudget={profile?.default_budget ?? null}
+          spendCap={spendCap}
+          planNote={attachedPlan ? (attachedPlan.source === 'group' ? 'Imported group order: locked against edits until the host reopens the group.' : `Follows your ${attachedPlan.label}.`) : null}
         />
-      </main>
-    </div>
+      </div>
+
+      <section className="relative flex min-h-0 min-w-0 flex-col lg:order-1" aria-label="Conversation with Genie">
+        {/* Conversation header */}
+        <div className="flex items-center gap-3 border-b border-white/[0.06] px-3 py-2.5 sm:px-5">
+          <GenieAvatar size={36} />
+          <div className="min-w-0 flex-1">
+            <h1 className="text-[15px] font-bold leading-tight text-fg">Genie</h1>
+            <p className="truncate text-xs text-subtle">
+              {profile
+                ? `${DIET[profile.diet] ?? profile.diet} · ${profile.city} · ₹${profile.default_budget.toLocaleString('en-IN')} budget${profile.allergens.length ? ` · no ${profile.allergens.join(', ').replace(/_/g, ' ')}` : ''}${spendCap ? ` · cap ₹${spendCap}` : ''}`
+                : 'Loading your preferences…'}
+            </p>
+          </div>
+          {usual && usual.is_open && (
+            <button type="button" onClick={() => void sendMessage('Order my usual')} className="hidden h-9 items-center gap-1.5 rounded-full border border-ok/30 px-3 text-xs font-medium text-ok hover:bg-ok/10 sm:flex">
+              <Icon name="receipt" size={14} />Your usual from {usual.restaurant_name}?
+            </button>
+          )}
+          {flags.planner && (
+            <button type="button" onClick={openPlanner} className="btn btn-secondary h-9 rounded-full px-3 text-xs">
+              <Icon name="plan" size={15} className="text-brand-300" />Plan a meal
+            </button>
+          )}
+        </div>
+
+        {(syncNotice || offline) && (
+          <div role="status" aria-live="polite" className="flex items-center gap-2 border-b border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs text-sky-200">
+            <Icon name="info" size={14} />{offline ? 'Offline. Showing the last confirmed cart; it will refresh when you reconnect.' : syncNotice}
+          </div>
+        )}
+
+        {attachedPlan && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-400/20 bg-brand-500/[0.07] px-4 py-2 text-xs text-brand-100">
+            <span className="flex items-start gap-2">
+              <Icon name="leaf" size={14} className="mt-px text-brand-300" />
+              <span>
+                {attachedPlan.source === 'group'
+                  ? 'Your cart holds an imported group order. It is locked until you reopen or abandon the group; preview and confirm it here as usual.'
+                  : `Cart follows a ${attachedPlan.label}: every dish must suit every diner${attachedPlan.label.includes('cap') ? ' and fit the cap' : ''}.`}
+              </span>
+            </span>
+            {attachedPlan.source === 'group' && attachedPlan.group_id && (
+              <a href={`/groups/${attachedPlan.group_id}`} className="rounded-lg border border-brand-400/40 px-2.5 py-1 font-medium hover:bg-brand-500/10">Open group</a>
+            )}
+            {attachedPlan.source === 'plan' && (
+              <button type="button" onClick={() => void leaveAttachedPlan()} className="rounded-lg border border-brand-400/40 px-2.5 py-1 font-medium hover:bg-brand-500/10">Leave plan</button>
+            )}
+          </div>
+        )}
+
+        <div ref={scrollRef} onScroll={onFeedScroll} className="min-h-0 flex-1 overflow-y-auto scroll-thin">
+          <MessageFeed
+            messages={messages}
+            expandedTrace={expandedTrace}
+            onToggleTrace={(id) => setExpandedTrace((prev) => ({ ...prev, [id]: !prev[id] }))}
+            onShowRestaurantText={(id) => void loadUntrustedDescription(id)}
+            endRef={endRef}
+            onRetry={lastUserText.current ? () => void sendMessage(lastUserText.current) : undefined}
+            welcome={
+              <WelcomeState
+                profile={profile}
+                onPrompt={(t) => void sendMessage(t)}
+                plannerEnabled={flags.planner === true}
+                onPlan={openPlanner}
+                usualLabel={usual && usual.is_open ? `Order my usual from ${usual.restaurant_name}` : null}
+                onUsual={() => void sendMessage('Order my usual')}
+              />
+            }
+            renderAfter={(id) => (planOpen && flags.planner && id === planAnchor ? (
+              <div className="mt-3">
+                <PlanCard
+                  key={planKey}
+                  initial={planInitial}
+                  proposal={planProposal}
+                  currentCart={cart}
+                  onClose={() => setPlanOpen(false)}
+                  onApplied={onPlanApplied}
+                  onNotice={addStatus}
+                  groupsEnabled={flags.groups === true}
+                />
+              </div>
+            ) : null)}
+          />
+        </div>
+
+        <div className="relative mx-auto w-full max-w-3xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-5">
+          {!atBottom && (
+            <button type="button" onClick={() => { setAtBottom(true); endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }}
+              className="absolute -top-10 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-ink-800 px-3 py-1.5 text-xs font-medium text-fg shadow-lift ring-1 ring-white/10 animate-fade">
+              <Icon name="down" size={14} />Latest
+            </button>
+          )}
+          {confirmReady && (
+            <div role="group" aria-label="Order confirmation" className="surface-raised mb-2 flex flex-wrap items-center gap-3 p-3 animate-rise">
+              <span className={`flex h-10 w-10 flex-none items-center justify-center rounded-xl ${agentState.previewRequiresHighValueAck ? 'bg-bad/10 text-bad' : 'bg-brand-500/10 text-brand-300'}`}>
+                <Icon name={agentState.previewRequiresHighValueAck ? 'alert' : 'receipt'} size={20} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-fg">
+                  {agentState.previewRequiresHighValueAck
+                    ? (agentState.highValueAskedInPriorTurn ? 'Final confirmation for a high-value order' : 'High-value order: review first')
+                    : 'Ready to place this order?'}
+                </p>
+                <p className="text-xs text-subtle">
+                  {agentState.previewRequiresHighValueAck && !agentState.highValueAskedInPriorTurn
+                    ? 'Orders above ₹2,000 need a second confirmation with the exact amount.'
+                    : 'Only this confirmation places the order, once. Changing the cart cancels it.'}
+                </p>
+              </div>
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <button type="button" onClick={() => void sendMessage('No')} className="btn btn-ghost h-10 px-3">Keep in cart</button>
+                <button
+                  type="button"
+                  onClick={() => void sendMessage(agentState.highValueAskedInPriorTurn ? `yes, confirm ₹${agentState.previewTotalInr}` : 'yes')}
+                  className="btn btn-primary h-10 flex-1 px-4 sm:flex-none"
+                >
+                  {agentState.previewRequiresHighValueAck && !agentState.highValueAskedInPriorTurn ? 'Review high-value order' : 'Confirm order'} · ₹{String(agentState.previewTotalInr)}
+                </button>
+              </div>
+            </div>
+          )}
+          {voice.voiceNotice && (
+            <p className="mb-2 flex items-center gap-2 rounded-xl bg-warn/10 px-3 py-2 text-[11px] text-warn"><Icon name="info" size={13} />{voice.voiceNotice}</p>
+          )}
+          <Composer
+            value={input}
+            onChange={setInput}
+            onSend={() => void sendMessage(input)}
+            sending={sending}
+            listening={voice.listening}
+            speakReplies={voice.speakReplies}
+            voiceInSupported={voice.voiceInSupported}
+            voiceOutSupported={voice.voiceOutSupported}
+            onToggleMic={voice.toggleVoiceInput}
+            onToggleSpeak={voice.toggleSpeakReplies}
+          />
+          <p className="mt-1.5 hidden text-center text-[11px] text-subtle sm:block">Genie always shows a preview and asks before placing an order. Orders are simulated.</p>
+        </div>
+      </section>
+    </main>
   );
 }

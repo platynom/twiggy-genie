@@ -19,9 +19,9 @@ const STATUS: Record<string, { mark: string; cls: string; sr: string }> = {
 export function WhyThisPanel({ evidence }: { evidence: PreviewEvidence }) {
   const s = evidence.search;
   return (
-    <details className="mt-1.5 w-full max-w-[85%] rounded-lg border border-slate-800 bg-slate-950/70 text-xs">
-      <summary className="cursor-pointer px-3 py-1.5 text-slate-300 hover:text-white">Why this?</summary>
-      <div className="space-y-2 border-t border-slate-800 px-3 py-2 text-slate-300">
+    <details className="group mt-2 w-full overflow-hidden rounded-xl border border-white/[0.06] bg-ink-950/60 text-xs">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 font-medium text-muted hover:text-fg"><span className="flex h-4 w-4 items-center justify-center rounded-full bg-brand-500/15 text-[10px] font-bold text-brand-300" aria-hidden>?</span>Why this?<span className="ml-auto text-[10px] text-subtle group-open:hidden">checks and search facts</span></summary>
+      <div className="space-y-2.5 border-t border-white/[0.05] px-3 py-2.5 leading-relaxed text-muted">
         <ul className="space-y-1" aria-label="Checks">
           {evidence.checks.map((c) => (
             <li key={c.id} className="flex gap-2">
@@ -65,9 +65,9 @@ export function AssistantSawPanel({ steps, withheld, onShowRestaurantText }: {
   const seen = Array.from(new Set(steps.flatMap((s) => s.model_input.match(/\bR\d{3}\b/g) ?? [])));
   const restaurantIds = Array.from(new Set([...flagged.keys(), ...seen])).slice(0, 6);
   return (
-    <details className="mt-1.5 w-full max-w-[85%] rounded-lg border border-slate-800 bg-slate-950/70 text-xs">
-      <summary className="cursor-pointer px-3 py-1.5 text-slate-300 hover:text-white">What the assistant saw</summary>
-      <div className="space-y-2 border-t border-slate-800 px-3 py-2 text-slate-300">
+    <details className="group mt-2 w-full overflow-hidden rounded-xl border border-white/[0.06] bg-ink-950/60 text-xs">
+      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-3 py-2 font-medium text-muted hover:text-fg"><span className="flex h-4 w-4 items-center justify-center rounded-full bg-sky-500/15 text-[10px] font-bold text-sky-300" aria-hidden>i</span>What the assistant saw<span className="ml-auto text-[10px] text-subtle group-open:hidden">exact tool text</span></summary>
+      <div className="space-y-2.5 border-t border-white/[0.05] px-3 py-2.5 leading-relaxed text-muted">
         <p>
           Restaurant descriptions: <span className="font-semibold text-emerald-300">withheld from the assistant</span>
           {policies.length ? ` (policy: ${policies.join(', ')})` : ''}. Below is the exact tool text a live model is given.
@@ -81,7 +81,7 @@ export function AssistantSawPanel({ steps, withheld, onShowRestaurantText }: {
           {steps.map((st) => (
             <li key={st.step}>
               <div className={st.ok ? 'text-emerald-300' : 'text-red-300'}>{st.step}. {TOOL_LABELS[st.tool] ?? st.tool}</div>
-              <pre className="mt-0.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-slate-900 p-1.5 text-[10px] text-slate-400">{st.model_input}</pre>
+              <pre className="mt-0.5 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-ink-900 p-2 text-[10px] text-muted scroll-thin">{st.model_input}</pre>
             </li>
           ))}
         </ol>
@@ -89,7 +89,7 @@ export function AssistantSawPanel({ steps, withheld, onShowRestaurantText }: {
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="text-slate-400">Restaurant&apos;s own text, sanitised (shown to you only, never to the assistant):</span>
             {restaurantIds.map((id) => (
-              <button key={id} type="button" onClick={() => onShowRestaurantText(id)} className="rounded border border-slate-700 px-1.5 py-0.5 hover:border-amber-400">
+              <button key={id} type="button" onClick={() => onShowRestaurantText(id)} className="rounded-md border border-white/10 px-2 py-0.5 hover:border-brand-400">
                 {id}
               </button>
             ))}
