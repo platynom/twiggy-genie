@@ -8,6 +8,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getDb } from '@/db/client';
 import { clearCart, currentCartVersion, viewCart } from '@/domain/cart';
 import { DomainError, jsonError } from '@/domain/errors';
+import { loadHardLimits, summarizeBudget } from '@/domain/spend-limit';
 import { requireAuth } from '@/lib/auth';
 
 export const runtime = 'nodejs';
@@ -29,10 +30,12 @@ export async function GET(req: NextRequest) {
     const result = await viewCart(cartCtx);
     // Conditional read for cross-client sync: unchanged carts answer 304 with no body.
     const version = await currentCartVersion(cartCtx, result);
+    // Additive field for the web cart meter, computed from the same rows that enforce the limits.
+    const budget = summarizeBudget(result.total_inr, await loadHardLimits(cartCtx), auth.profile.defaultBudget);
     const etag = `"${version}"`;
     const headers = { ETag: etag, 'Cache-Control': 'private, no-cache' };
     if (req.headers.get('if-none-match') === etag) return new NextResponse(null, { status: 304, headers });
-    return NextResponse.json({ ...result, cart_version: version }, { headers });
+    return NextResponse.json({ ...result, cart_version: version, budget }, { headers });
   } catch (err) {
     return jsonError(err);
   }

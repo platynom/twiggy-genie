@@ -9,8 +9,9 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { NavBar } from '@/components/NavBar';
-import { safeNextPath } from '@/lib/safe-next';
+import { nextQuery, safeNextPath } from '@/lib/safe-next';
+import { AuthShell, FormError, PasswordField } from '@/components/auth/AuthShell';
+import { AllergenPicker, DietPicker } from '@/components/auth/PreferencePickers';
 
 export default function SignupPage() {
   const router = useRouter();
@@ -61,126 +62,45 @@ export default function SignupPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <NavBar />
-      <main className="mx-auto max-w-lg px-4 py-10">
-        <h1 className="text-2xl font-bold text-white">Create account</h1>
-        <p className="mt-1 text-sm text-slate-400">
-          Your diet, allergens, and budget are enforced server-side across REST and MCP.
+    <AuthShell title="Create your account" subtitle="Tell us how you eat once. Genie and every connected assistant will respect it.">
+      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <FormError message={error} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block"><span className="label">Name</span>
+            <input required autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} className="field" />
+          </label>
+          <label className="block"><span className="label">City</span>
+            <select value={city} onChange={(e) => setCity(e.target.value)} className="field">
+              <option value="Bengaluru">Bengaluru</option>
+              <option value="Mumbai">Mumbai</option>
+              <option value="Delhi">Delhi</option>
+            </select>
+          </label>
+        </div>
+        <label className="block"><span className="label">Email</span>
+          <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className="field" />
+        </label>
+        <PasswordField label="Password (min 8 chars)" value={password} onChange={setPassword} autoComplete="new-password" minLength={8} />
+        <label className="block"><span className="label">Delivery address</span>
+          <input value={address} onChange={(e) => setAddress(e.target.value)} autoComplete="street-address" placeholder="12th Main, Indiranagar" className="field" />
+        </label>
+        <DietPicker value={diet} onChange={setDiet} />
+        <AllergenPicker text={allergensText} onChange={setAllergensText} />
+        <label className="block"><span className="label">Default budget (₹)</span>
+          <input type="number" min={50} required value={budget} onChange={(e) => setBudget(Number(e.target.value))} className="field" />
+          <span className="mt-1 block text-[11px] text-subtle">A guide Genie warns you about. Say &ldquo;under ₹400&rdquo; in chat for a hard limit.</span>
+        </label>
+        <button type="submit" disabled={loading} className="btn btn-primary mt-1 h-11 w-full">
+          {loading ? 'Creating account...' : 'Sign up'}
+        </button>
+        <p className="text-center text-sm text-muted">
+          Already have an account?{' '}
+          <Link href="/login"
+            // Switching between log in and sign up keeps the (validated) destination.
+            onClick={(e) => { e.preventDefault(); router.push(`/login${nextQuery(window.location.search)}`); }}
+            className="font-semibold text-brand-300 hover:underline">Log in</Link>
         </p>
-
-        <form
-          onSubmit={onSubmit}
-          className="mt-6 grid gap-4 rounded-xl border border-slate-800 bg-slate-900/70 p-6"
-        >
-          {error && (
-            <div className="rounded-lg border border-red-500/40 bg-red-950/50 px-3 py-2 text-sm text-red-200">
-              {error}
-            </div>
-          )}
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-slate-300">Name</span>
-              <input
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-amber-400"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-slate-300">City</span>
-              <select
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-amber-400"
-              >
-                <option value="Bengaluru">Bengaluru</option>
-                <option value="Mumbai">Mumbai</option>
-                <option value="Delhi">Delhi</option>
-              </select>
-            </label>
-          </div>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-slate-300">Email</span>
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-amber-400"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-slate-300">Password (min 8 chars)</span>
-            <input
-              type="password"
-              minLength={8}
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-amber-400"
-            />
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-slate-300">Delivery address</span>
-            <input
-              value={address}
-              onChange={(e) => setAddress(e.target.value)}
-              placeholder="12th Main, Indiranagar"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-amber-400"
-            />
-          </label>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-slate-300">Diet</span>
-              <select
-                value={diet}
-                onChange={(e) => setDiet(e.target.value as typeof diet)}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-amber-400"
-              >
-                <option value="veg">Veg</option>
-                <option value="jain">Jain</option>
-                <option value="eggetarian">Eggetarian</option>
-                <option value="nonveg">Non-veg</option>
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span className="text-slate-300">Default budget (₹)</span>
-              <input
-                type="number"
-                min={50}
-                required
-                value={budget}
-                onChange={(e) => setBudget(Number(e.target.value))}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-amber-400"
-              />
-            </label>
-          </div>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-slate-300">Allergens (comma-separated)</span>
-            <input
-              value={allergensText}
-              onChange={(e) => setAllergensText(e.target.value)}
-              placeholder="peanut, tree_nuts, dairy"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-amber-400"
-            />
-          </label>
-          <button
-            type="submit"
-            disabled={loading}
-            className="rounded-lg bg-amber-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
-          >
-            {loading ? 'Creating account...' : 'Sign up'}
-          </button>
-          <p className="text-center text-xs text-slate-400">
-            Already have an account?{' '}
-            <Link href="/login" className="text-amber-300 hover:underline">
-              Log in
-            </Link>
-          </p>
-        </form>
-      </main>
-    </div>
+      </form>
+    </AuthShell>
   );
 }

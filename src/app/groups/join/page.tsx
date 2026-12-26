@@ -7,9 +7,9 @@
  * Called by: invite links (/groups/join#t=...).
  */
 import Link from 'next/link';
+import { Icon } from '@/components/ui/Icon';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { NavBar } from '@/components/NavBar';
 
 interface Summary { group_id: string; host_alias: string; city: string; restaurant_name: string | null; planned_portions: number; joined_count: number; cap_inr: number | null; status: string }
 
@@ -76,27 +76,26 @@ export default function JoinGroupPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <NavBar />
-      <main className="mx-auto max-w-lg px-4 py-8 text-sm">
-        <h1 className="text-lg font-semibold text-white">Join a group order</h1>
-        {loading && <p className="mt-3 text-slate-400">Checking the invite…</p>}
-        {error && <p role="alert" className="mt-3 rounded-lg border border-red-500/40 bg-red-950/30 p-3 text-red-200">{error}</p>}
+      <main id="main" className="mx-auto max-w-lg px-4 py-12 text-sm text-slate-200">
+        <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-sky-500/10 text-sky-300 ring-1 ring-sky-400/30"><Icon name="users" size={24} /></span>
+        <h1 className="mt-4 font-display text-2xl font-bold text-fg">Join a group order</h1>
+        {loading && <p className="mt-3 flex items-center gap-2 text-muted" role="status"><span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />Checking the invite…</p>}
+        {error && <p role="alert" className="mt-4 flex items-start gap-2 rounded-xl border border-bad/30 bg-bad/10 p-3 text-bad"><Icon name="alert" size={16} className="mt-0.5" />{error}</p>}
         {summary && (
-          <div className="mt-3 rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <p><span className="font-semibold text-white">{summary.host_alias}</span> invited you to a group order in {summary.city}
-              {summary.restaurant_name ? <> from <span className="font-semibold text-white">{summary.restaurant_name}</span></> : null}.</p>
+          <div className="surface-raised mt-5 p-5 animate-rise">
+            <p><span className="font-semibold text-fg">{summary.host_alias}</span> invited you to a group order in {summary.city}
+              {summary.restaurant_name ? <> from <span className="font-semibold text-fg">{summary.restaurant_name}</span></> : null}.</p>
             <p className="mt-1 text-slate-400">{summary.joined_count} joined of {summary.planned_portions} planned{summary.cap_inr !== null ? ` · shared budget ₹${summary.cap_inr}` : ''}. Everyone shares one restaurant, and every dish must suit every diner.</p>
             <p className="mt-1 text-slate-400">Only the host can put the meal in their cart and place the order. Nobody else sees your address, email or what your restrictions are.</p>
             {!signedIn ? (
               <p className="mt-3">
-                <Link href="/login?next=/groups/join" className="font-semibold text-amber-300 hover:underline">Log in</Link> or{' '}
-                <Link href="/signup?next=/groups/join" className="font-semibold text-amber-300 hover:underline">sign up</Link> to join. This invite stays waiting in this browser for 30 minutes.
+                <Link href="/login?next=/groups/join" className="font-semibold text-brand-300 hover:underline">Log in</Link> or{' '}
+                <Link href="/signup?next=/groups/join" className="font-semibold text-brand-300 hover:underline">sign up</Link> to join. This invite stays waiting in this browser for 30 minutes.
               </p>
             ) : (
-              <form onSubmit={join} className="mt-3 space-y-2">
+              <form onSubmit={join} className="mt-5 space-y-4 border-t border-white/[0.06] pt-5">
                 <label className="flex flex-col gap-1">Display name for this group
-                  <input required maxLength={24} value={alias} onChange={(e) => setAlias(e.target.value)} className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" />
+                  <input required maxLength={24} value={alias} onChange={(e) => setAlias(e.target.value)} className="field mt-1" />
                 </label>
                 <label className="flex items-start gap-2">
                   <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} className="mt-0.5" />
@@ -106,16 +105,16 @@ export default function JoinGroupPage() {
                   <summary className="cursor-pointer text-slate-300">Stricter for this meal only (optional)</summary>
                   <div className="mt-2 grid grid-cols-2 gap-2">
                     <label className="flex flex-col gap-1">Diet
-                      <select value={extraDiet} onChange={(e) => setExtraDiet(e.target.value)} className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white">
+                      <select value={extraDiet} onChange={(e) => setExtraDiet(e.target.value)} className="field mt-1">
                         <option value="">As my profile</option><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option>
                       </select>
                     </label>
                     <label className="flex flex-col gap-1">Also avoid
-                      <input value={extraAllergens} onChange={(e) => setExtraAllergens(e.target.value)} placeholder="dairy, gluten" className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-white" />
+                      <input value={extraAllergens} onChange={(e) => setExtraAllergens(e.target.value)} placeholder="dairy, gluten" className="field mt-1" />
                     </label>
                   </div>
                 </details>
-                <button type="submit" disabled={joining || !consent || !alias.trim()} className="rounded-lg bg-amber-500 px-4 py-2 font-semibold text-slate-950 hover:bg-amber-400 disabled:opacity-60">
+                <button type="submit" disabled={joining || !consent || !alias.trim()} className="btn btn-primary h-11 w-full">
                   {joining ? 'Joining…' : 'Join group'}
                 </button>
               </form>
@@ -123,6 +122,5 @@ export default function JoinGroupPage() {
           </div>
         )}
       </main>
-    </div>
   );
 }
