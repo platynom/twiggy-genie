@@ -98,7 +98,9 @@ export function assertTotalWithinConstraints(row: CartConstraintsRow | null, tot
 }
 
 /** Re-checks every current cart line and the total against the attached constraints. */
-export async function assertCartMeetsConstraints(ctx: DomainContext, row: CartConstraintsRow | null): Promise<void> {
+export async function assertCartMeetsConstraints(
+  ctx: DomainContext, row: CartConstraintsRow | null, opts?: { skipTotal?: boolean },
+): Promise<void> {
   if (!row) return;
   const lines = await ctx.db
     .select({ item: cartItems, dish: dishes, restaurant: restaurants })
@@ -122,7 +124,8 @@ export async function assertCartMeetsConstraints(ctx: DomainContext, row: CartCo
         'Pick a dish that fits the plan, or ask the user whether to leave the meal plan on the Twiggy web page first.', 422);
     }
   }
-  assertTotalWithinConstraints(row, lines.reduce((s, l) => s + l.item.quantity * l.item.unitPriceInr, 0));
+  // addToCart passes skipTotal: it checks the plan cap together with the order limit (strictest binds).
+  if (!opts?.skipTotal) assertTotalWithinConstraints(row, lines.reduce((s, l) => s + l.item.quantity * l.item.unitPriceInr, 0));
 }
 
 /** Marker stored in order_previews.constraint_digest for approvals retired by a plan transition. */
@@ -134,7 +137,7 @@ export const RETIRED_DIGEST = 'retired';
  * digest, so place_order answers CART_MODIFIED; used and expired previews keep their own errors.
  * This holds even when identical lines and rules are re-applied or the cart returns to "no plan".
  */
-async function retireOutstandingPreviews(ctx: DomainContext): Promise<void> {
+export async function retireOutstandingPreviews(ctx: DomainContext): Promise<void> {
   await ctx.db.update(orderPreviews).set({ constraintDigest: RETIRED_DIGEST })
     .where(and(eq(orderPreviews.userId, ctx.userId), isNull(orderPreviews.usedAt)));
 }

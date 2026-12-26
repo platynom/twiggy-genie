@@ -20,6 +20,7 @@ import { normalizeAllergenList } from './allergens';
 import { currentCartVersion, viewCart, withCartTransaction, type CartView } from './cart';
 import { loadCartConstraints, setCartConstraints, clearCartConstraints, type CartConstraintsRow, type Diet, type DinerRule } from './cart-constraints';
 import { DomainError } from './errors';
+import { assertWithinHardLimits, loadHardLimits } from './spend-limit';
 import { isRestaurantOpen } from './eta';
 import { MAX_LINE_QTY, MAX_PORTIONS, planMeal, preferenceMessage, preferenceProblem, unverifiableAllergens, unverifiableMessage, suitsEveryDiner, validatePlanLines, type PlannerDish, type PlanResult } from './planner';
 import { loadPlanningCatalog, travelMinutesFor } from './planner-catalog';
@@ -570,6 +571,8 @@ export async function applyGroupToCart(ctx: DomainContext, groupId: string, inpu
       source: 'group', groupId, portions: p.portions_requested, capInr: g.group.capInr, diners: p.rules,
       cuisine: g.group.cuisine, maxSpice: g.group.maxSpice, maxEtaMinutes: g.group.maxEtaMinutes,
     });
+    // The host's own stated order limit still applies to the imported order (strictest binds).
+    assertWithinHardLimits(p.total_inr, await loadHardLimits(locked), 'Importing this group order', { changed: "Your cart hasn't been changed." });
     await locked.db.update(groups).set({ status: 'applied', appliedRevision: g.group.revision, updatedAt: now }).where(eq(groups.id, groupId));
     return { already: false };
   });

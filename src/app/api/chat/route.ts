@@ -25,6 +25,7 @@ import { proposePlan } from '@/domain/plan-service';
 import { MAX_PORTIONS, unverifiableMessage } from '@/domain/planner';
 import { createApiToken, extractBearerToken, requireAuth } from '@/lib/auth';
 import { checkRateLimit, rateLimitResponse } from '@/lib/rate-limit';
+import { applyStatedSpendLimit, loadSpendLimit } from '@/domain/spend-limit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -127,6 +128,18 @@ export async function POST(req: NextRequest) {
       state: retirePendingApproval(input.state as AgentSessionState), traces: [],
     }].map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
     return new Response(body, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform' } });
+  }
+
+  // A limit stated in this message is stored on the server BEFORE Genie runs, so it holds even if the
+  // edit that came with it is rejected, and it binds the web cart, REST and MCP clients alike. The
+  // limit Genie sees always comes from the server; a value echoed back by the browser is ignored.
+  const userCtx = { db, userId: auth.user.id, profile: auth.profile };
+  try {
+    await applyStatedSpendLimit(userCtx, input.message);
+    const stored = await loadSpendLimit(db, auth.user.id);
+    enrichedState.spendCapInr = stored?.maxTotalInr ?? null;
+  } catch (err) {
+    return jsonError(err);
   }
 
   const bearer = extractBearerToken(req);

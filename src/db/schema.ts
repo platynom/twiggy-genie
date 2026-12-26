@@ -198,6 +198,21 @@ export const cartConstraints = pgTable('cart_constraints', {
 });
 
 /**
+ * An explicit spending limit the user stated for the current order ("keep it under ₹400").
+ * Independent of cart_constraints so removing one never removes the other. One row per user;
+ * enforced by every cart edit, preview_order and place_order; removed by an explicit "remove the
+ * limit" or by a successful order. The profile's default budget stays a guide, never a limit.
+ */
+export const spendLimits = pgTable('spend_limits', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  maxTotalInr: integer('max_total_inr').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
  * Shared-link group order drafts. The group never owns a cart or an order: the host imports a
  * frozen revision into the host's own cart (with group cart_constraints) and checks out as usual.
  * Status: open -> frozen -> applied -> ordered; reopen goes back to open; abandoned/expired end it.

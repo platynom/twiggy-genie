@@ -15,7 +15,8 @@ import {
   orders,
   restaurants,
 } from '@/db/schema';
-import { assertWithinSpendCap, computeCartHash, withCartTransaction } from './cart';
+import { computeCartHash, withCartTransaction } from './cart';
+import { assertWithinHardLimits, clearSpendLimit, loadHardLimits } from './spend-limit';
 import { assertCartMeetsConstraints, clearCartConstraints, constraintDigest, loadCartConstraints } from './cart-constraints';
 import { DomainError } from './errors';
 import { assertGroupCartStillValid, markGroupOrdered } from './groups';
@@ -80,7 +81,8 @@ async function placeFromLockedCart(ctx: DomainContext, input: PlaceOrderInput): 
     );
   }
   // Like the high-value check, this runs before the id is consumed so it stays usable.
-  assertWithinSpendCap(pre.totalInr, input.max_total_inr, 'Placing this order');
+  // Revalidated at placement against the limits as they are NOW, not as they were at preview time.
+  assertWithinHardLimits(pre.totalInr, await loadHardLimits(ctx, input.max_total_inr), 'Placing this order', { changed: 'No order was placed.' });
   if (pre.requiresHighValueAck && input.high_value_ack !== true) {
     throw new DomainError(
       'HIGH_VALUE_ACK_REQUIRED',
@@ -252,6 +254,8 @@ async function placeFromLockedCart(ctx: DomainContext, input: PlaceOrderInput): 
   // The plan is fulfilled by this order; later carts start unrestricted (beyond the profile).
   if (constraints?.source === 'group' && constraints.groupId) await markGroupOrdered(ctx.db, constraints.groupId, orderId, now);
   if (constraints) await clearCartConstraints(ctx);
+  // The stated order limit belonged to this order: the next, unrelated order starts without it.
+  await clearSpendLimit(ctx);
 
   return buildOrderSummary({
     orderId,

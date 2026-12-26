@@ -14,6 +14,7 @@ import {
   type CartConstraintsRow, type Diet, type DinerRule,
 } from './cart-constraints';
 import { DomainError } from './errors';
+import { assertWithinHardLimits, loadHardLimits } from './spend-limit';
 import { MAX_LINE_QTY, planMeal, validatePlanLines, type PlanRequest, type PlanResult } from './planner';
 import { loadPlanningCatalog } from './planner-catalog';
 import { getNow, type DomainContext } from './types';
@@ -175,6 +176,8 @@ export async function applyPlan(ctx: DomainContext, input: ApplyInput): Promise<
     await assertCartMeetsConstraints(locked, constraints);
 
     const after = await viewCart(locked);
+    // A stated order limit stays in force under a plan: the strictest of the two binds.
+    assertWithinHardLimits(after.total_inr, await loadHardLimits(locked), 'Applying this plan', { changed: "Your cart hasn't been changed." });
     const names = new Map([...before.items, ...after.items].map((i) => [i.dish_id, i.dish_name]));
     const ids = new Set([...before.items, ...after.items].map((i) => i.dish_id));
     const beforeQty = new Map(before.items.map((i) => [i.dish_id, i.quantity]));

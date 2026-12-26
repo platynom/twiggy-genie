@@ -7,7 +7,8 @@
 import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { cartItems, carts, dishes, orderPreviews, restaurants } from '@/db/schema';
-import { assertWithinSpendCap, computeCartHash, withCartTransaction } from './cart';
+import { computeCartHash, withCartTransaction } from './cart';
+import { assertWithinHardLimits, loadHardLimits } from './spend-limit';
 import { assertCartMeetsConstraints, constraintDigest, loadCartConstraints } from './cart-constraints';
 import { DomainError } from './errors';
 import { assertGroupCartStillValid } from './groups';
@@ -182,7 +183,8 @@ async function createPreview(
   );
 
   // A user-stated cap is a hard limit: no confirmation id is issued for a cart over it.
-  assertWithinSpendCap(total, opts?.maxTotalInr, 'This cart');
+  // Every applicable hard limit (stored order limit, plan/group cap, per-call cap): strictest binds.
+  assertWithinHardLimits(total, await loadHardLimits(ctx, opts?.maxTotalInr), 'This cart', { changed: 'No confirmation was issued.' });
 
   const withinBudget = total <= ctx.profile.defaultBudget;
   const over2000 = total > HIGH_VALUE_ORDER_THRESHOLD_INR;
