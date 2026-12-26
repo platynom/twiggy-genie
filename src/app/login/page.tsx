@@ -9,7 +9,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { safeNextPath } from '@/lib/safe-next';
+import { nextQuery, safeNextPath } from '@/lib/safe-next';
 import { AuthShell, FormError, PasswordField } from '@/components/auth/AuthShell';
 
 export default function LoginPage() {
@@ -55,7 +55,10 @@ export default function LoginPage() {
         </button>
         <p className="text-center text-sm text-muted">
           New here?{' '}
-          <Link href="/signup" className="font-semibold text-brand-300 hover:underline">Create an account</Link>
+          <Link href="/signup"
+            // Switching between log in and sign up keeps the (validated) destination.
+            onClick={(e) => { e.preventDefault(); router.push(`/signup${nextQuery(window.location.search)}`); }}
+            className="font-semibold text-brand-300 hover:underline">Create an account</Link>
         </p>
       </form>
     </AuthShell>

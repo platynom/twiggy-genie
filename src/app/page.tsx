@@ -7,21 +7,12 @@
 import Link from 'next/link';
 import { currentUser } from '@/components/SiteHeader';
 import { HeroComposer } from '@/components/home/HeroComposer';
+import { IntentLink } from '@/components/home/IntentLink';
 import { CATALOG_CUISINES, CuisineArt } from '@/components/home/CuisineArt';
 import { GenieAvatar } from '@/components/brand/Brand';
 import { Icon, type IconName } from '@/components/ui/Icon';
 import { isEnabled } from '@/lib/flags';
 
-const CUISINE_PROMPTS: Record<string, string> = {
-  'South Indian': 'Show me South Indian places near me',
-  'North Indian': 'Find North Indian food for dinner',
-  Biryani: 'Find a good biryani within my budget',
-  Chinese: 'Show me Chinese restaurants',
-  'Street Food': 'Show me street food options',
-  Healthy: 'Find something healthy and light',
-  Seafood: 'Show me seafood restaurants',
-  Desserts: 'Find desserts near me',
-};
 
 export default async function HomePage() {
   const user = await currentUser();
@@ -29,10 +20,10 @@ export default async function HomePage() {
   const groups = isEnabled('groups');
   const firstName = user?.name.split(/\s+/)[0];
 
-  const features: Array<{ icon: IconName; title: string; body: string; href?: string; cta?: string }> = [
+  const features: Array<{ icon: IconName; title: string; body: string; href?: string; plan?: boolean; cta?: string }> = [
     { icon: 'leaf', title: 'Your diet, enforced', body: 'Veg, Jain, eggetarian and allergies are checked by the server on every add, preview and order, not just suggested.' },
     { icon: 'wallet', title: 'Budget-aware', body: 'Say "under ₹400" and Genie holds you to it; your default budget is a warning, an explicit cap is a hard limit.' },
-    ...(planner ? [{ icon: 'plan' as IconName, title: 'Meal planner', body: 'Plan for a group in one sentence: portions, a total cap and everyone’s restrictions, with cheaper and faster alternatives.', href: user ? '/chat?plan=1' : '/signup', cta: 'Plan a meal' }] : []),
+    ...(planner ? [{ icon: 'plan' as IconName, title: 'Meal planner', body: 'Plan for a group in one sentence: portions, a total cap and everyone’s restrictions, with cheaper and faster alternatives.', plan: true, cta: 'Plan a meal' }] : []),
     ...(groups ? [{ icon: 'users' as IconName, title: 'Group orders', body: 'Share a link, let friends add requests and restrictions, then approve one version and import it into your cart.' }] : []),
     { icon: 'info', title: 'Explains itself', body: '“Why this?” shows the checks and search facts behind a preview; “What the assistant saw” shows the exact tool text.' },
     { icon: 'plug', title: 'Works in your assistant', body: 'The same cart and guardrails are available to Claude, Cursor or any MCP client through the /mcp endpoint.', href: '/connect', cta: 'Connect a client' },
@@ -93,14 +84,14 @@ export default async function HomePage() {
         </div>
         <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:gap-4">
           {CATALOG_CUISINES.map((c) => (
-            <Link key={c} href={user ? `/chat?q=${encodeURIComponent(CUISINE_PROMPTS[c])}` : '/signup'}
+            <IntentLink key={c} intent={{ kind: 'cuisine', cuisine: c }} signedIn={!!user}
               className="group relative overflow-hidden rounded-2xl ring-1 ring-white/[0.07] transition hover:-translate-y-0.5 hover:ring-brand-400/50">
               <CuisineArt cuisine={c} className="aspect-[4/3] w-full transition duration-300 group-hover:scale-[1.04]" />
               <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-ink-950/95 via-ink-950/60 to-transparent px-3.5 pb-3 pt-8">
                 <span className="font-display text-[15px] font-bold text-fg">{c}</span>
                 <Icon name="arrow" size={16} className="text-brand-300 opacity-0 transition group-hover:opacity-100" />
               </div>
-            </Link>
+            </IntentLink>
           ))}
         </div>
       </section>
@@ -115,6 +106,7 @@ export default async function HomePage() {
               <h3 className="mt-4 text-base font-bold text-fg">{f.title}</h3>
               <p className="mt-1.5 flex-1 text-sm leading-relaxed text-muted">{f.body}</p>
               {f.href && <Link href={f.href} className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-brand-300 hover:text-brand-200">{f.cta}<Icon name="chevron" size={15} /></Link>}
+              {f.plan && <IntentLink intent={{ kind: 'plan' }} signedIn={!!user} className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-brand-300 hover:text-brand-200">{f.cta}<Icon name="chevron" size={15} /></IntentLink>}
             </div>
           ))}
         </div>

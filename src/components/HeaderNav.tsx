@@ -6,6 +6,7 @@
  *      Log in / Sign up. Nothing else changes about authentication (same /api/auth/logout call).
  * Called by: SiteHeader.
  */
+import { clearPendingIntent } from '@/lib/pending-intent';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -30,6 +31,7 @@ export function HeaderNav({ user, plannerEnabled }: { user: HeaderUser | null; p
   }, [open]);
 
   async function logout() {
+    clearPendingIntent(); // a home-page choice never carries over to whoever signs in next
     await fetch('/api/auth/logout', { method: 'POST' });
     setOpen(false);
     router.push('/login');

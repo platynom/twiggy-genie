@@ -6,8 +6,9 @@
  * Called by: home page category grid.
  */
 
-export const CATALOG_CUISINES = ['South Indian', 'North Indian', 'Biryani', 'Chinese', 'Street Food', 'Healthy', 'Seafood', 'Desserts'] as const;
-export type Cuisine = (typeof CATALOG_CUISINES)[number];
+import { CATALOG_CUISINES, type Cuisine } from './cuisines';
+
+export { CATALOG_CUISINES, type Cuisine };
 
 const PALETTE: Record<Cuisine, [string, string]> = {
   'South Indian': ['#3b2a12', '#d9a441'],

@@ -9,7 +9,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
-import { safeNextPath } from '@/lib/safe-next';
+import { nextQuery, safeNextPath } from '@/lib/safe-next';
 import { AuthShell, FormError, PasswordField } from '@/components/auth/AuthShell';
 import { AllergenPicker, DietPicker } from '@/components/auth/PreferencePickers';
 
@@ -95,7 +95,10 @@ export default function SignupPage() {
         </button>
         <p className="text-center text-sm text-muted">
           Already have an account?{' '}
-          <Link href="/login" className="font-semibold text-brand-300 hover:underline">Log in</Link>
+          <Link href="/login"
+            // Switching between log in and sign up keeps the (validated) destination.
+            onClick={(e) => { e.preventDefault(); router.push(`/login${nextQuery(window.location.search)}`); }}
+            className="font-semibold text-brand-300 hover:underline">Log in</Link>
         </p>
       </form>
     </AuthShell>

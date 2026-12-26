@@ -26,7 +26,7 @@ import { useCartSync } from '@/components/chat/useCartSync';
 import { useVoice } from '@/components/chat/useVoice';
 import { Composer } from '@/components/chat/Composer';
 import { WelcomeState, type ProfileSummary } from '@/components/chat/WelcomeState';
-import { PENDING_PROMPT_KEY } from '@/components/home/HeroComposer';
+import { CUISINE_PROMPTS, intentMessage, isCuisine, takePendingIntent } from '@/lib/pending-intent';
 import { GenieAvatar } from '@/components/brand/Brand';
 import { Icon } from '@/components/ui/Icon';
 
@@ -192,14 +192,29 @@ export default function ChatPage() {
       if (!r.ok) return;
       const f = (await r.json()) as Record<string, boolean>;
       setFlags(f);
-      // Entry points from the header and home page: ?plan=1 opens the planner, ?q= or a request kept
-      // from the home page (sessionStorage, this tab only) is sent once. Sending never places an order.
+      // Entry points, each used at most once (the ref guards React Strict Mode's double effect; the
+      // URL is replaced and the stored intent removed, so refresh/back never repeat it):
+      //  - ?plan=1 opens the planner when the flag is on;
+      //  - ?cuisine=<one of the catalog's eight> sends that card's fixed discovery request;
+      //  - a home-page intent kept across sign-in (src/lib/pending-intent.ts) does the same.
+      // Arbitrary text in the URL is never sent. Restoring an intent only searches or opens the
+      // planner; it never edits the cart, the profile or a limit, and never confirms an order.
+      if (pendingSent.current) return;
+      pendingSent.current = true;
       const params = new URLSearchParams(window.location.search);
-      if (params.get('plan') === '1' && f.planner) openPlanner();
-      let pending = params.get('q');
-      try { pending = pending ?? sessionStorage.getItem(PENDING_PROMPT_KEY); sessionStorage.removeItem(PENDING_PROMPT_KEY); } catch { /* storage unavailable */ }
-      if (params.has('q') || params.has('plan')) window.history.replaceState(null, '', '/chat');
-      if (pending && !pendingSent.current) { pendingSent.current = true; void sendMessage(pending.slice(0, 500)); }
+      const urlCuisine = params.get('cuisine');
+      const stored = takePendingIntent();
+      if (window.location.search) window.history.replaceState(null, '', '/chat');
+      const intent = params.get('plan') === '1' ? { kind: 'plan' as const }
+        : isCuisine(urlCuisine) ? { kind: 'cuisine' as const, cuisine: urlCuisine } : stored;
+      if (!intent) return;
+      if (intent.kind === 'plan') {
+        if (f.planner) openPlanner();
+        else addStatus('The meal planner is switched off right now. You can still ask Genie for a meal.');
+        return;
+      }
+      const message = intentMessage(intent);
+      if (message) void sendMessage(intent.kind === 'cuisine' ? CUISINE_PROMPTS[intent.cuisine] : message);
     }).catch(() => undefined);
     void refreshSidebars();
     return () => streamRef.current?.close();

@@ -3,15 +3,15 @@
 /**
  * What: The home page's conversational input and example requests.
  * Why: Typing here opens the real chat with the request. Signed-out visitors go through log in;
- *      the request waits in sessionStorage (this tab only) and /chat sends it after sign-in.
+ *      the request waits in sessionStorage (this tab only, src/lib/pending-intent.ts) and /chat sends it after sign-in.
  *      Sending a request never places an order: checkout always needs a preview and confirmation.
  * Called by: src/app/page.tsx.
  */
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
 import { Icon } from '../ui/Icon';
+import { savePendingIntent } from '@/lib/pending-intent';
 
-export const PENDING_PROMPT_KEY = 'tg-pending-prompt';
 
 const EXAMPLES = [
   'Vegetarian dinner under ₹400',
@@ -28,7 +28,8 @@ export function HeroComposer({ signedIn }: { signedIn: boolean }) {
   function go(prompt: string) {
     const q = prompt.trim();
     if (!q) return;
-    try { sessionStorage.setItem(PENDING_PROMPT_KEY, q); } catch { /* storage can be unavailable */ }
+    // The visitor's own typed request is kept as a typed intent and sent once by /chat.
+    savePendingIntent({ kind: 'prompt', text: q });
     router.push(signedIn ? '/chat' : '/login?next=/chat');
   }
 
