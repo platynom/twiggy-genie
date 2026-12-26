@@ -217,3 +217,22 @@ describe('negative dietary clauses and vegan', () => {
     expect(r.extraDiners).toEqual([]);
   });
 });
+
+describe('a restricted diner is not the headcount (fix pass, 26 Dec)', () => {
+  it.each([
+    ['Plan a vegetarian dinner for four under ₹1,600 total. One person cannot have dairy.', 4],
+    ['Plan a vegetarian dinner for four under ₹1,600 total.\nOne person cannot have dairy.', 4],
+    ['plan dinner for 6, one person can\'t eat peanuts', 6],
+    ['Plan a meal for 3 people, one person is jain', 3],
+    ['Plan dinner for 4 people under ₹1600, one diner cannot have dairy', 4],
+    ['plan dinner for 1 person', 1],
+    ['plan a meal for 5 log hai, ek jain', 5],
+  ])('%s → %i portions', (msg, n) => {
+    expect(parsePlanRequest(msg)?.portions).toBe(n);
+  });
+  it('the no-dairy diner and the vegetarian rule are both kept', () => {
+    const p = parsePlanRequest('Plan a vegetarian dinner for four under ₹1,600 total. One person cannot have dairy.')!;
+    expect(p.capInr).toBe(1600);
+    expect(p.extraDiners).toEqual(expect.arrayContaining([{ diet: 'veg', allergens: [] }, expect.objectContaining({ allergens: ['dairy'] })]));
+  });
+});

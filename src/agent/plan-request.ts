@@ -37,6 +37,7 @@ const GROUP_PATTERNS = [
   new RegExp(String.raw`\b(?:meal|dinner|lunch|food|khana)\s+for\s+${COUNT}\b`, 'i'),
   new RegExp(String.raw`\bfor\s+${COUNT}\s+(?:of us|people|persons|diners|guests)\b`, 'i'),
 ];
+const RESTRICTION_AFTER = /^\s+(?:here\s+)?(?:can(?:not|'t|\s+not)|could(?:n't|\s+not)|is|isn't|has|have|doesn't|does\s+not|don't|do\s+not|must|should|won't|will\s+not|eats?|avoids?|needs?)\b/i;
 const PLAN_WORDS = /\b(plan (?:a |the |my )?(?:meal|dinner|lunch|order)|meal plan|group (?:meal|order|dinner))\b/i;
 // Messages that are clearly something else even if a number of people appears.
 const NOT_PLAN = /\b(track|cancel|status|where is my order|order id)\b/i;
@@ -188,9 +189,14 @@ export function parsePlanRequest(message: string): ParsedPlanRequest | null {
   if (!looksLikePlanRequest(message)) return null;
   const text = message.toLowerCase().replace(/[\u2018\u2019\u02bc]/g, "'");
   let portions: number | null = null;
-  for (const p of GROUP_PATTERNS) {
-    const m = p.exec(text);
-    if (m) { portions = toCount(m[1]); break; }
+  // "One person cannot have dairy" describes a diner's restriction, not the group size: a count that is
+  // followed by a restriction verb is skipped, so "dinner for four ... one person cannot have dairy" is 4.
+  search: for (const p of GROUP_PATTERNS) {
+    for (const m of text.matchAll(new RegExp(p.source, 'gi'))) {
+      if (RESTRICTION_AFTER.test(text.slice(m.index! + m[0].length, m.index! + m[0].length + 24))) continue;
+      portions = toCount(m[1]);
+      break search;
+    }
   }
   const cap = parseSpendCap(message);
 
