@@ -16,10 +16,14 @@ import type {
   ChatMsg,
   OrderSummaryView,
   SafetyReceipt,
+  PreviewEvidence,
+  AssistantSawStep,
   TraceEntry,
   UntrustedDescriptionView,
   UsualSuggestionView,
 } from '@/components/chat/types';
+import { PlanCard, type ApplyResult, type PlanFormValue, type ProposeResponse } from '@/components/chat/PlanCard';
+import { useCartSync } from '@/components/chat/useCartSync';
 import { useVoice } from '@/components/chat/useVoice';
 
 export default function ChatPage() {
@@ -41,6 +45,15 @@ export default function ChatPage() {
   const [expandedTrace, setExpandedTrace] = useState<Record<string, boolean>>({});
   const [untrustedDesc, setUntrustedDesc] = useState<UntrustedDescriptionView | null>(null);
   const [profileLabel, setProfileLabel] = useState('');
+  const [flags, setFlags] = useState<Record<string, boolean>>({});
+  const [syncNotice, setSyncNotice] = useState('');
+  const [offline, setOffline] = useState(false);
+  const watchedOrderRef = useRef<string | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [planInitial, setPlanInitial] = useState<PlanFormValue>({ portions: null, cap_inr: null, extra_diners: [] });
+  const [planProposal, setPlanProposal] = useState<ProposeResponse | null>(null);
+  const [planKey, setPlanKey] = useState(0);
+  const [attachedPlan, setAttachedPlan] = useState<{ label: string; source: string; group_id?: string | null } | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<EventSource | null>(null);
   const voice = useVoice((transcript) =>
@@ -69,7 +82,15 @@ export default function ChatPage() {
         }`,
       );
     }
-    if (cRes.ok) setCart((await cRes.json()) as CartView);
+    if (cRes.ok) {
+      const body = (await cRes.json()) as CartView & { cart_version?: string };
+      setCart(body);
+      // Our own refresh (mount or after a Genie turn) is not an "elsewhere" change.
+      if (body.cart_version) cartSync.current?.acknowledge(body.cart_version);
+    }
+    void fetch('/api/plan/attached').then(async (r) => {
+      if (r.ok) setAttachedPlan(((await r.json()) as { attached_plan: { label: string; source: string; group_id: string | null } | null }).attached_plan);
+    }).catch(() => undefined);
     if (oRes.ok) {
       const oj = (await oRes.json()) as { orders: OrderSummaryView[] };
       setOrders(oj.orders ?? []);
@@ -80,7 +101,72 @@ export default function ChatPage() {
     }
   }
 
+  // Cross-client continuity: the same server cart may be edited from Claude, Cursor or another tab.
+  const cartSync = useCartSync({
+    enabled: flags.cartSync === true,
+    paused: sending,
+    onOnlineChange: (online) => setOffline(!online),
+    onUnauthorized: () => router.push('/login'),
+    onChange: (snapshot, origin) => {
+      const next = snapshot.body as CartView;
+      const hadItems = (cart?.items.length ?? 0) > 0;
+      setCart(next);
+      if (origin !== 'external') return;
+      // A preview or approval shown here no longer matches the cart: retire it. Never carry a
+      // "yes" across clients; Genie needs a fresh visible preview before it accepts one.
+      setAgentState((prev) => ({
+        ...prev,
+        previewConfirmationId: null,
+        previewShownInPriorTurn: false,
+        previewRequiresHighValueAck: false,
+        highValueAskedInPriorTurn: false,
+        previewTotalInr: null,
+        pendingAlternative: undefined,
+      }));
+      setSyncNotice('Cart updated elsewhere. Any earlier preview here was cleared.');
+      if (hadItems && next.items.length === 0) void refreshOrdersAfterExternalCheckout();
+    },
+  });
+
+  function retirePreview() {
+    setAgentState((prev) => ({
+      ...prev, previewConfirmationId: null, previewShownInPriorTurn: false, previewRequiresHighValueAck: false,
+      highValueAskedInPriorTurn: false, previewTotalInr: null, pendingAlternative: undefined,
+    }));
+  }
+
+  function addStatus(content: string) {
+    setMessages((prev) => [...prev, { id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, role: 'status', content }]);
+  }
+
+  function onPlanApplied(result: ApplyResult) {
+    setCart(result.cart);
+    cartSync.current?.acknowledge(result.cart_version);
+    setAttachedPlan({ label: result.attached_plan.label, source: 'plan' });
+    setPlanProposal(null);
+    retirePreview(); // any earlier preview is for a different cart
+  }
+
+  async function leaveAttachedPlan() {
+    const res = await fetch('/api/plan/attached', { method: 'DELETE' });
+    const body = (await res.json().catch(() => ({}))) as { message?: string; next_step?: string };
+    if (!res.ok) { addStatus(`Could not leave the plan: ${[body.message, body.next_step].filter(Boolean).join(' ')}`); return; }
+    setAttachedPlan(null);
+    retirePreview();
+    addStatus('Web action: left the meal plan. Your cart is unchanged; its plan restrictions are removed, so any earlier preview must be redone.');
+  }
+
+  async function refreshOrdersAfterExternalCheckout() {
+    const res = await fetch('/api/orders');
+    if (!res.ok) return;
+    const { orders: list } = (await res.json()) as { orders: OrderSummaryView[] };
+    setOrders(list ?? []);
+    const active = (list ?? []).find((o) => !['DELIVERED', 'CANCELLED'].includes(o.status));
+    if (active && watchedOrderRef.current !== active.order_id) subscribeOrderStream(active.order_id);
+  }
+
   useEffect(() => {
+    void fetch('/api/flags').then(async (r) => (r.ok ? setFlags(await r.json()) : undefined)).catch(() => undefined);
     void refreshSidebars();
     return () => streamRef.current?.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -91,6 +177,8 @@ export default function ChatPage() {
   }, [messages]);
 
   function subscribeOrderStream(orderId: string) {
+    if (watchedOrderRef.current === orderId && streamRef.current?.readyState !== EventSource.CLOSED) return;
+    watchedOrderRef.current = orderId;
     streamRef.current?.close();
     const es = new EventSource(`/api/orders/${orderId}/stream`);
     streamRef.current = es;
@@ -154,6 +242,7 @@ export default function ChatPage() {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
     setSending(true);
+    setSyncNotice('');
     setAgentState({}); // Hide the previous approval action, including on a failed request.
     setInput('');
 
@@ -205,7 +294,12 @@ export default function ChatPage() {
             entry?: TraceEntry;
             text?: string;
             cart?: CartView;
-            preview?: { safety_receipt?: SafetyReceipt };
+            preview?: { safety_receipt?: SafetyReceipt; restaurant_id?: string };
+            evidence?: PreviewEvidence | null;
+            assistant_saw?: AssistantSawStep[] | null;
+            withheld_description_flags?: Array<{ id: string; flags: string[] }>;
+            proposal?: ProposeResponse;
+            prefill?: PlanFormValue;
             order?: OrderSummaryView;
             reply?: string;
             provider?: string;
@@ -222,7 +316,22 @@ export default function ChatPage() {
             setCart(payload.cart);
           } else if (payload.type === 'preview_shown' && payload.preview?.safety_receipt) {
             const receipt = payload.preview.safety_receipt;
-            setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, receipt } : m)));
+            const evidence = payload.evidence ?? null;
+            const assistantSaw = payload.assistant_saw ?? null;
+            const withheldFlags = payload.withheld_description_flags ?? [];
+            setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, receipt, evidence, assistantSaw, withheldFlags } : m)));
+          } else if (payload.type === 'plan_proposed' && payload.proposal) {
+            setPlanInitial({ ...payload.proposal.request });
+            setPlanProposal(payload.proposal);
+            setPlanKey((k) => k + 1);
+            setPlanOpen(true);
+            retirePreview(); // planning is an intervening request: no earlier Confirm button stays live
+          } else if (payload.type === 'plan_form' && payload.prefill) {
+            setPlanInitial(payload.prefill);
+            setPlanProposal(null);
+            setPlanKey((k) => k + 1);
+            setPlanOpen(true);
+            retirePreview(); // planning is an intervening request: no earlier Confirm button stays live
           } else if (payload.type === 'order_placed' && payload.order?.order_id) {
             subscribeOrderStream(payload.order.order_id);
           } else if (payload.type === 'text_delta' && payload.text) {
@@ -281,6 +390,11 @@ export default function ChatPage() {
               <p className="text-xs text-amber-300">{profileLabel || 'Loading profile...'}</p>
             </div>
             <div className="flex flex-wrap gap-1.5 text-xs">
+              {flags.planner && (
+                <button type="button" onClick={() => { retirePreview(); setPlanProposal(null); setPlanKey((k) => k + 1); setPlanOpen(true); }} className="rounded-full border border-sky-500/50 bg-sky-950/40 px-2.5 py-1 text-sky-200 hover:border-sky-300">
+                  Plan a meal
+                </button>
+              )}
               {usual && usual.is_open && (
                 <button type="button" onClick={() => void sendMessage('Order my usual')} className="rounded-full border border-emerald-500/50 bg-emerald-950/50 px-2.5 py-1 text-emerald-200 hover:border-emerald-400">
                   Your usual from {usual.restaurant_name}?
@@ -298,10 +412,33 @@ export default function ChatPage() {
             </div>
           </div>
 
+          {(syncNotice || offline) && (
+            <div role="status" aria-live="polite" className="border-b border-sky-500/30 bg-sky-950/40 px-4 py-1.5 text-xs text-sky-200">
+              {offline ? 'Offline. Showing the last confirmed cart; it will refresh when you reconnect.' : syncNotice}
+            </div>
+          )}
+
+          {attachedPlan && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-950/20 px-4 py-1.5 text-xs text-amber-100">
+              <span>
+                {attachedPlan.source === 'group'
+                  ? 'Your cart holds an imported group order. It is locked until you reopen or abandon the group; preview and confirm it here as usual.'
+                  : `Cart follows a ${attachedPlan.label}: every dish must suit every diner${attachedPlan.label.includes('cap') ? ' and fit the cap' : ''}.`}
+              </span>
+              {attachedPlan.source === 'group' && attachedPlan.group_id && (
+                <a href={`/groups/${attachedPlan.group_id}`} className="rounded border border-amber-400/60 px-2 py-0.5 hover:bg-amber-900/40">Open group</a>
+              )}
+              {attachedPlan.source === 'plan' && (
+                <button type="button" onClick={() => void leaveAttachedPlan()} className="rounded border border-amber-400/60 px-2 py-0.5 hover:bg-amber-900/40">Leave plan</button>
+              )}
+            </div>
+          )}
+
           <MessageFeed
             messages={messages}
             expandedTrace={expandedTrace}
             onToggleTrace={(id) => setExpandedTrace((prev) => ({ ...prev, [id]: !prev[id] }))}
+            onShowRestaurantText={(id) => void loadUntrustedDescription(id)}
             endRef={endRef}
           />
 
@@ -320,6 +457,19 @@ export default function ChatPage() {
                 Keep in cart
               </button>
             </div>
+          )}
+
+          {planOpen && flags.planner && (
+            <PlanCard
+              key={planKey}
+              initial={planInitial}
+              proposal={planProposal}
+              currentCart={cart}
+              onClose={() => setPlanOpen(false)}
+              onApplied={onPlanApplied}
+              onNotice={addStatus}
+              groupsEnabled={flags.groups === true}
+            />
           )}
 
           {voice.voiceNotice && (

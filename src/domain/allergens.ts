@@ -223,6 +223,14 @@ export function normalizeAllergenList(items: string[]): string[] {
   return Array.from(seen).sort();
 }
 
+/**
+ * True only for allergens the catalog records on dishes (the 7 canonical ones). A recognised
+ * secondary allergen (sesame, fish) is never listed on any dish, so "not listed" proves nothing.
+ */
+export function isCatalogCheckable(token: string): boolean {
+  return (CANONICAL_ALLERGENS as readonly string[]).includes(token);
+}
+
 /** True for the 7 canonical allergens plus the recognised secondary ones (sesame, fish). */
 export function isRecognizedAllergen(token: string): boolean {
   return (CANONICAL_ALLERGENS as readonly string[]).includes(token) || SECONDARY_ALLERGENS.has(token);

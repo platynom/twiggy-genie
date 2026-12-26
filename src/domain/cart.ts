@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { cartItems, carts, dishes, profiles, restaurants } from '@/db/schema';
+import { assertCartMeetsConstraints, assertGroupCartUnlocked, constraintDigest, loadCartConstraints } from './cart-constraints';
 import { DomainError } from './errors';
 import { isRestaurantOpen } from './eta';
 import { checkDishCompliance } from './guards';
@@ -42,6 +43,23 @@ export function computeCartHash(
     .map((i) => `${i.dishId}:${i.quantity}:${i.unitPriceInr}`)
     .join('|');
   return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+/**
+ * Opaque version of a cart (restaurant + lines + prices). Equal carts give equal versions,
+ * so a client can poll cheaply with If-None-Match. REST only; not part of the MCP output.
+ */
+export function cartVersion(cart: CartView, constraintDigest?: string | null): string {
+  const lines = cart.items.map((i) => ({ dishId: i.dish_id, quantity: i.quantity, unitPriceInr: i.unit_price_inr }));
+  const base = `${cart.restaurant_id ?? 'empty'}.${computeCartHash(lines).slice(0, 16)}`;
+  // Attaching or leaving a plan changes the version even when every line is identical.
+  return constraintDigest && constraintDigest !== 'none' ? `${base}.c${constraintDigest.slice(0, 10)}` : base;
+}
+
+/** Version of the cart as the web app sees it: lines plus any attached plan/group rules. */
+export async function currentCartVersion(ctx: DomainContext, cart: CartView): Promise<string> {
+  const row = await loadCartConstraints(ctx.db, ctx.userId);
+  return cartVersion(cart, row ? constraintDigest(row) : null);
 }
 
 export async function viewCart(ctx: DomainContext): Promise<CartView> {
@@ -113,6 +131,7 @@ export async function withCartTransaction<T>(
 
 export async function clearCart(ctx: DomainContext): Promise<void> {
   await withCartTransaction(ctx, async ({ db }) => {
+    assertGroupCartUnlocked(await loadCartConstraints(db, ctx.userId));
     await db.delete(carts).where(eq(carts.userId, ctx.userId));
   });
 }
@@ -146,9 +165,14 @@ export async function addToCart(
   input: AddToCartInput,
 ): Promise<CartView> {
   return withCartTransaction(ctx, async (locked) => {
+    const constraints = await loadCartConstraints(locked.db, locked.userId);
+    assertGroupCartUnlocked(constraints); // ordinary carts and meal plans are unaffected
     const cart = await updateCart(locked, input);
     // Throwing inside the transaction rolls the edit back, so the cart is preserved.
     assertWithinSpendCap(cart.total_inr, input.max_total_inr, 'This change');
+    // An attached meal plan keeps its every-diner restrictions and cap across ordinary edits.
+    // Removals (quantity 0) are always allowed; the remaining lines already met the plan.
+    if (input.quantity > 0) await assertCartMeetsConstraints(locked, constraints);
     return cart;
   });
 }

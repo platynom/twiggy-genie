@@ -144,6 +144,14 @@ function compactToolObservation(toolName: string, data: unknown): string {
   return JSON.stringify(data);
 }
 
+/**
+ * Exact text a live model receives for one tool result. Shared by the prompt builder and the
+ * "What the assistant saw" view, so the view can never drift from what the model is given.
+ */
+export function observationForModel(toolName: string, isError: boolean, data: unknown): string {
+  return isError ? JSON.stringify(data) : compactToolObservation(toolName, data);
+}
+
 export function formatConversationPrompt(
   history: AgentMessage[],
   userMessage: string,
@@ -157,9 +165,7 @@ export function formatConversationPrompt(
         toolObservations
           .map(
             (t, idx) =>
-              `${idx + 1}. ${t.tool} (${t.isError ? 'ERROR' : 'OK'}): ${
-                t.isError ? JSON.stringify(t.data) : compactToolObservation(t.tool, t.data)
-              }`,
+              `${idx + 1}. ${t.tool} (${t.isError ? 'ERROR' : 'OK'}): ${observationForModel(t.tool, t.isError, t.data)}`,
           )
           .join('\n'),
     );

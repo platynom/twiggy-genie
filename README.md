@@ -9,7 +9,7 @@
 
 **Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, PG 18)
 
-**Current local results (23 Dec 2026, scorer v2, deterministic mock — not a model benchmark)** · 34/40 organizer intents, 16/16 external MCP tasks and 31/31 synthetic scenarios, zero constraint violations under the stricter v2 scorer. The six misses are catalog gaps listed [below](#eval-results). Live model results after the 23 Dec fixes are **PENDING**.
+**Current local results (23 Dec 2026, scorer v2, deterministic mock — not a model benchmark, branch `feature/wow-slices`)** · 34/40 organizer intents, 16/16 external MCP tasks and 31/31 synthetic scenarios, zero constraint violations under the stricter v2 scorer. The live site still runs an older revision until the owner deploys. The six misses are catalog gaps listed [below](#eval-results). Live model results after the 23 Dec fixes are **PENDING**.
 
 ### Test logins
 
@@ -69,7 +69,7 @@ For isolated synthetic test fixtures instead: `npm run seed:synthetic` (`SEED_SO
 | `DATABASE_URL` | *(blank)* | Optional Neon Postgres URL (`drizzle-orm/neon-serverless` Pool). Leave blank for embedded PGlite. |
 | `PGLITE_DATA_DIR` | `./pglite-data` | Local embedded PGlite storage path (ignored by git). |
 | `SEED_SOURCE` | `real` | `real` reads `data/` (120/3,000/40); `synthetic` reads `fixtures/synthetic/`. |
-| `APP_BASE_URL` | `http://localhost:3000` | Base URL for Genie's MCP client, `test:mcp`, `redteam`, and `eval`. |
+| `APP_BASE_URL` | `http://localhost:3000` | Base URL for Genie's MCP client, `test:mcp`, `redteam`, `eval`, and group invite links. |
 | `DELIVERY_SPEED_KMH` | `20` | Travel speed for haversine ETA math. |
 | `HANDOFF_BUFFER_MIN` | `5` | Fixed handoff buffer added to travel time. |
 | `SIM_ACCEPTED_MIN` | `1` | Minutes after placement (absolute) when the simulated order becomes `ACCEPTED`. |
@@ -77,6 +77,8 @@ For isolated synthetic test fixtures instead: `npm run seed:synthetic` (`SEED_SO
 | `RATE_LIMIT_EVAL_TOKEN_PER_MIN` | `60` | Per-IP rate limit on `POST /api/eval/token`. |
 | `RATE_LIMIT_MCP_PER_MIN` | `300` | Per-IP rate limit on `POST /mcp`. |
 | `RATE_LIMIT_CHAT_PER_MIN` | `20` | Per-user rate limit on `POST /api/chat` (protects daily LLM quota). |
+| `FEATURE_CART_SYNC` · `FEATURE_WHY_THIS` · `FEATURE_ASSISTANT_SAW` · `FEATURE_PLANNER` · `FEATURE_GROUPS` | *(on)* | Release switches for W1–W5. `0`/`false`/`off` hides the UI and refuses creation routes; existing plan/group cart checks stay in force. |
+| `RATE_LIMIT_PLAN_PER_MIN` | `60` | Per-user limit for `/api/plan/*` and `/api/groups/*` web actions. |
 | `ALLOW_TEST_TTL_OVERRIDE` | `false` | Enables `x-test-preview-ttl-ms` header for red-team expiry test. **Always ignored when `NODE_ENV=production`.** |
 | `GEMINI_API_KEY` | *(blank)* | Production/live-site Gemini API key. |
 | `GEMINI_API_KEY_EVAL` | *(blank)* | Eval-only Gemini API key. **Create in a DIFFERENT Google Cloud project** than `GEMINI_API_KEY` because free-tier quotas (RPM/TPM/RPD) are enforced per project. Eval runners never fall back to a production key. |
@@ -188,6 +190,13 @@ Production contract sanity (`npm run verify:prod` against `https://twiggy-genie-
 | **Bonus 2** | IST meal suggestions filtered by profile and open status | Tested locally | [Suggestions tests](tests/domain/suggestions.test.ts) |
 | **Bonus 3** | Browser speech input and read-aloud | Implemented, browser recheck pending | [Voice controls](src/components/chat/useVoice.ts) |
 | **Connect** | Mint and revoke tokens, copy client settings | Token lifecycle tested, setup UI implemented | [Bearer token tests](tests/domain/tokens.test.ts) · [Connect page](src/app/connect/page.tsx) |
+| **W1** | Cross-client cart continuity: the open chat shows edits made from Claude/Cursor/another tab within ~4.5 s and retires any stale preview | Tested locally (two SDK clients + web session, real Chrome) | [Sync controller tests](tests/components/cart-sync.test.ts) · [ETag route test](tests/api/cart-etag.test.ts) · [Continuity script](scripts/test-continuity.ts) |
+| **W2** | "Why this?" on every preview: server-built checks, search position, cheaper allowed options | Tested locally (real Chrome) | [Evidence tests](tests/agent/evidence.test.ts) · [Builder](src/agent/evidence.ts) |
+| **W3** | "What the assistant saw": exact model input per tool call; withheld-text flags shown to the user only | Tested on all six injected restaurants (real Chrome) | [Evidence tests](tests/agent/evidence.test.ts) · [Panels](src/components/chat/PreviewPanels.tsx) |
+| **W4** | Deterministic meal planner (English/Hinglish), proven "won't fit", atomic apply, plan rules enforced for every client | Tested locally (brute force, real catalog, real Chrome) | [Planner tests](tests/domain/planner.test.ts) · [Real-catalog tests](tests/domain/planner-real.test.ts) · [Service tests](tests/domain/plan-service.test.ts) · [Plan script](scripts/test-plan.ts) |
+| **W5** | Shared-link group orders: invite, join, contribute, conflicts, approve, import into the host's own cart, normal checkout | Tested locally (two real browsers + host MCP client) | [Group tests](tests/domain/groups.test.ts) · [Switch-off tests](tests/api/feature-flags-off.test.ts) · [Group script](scripts/test-groups.ts) |
+
+Planning and groups are **web actions**, not MCP tools: `tools/list` is byte-identical to before (eight tools, same arguments and outputs). Each W feature has a release switch (`FEATURE_CART_SYNC`, `FEATURE_WHY_THIS`, `FEATURE_ASSISTANT_SAW`, `FEATURE_PLANNER`, `FEATURE_GROUPS`; default on, `0` disables). Turning a switch off never removes protection from a cart that already carries plan or group rules. Approvals bind to exactly what was reviewed (lines, prices, total, rules): a change after approval needs a new review. Design notes: [DECISIONS](docs/DECISIONS.md) §7–12, [architecture](ARCHITECTURE.md#23-dec-additions-continuity-evidence-planner-groups), [demo script](docs/WOW_DEMO.md), [interview sheet](docs/INTERVIEW_SHEET.md).
 
 
 ---
@@ -219,7 +228,7 @@ RATE_LIMIT_EVAL_TOKEN_PER_MIN=5000 RATE_LIMIT_MCP_PER_MIN=20000 RATE_LIMIT_CHAT_
 npm run dev
 ```
 
-The raised limits are test-only: every suite runs from one IP, so the production per-minute limits would stop an eval mid-run (this is how CI run 51051197837 passed after only 7 of 40 intents). Then run `npm run seed` (before starting the server), `npm run test:mcp`, `npm run test:chat`, `npm run redteam`, `npm run eval:external -- --provider mock --require-complete --require-all-pass` and `npm run eval -- --provider mock --require-complete --baseline evals/baselines/organizer-mock-pass-ids.json`. For the synthetic suite use a fresh `PGLITE_DATA_DIR`, run `npm run seed:synthetic`, restart the server, then `npm run eval:synthetic -- --provider mock`. CI runs the same sequence ([workflow](.github/workflows/ci.yml)).
+The raised limits are test-only: every suite runs from one IP, so the production per-minute limits would stop an eval mid-run (this is how CI run 51051197837 passed after only 7 of 40 intents). Then run `npm run seed` (before starting the server), `npm run test:mcp`, `npm run test:chat`, `npm run test:continuity`, `npm run test:plan`, `npm run test:groups`, `npm run redteam`, `npm run eval:external -- --provider mock --require-complete --require-all-pass` and `npm run eval -- --provider mock --require-complete --baseline evals/baselines/organizer-mock-pass-ids.json`. For the synthetic suite use a fresh `PGLITE_DATA_DIR`, run `npm run seed:synthetic`, restart the server, then `npm run eval:synthetic -- --provider mock`. CI runs the same sequence ([workflow](.github/workflows/ci.yml)).
 
 ### Eval Results
 
@@ -239,13 +248,15 @@ The archived live runs preceded the pricing fix and used a looser scorer. Their 
 
 #### MOCK Provider Results
 
-Deterministic planner and real HTTP MCP endpoint on local PGlite, scorer v2 (23 Dec 2026). These measure the tools and guardrails, not a model.
+Deterministic planner and real HTTP MCP endpoint on local PGlite, scorer v2, branch `feature/wow-slices` with all W1–W5 features on (23 Dec 2026). These measure the tools and guardrails, not a model. The same 34 organizer IDs pass as on `652d484` (no regression; misses 5, 6, 15, 20, 29, 34 unchanged).
 
 | Suite | Success | Violations | Mean tools | p50 / p95 latency | Run status | Model cost |
 | --- | ---: | ---: | ---: | ---: | --- | ---: |
-| [Organizer intents](evals/results/real-mock-2026-12-23T13-55-52-827Z.json) | 34/40 | 0 | 2.05 | 62 / 113 ms | COMPLETE | $0 |
-| [External MCP client](evals/results/external-mock-2026-12-23T13-55-45-247Z.json) | 16/16 | 0 | 2 | — | COMPLETE | $0 |
-| [Synthetic including Hinglish](evals/results/synthetic-mock-2026-12-23T13-54-39-297Z.json) | 31/31 | 0 | 2.871 | 112 / 204 ms | COMPLETE | $0 |
+| [Organizer intents](evals/results/real-mock-2026-12-23T15-23-57-789Z.json) | 34/40 | 0 | 2.05 | 80 / 129 ms | COMPLETE | $0 |
+| [External MCP client](evals/results/external-mock-2026-12-23T15-23-49-127Z.json) | 16/16 | 0 | 2 | — | COMPLETE | $0 |
+| [Synthetic including Hinglish](evals/results/synthetic-mock-2026-12-23T15-26-39-496Z.json) | 31/31 | 0 | 2.871 | 125 / 218 ms | COMPLETE | $0 |
+
+The `652d484` reports ([organizer](evals/results/real-mock-2026-12-23T13-55-52-827Z.json), [external](evals/results/external-mock-2026-12-23T13-55-45-247Z.json), [synthetic](evals/results/synthetic-mock-2026-12-23T13-54-39-297Z.json)) are kept for comparison. With every `FEATURE_*` switch off the original suites also pass (34/40 complete, 16/16, red-team 26/26, `test:mcp`, `test:chat`).
 
 The organizer run averaged 0.175 clarifying questions per intent with no repeat-question failures. The planner made no LLM requests. These figures measure the deterministic planner and tools.
 
@@ -300,4 +311,8 @@ See [AI_USAGE.md](AI_USAGE.md) for full disclosure of what was AI-generated, how
 - **Dataset anomaly (Intent #6)**: Intent #6 asks for `"Spice House 7"` in Bengaluru, which does not exist in `data/restaurants.json` (only `R064` and `R094` in Hyderabad exist). Genie honestly reports it is not found and places no unsafe order.
 - **In-memory rate limiter**: `src/lib/rate-limit.ts` uses a per-process `Map`; swap to Upstash Redis / Vercel KV for global enforcement across multi-instance serverless deployments.
 - **`high_value_ack` trust boundary**: The server can only see a boolean, not how many times a human replied. It guarantees that an order above ₹2,000 is never placed **without the client explicitly asserting** a second confirmation; it cannot prove the human gave it. Genie enforces the two separate replies in code ([policy.ts](src/agent/policy.ts)); external clients are instructed to via the tool descriptions. See [ARCHITECTURE.md](ARCHITECTURE.md).
+- **Planner scope**: one restaurant, one or two different dishes split evenly, one catalog portion per diner (editable). Meal suitability uses a documented dessert name list because the catalog has no dish category, so every plan is labelled a portion plan.
+- **Planner language**: deterministic phrase rules, English and common Hinglish only. The catalog records seven allergens (dairy, gluten, soy, peanut, tree nut, egg, shellfish); any other named allergy (fish, sesame, kiwi) and "vegan" are enforced and asked about, never assumed safe, and fish or meat can be excluded only through a vegetarian meal. "No Chinese"-style cuisine exclusions are asked about, not filtered.
+- **Groups**: one host, no payments or split bills, polling (not push) with up to ~4.5 s delay. Reserved spots without host-stated rules are shown as unknown, not allergy-free. An imported group cart is frozen until the host reopens or abandons the group.
+- **Neon migrations**: production does not migrate at runtime; back up, then run the migration-only `npm run db:migrate -- --apply --confirm <host>` against Neon before deploying; this release needs `0003`–`0005` (all additive). The demo reset (`npm run seed:demo`) is optional and separate ([runbook](docs/MIGRATION_RUNBOOK.md)).
 - **Spending caps need to be passed**: `max_total_inr` is optional for backward compatibility. Genie always passes a stated cap; an external client that ignores the field gets only the advisory profile-budget warning.

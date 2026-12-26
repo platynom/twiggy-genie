@@ -38,3 +38,11 @@ Codex audited the six unmatched intents against the complete organizer catalog, 
 ## Independent review fixes (23 Dec 2026)
 
 An external review was run with ChatGPT; Claude (Opus 5.5) reproduced each finding, implemented the fixes in this repository, and verified them with the full local sequence (typecheck, lint, unit tests, build, real-catalog seed, `test:mcp`, `test:chat`, model-route smoke, `redteam`, external and organiser mock evals with `--require-complete`, synthetic eval on a fresh database) before each push. Not done by AI: deploying to production, running live-model evals, and spending any paid quota; those remain owner steps in `DEPLOY_CHECKLIST.md`.
+
+## Feature slices (23 Dec 2026)
+
+Claude (Opus 5.5) implemented the five slices from the owner's implementation brief on branch `feature/wow-slices`: cross-client cart continuity, "Why this?" evidence, "What the assistant saw", the deterministic meal planner with persisted cart constraints, and shared-link group orders, plus release switches, migrations `0003`/`0004`, docs and the demo script. Each slice was verified before its commit with the full local sequence (typecheck, lint, unit tests, build, real-catalog seed, `test:mcp`, `test:chat`, `test:continuity`, `test:plan`, `test:groups`, model-route smoke, red-team, external and organiser mock evals with completeness gates) plus real-Chrome checks driven by `playwright-core` from outside the repository. The MCP checks use the official SDK client; no real Claude or Cursor connector was exercised for these features. Not done by AI: pushing, deploying, migrating Neon, running live-model evals or spending quota. Those remain owner steps.
+
+## Final review passes (24–25 Dec 2026)
+
+Independent reviews (run by the owner with ChatGPT) supplied regression tests, kept verbatim in `tests/domain/release-review.test.ts` and `tests/domain/planner-language.test.ts`. Claude (Opus 5.5) reproduced every failure, fixed the causes, added variants, verified locally and on GitHub Actions, and pushed to the draft PR on the owner's instruction. Not done by AI: merging, deploying, migrating Neon, live-model evals, speech or real-assistant (Claude, Cursor) checks.

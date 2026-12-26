@@ -1,5 +1,5 @@
 /**
- * What: Drizzle Postgres schema for all 12 tables (nullable dishes.allergens for fail-closed).
+ * What: Drizzle Postgres schema for all tables (nullable dishes.allergens for fail-closed).
  * Why: Shared single source of truth for migrations, PGlite dev, and Neon production.
  * Called by: src/db/client.ts, src/domain/*, src/lib/auth.ts.
  */
@@ -164,11 +164,124 @@ export const orderPreviews = pgTable(
     totalInr: integer('total_inr').notNull(),
     etaMinutes: integer('eta_minutes').notNull(),
     requiresHighValueAck: boolean('requires_high_value_ack').notNull().default(false),
+    /** Digest of the cart constraints (meal plan / group) the preview was made under; null = none. */
+    constraintDigest: text('constraint_digest'),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
     usedAt: timestamp('used_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('order_previews_user_idx').on(t.userId)],
+);
+
+/**
+ * Restrictions attached to a user's cart by an applied meal plan (or, later, a group).
+ * One row per cart owner. Enforced by add_to_cart, preview_order and place_order in the domain
+ * layer; removed only by an explicit "leave plan" action or by a successful order.
+ */
+export const cartConstraints = pgTable('cart_constraints', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  source: text('source').notNull(), // 'plan' | 'group'
+  groupId: text('group_id'),
+  portions: integer('portions'),
+  capInr: integer('cap_inr'),
+  /** Every diner's mandatory rules: [{ diet, allergens }]. A dish must satisfy all of them. */
+  diners: jsonb('diners').$type<Array<{ diet: string; allergens: string[] }>>().notNull(),
+  /** Plan preferences that stay attached (0005): restaurant cuisine, maximum spice, maximum ETA. */
+  cuisine: text('cuisine'),
+  maxSpice: integer('max_spice'),
+  maxEtaMinutes: integer('max_eta_minutes'),
+  revision: integer('revision').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * Shared-link group order drafts. The group never owns a cart or an order: the host imports a
+ * frozen revision into the host's own cart (with group cart_constraints) and checks out as usual.
+ * Status: open -> frozen -> applied -> ordered; reopen goes back to open; abandoned/expired end it.
+ */
+export interface GroupSnapshot {
+  lines: Array<{ dish_id: string; quantity: number; unit_price_inr: number }>;
+  total_inr: number;
+  digest: string;
+}
+
+export const groups = pgTable(
+  'groups',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    status: text('status').notNull().default('open'),
+    city: text('city').notNull(),
+    restaurantId: text('restaurant_id').references(() => restaurants.id),
+    plannedPortions: integer('planned_portions').notNull(),
+    /** Rules the host stated for people who have not joined (e.g. "one Jain, one peanut allergy"). */
+    reservedDiners: jsonb('reserved_diners').$type<Array<{ diet: string; allergens: string[] }>>().notNull().default([]),
+    capInr: integer('cap_inr'),
+    cuisine: text('cuisine'),
+    maxSpice: integer('max_spice'),
+    maxEtaMinutes: integer('max_eta_minutes'),
+    /** Exactly what the host approved at freeze: lines, unit prices, total, rules digest (0005). */
+    frozenSnapshot: jsonb('frozen_snapshot').$type<GroupSnapshot>(),
+    revision: integer('revision').notNull().default(1),
+    frozenRevision: integer('frozen_revision'),
+    appliedRevision: integer('applied_revision'),
+    orderId: text('order_id'),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('groups_owner_idx').on(t.ownerId)],
+);
+
+export const groupMembers = pgTable(
+  'group_members',
+  {
+    id: text('id').primaryKey(),
+    groupId: text('group_id').notNull().references(() => groups.id, { onDelete: 'cascade' }),
+    userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(), // 'host' | 'guest'
+    alias: text('alias').notNull(),
+    /** Meal-specific rules ON TOP of the member's saved profile (never looser). */
+    extraDiet: text('extra_diet'),
+    extraAllergens: jsonb('extra_allergens').$type<string[]>().notNull().default([]),
+    readyRevision: integer('ready_revision'),
+    /** Fingerprint of the proposal (lines, prices, rules) this member approved (0005). */
+    readyDigest: text('ready_digest'),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('group_members_group_user_idx').on(t.groupId, t.userId)],
+);
+
+export const groupContributions = pgTable(
+  'group_contributions',
+  {
+    id: text('id').primaryKey(),
+    groupId: text('group_id').notNull().references(() => groups.id, { onDelete: 'cascade' }),
+    memberId: text('member_id').notNull().references(() => groupMembers.id, { onDelete: 'cascade' }),
+    dishId: text('dish_id').notNull().references(() => dishes.id),
+    quantity: integer('quantity').notNull(),
+    /** 'active' or 'declined' (declined by the host, still visible to everyone). */
+    status: text('status').notNull().default('active'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('group_contributions_member_dish_idx').on(t.memberId, t.dishId)],
+);
+
+export const groupInvites = pgTable(
+  'group_invites',
+  {
+    id: text('id').primaryKey(),
+    groupId: text('group_id').notNull().references(() => groups.id, { onDelete: 'cascade' }),
+    /** SHA-256 of the invite secret; the secret itself is never stored. */
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('group_invites_token_idx').on(t.tokenHash)],
 );
 
 export const orders = pgTable(

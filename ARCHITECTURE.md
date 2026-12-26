@@ -4,8 +4,15 @@
 
 ```mermaid
 flowchart TD
-    UI["Web UI (/chat, /profile, /login, /signup)"] --> ChatAPI["POST /api/chat (SSE)"]
+    UI["Web UI (/chat, /profile, /login, /signup, /connect, /groups/*)"] --> ChatAPI["POST /api/chat (SSE)"]
     UI --> RestAPI["Commerce REST API (/api/*)"]
+    UI --> WebActions["Web actions: /api/plan/*, /api/groups/* (not MCP tools)"]
+    UI -. "GET /api/cart If-None-Match (visible tab, 4.5 s)" .-> RestAPI
+    ChatAPI --> Planner["Deterministic planner (src/domain/planner.ts)"]
+    WebActions --> Planner
+    WebActions --> Groups["Group drafts (src/domain/groups.ts)"]
+    Planner --> Domain
+    Groups --> Domain
     External["External Grader / Claude / Cursor / Inspector"] --> MCP["POST /mcp (Stateless Streamable HTTP)"]
     EvalAPI["POST /api/eval/token"] --> Auth["Auth & Rate Limiter (src/lib/*)"]
     ChatAPI --> Agent["Genie Agent Loop (src/agent/loop.ts)"]
@@ -16,6 +23,7 @@ flowchart TD
     RestAPI --> Auth
     Auth --> Domain["Domain Service Layer (src/domain/*)"]
     Domain --> Guards["Diet / Allergen / Fail-Closed / Sanitizer"]
+    Domain --> Constraints["Cart constraints: plan & group rules, edit lock, preview digest"]
     Domain --> Sim["Clock-Injectable ETA & Order Simulator"]
     Domain --> DB["Postgres (PGlite local / Neon serverless Pool prod)"]
 ```
@@ -25,7 +33,7 @@ flowchart TD
 | Layer | Path | Responsibility |
 | --- | --- | --- |
 | **Data Adapter** | `src/data/` | Maps raw dataset JSON/CSV files into canonical types (`CanonicalRestaurant`, `CanonicalDish`, `CanonicalIntent`). Swapping in the real contest files edits **one file** (`adapter.ts`). |
-| **Database** | `src/db/` | Drizzle ORM schema (12 tables), migration SQL in `drizzle/`, and `client.ts` exporting shared `AppDb = PgDatabase<PgQueryResultHKT, typeof schema>` backed by either PGlite (`pglite-data/`) or Neon `drizzle-orm/neon-serverless` (`Pool` over WebSocket for ACID transactions). |
+| **Database** | `src/db/` | Drizzle ORM schema (17 tables), migration SQL in `drizzle/`, and `client.ts` exporting shared `AppDb = PgDatabase<PgQueryResultHKT, typeof schema>` backed by either PGlite (`pglite-data/`) or Neon `drizzle-orm/neon-serverless` (`Pool` over WebSocket for ACID transactions). |
 | **Domain Services** | `src/domain/` | **All** business rules and safety guardrails: `allergens`, `sanitizer`, `guards`, `eta`, `simulator`, `search`, `menu`, `cart`, `preview`, `order`, `preferences`, `errors`. Injectable `{ db, userId, profile, now }` for deterministic tests. |
 | **MCP Server** | `src/mcp/`, `src/app/mcp/route.ts` | Thin stateless wrapper registering the 8 exact tools with Zod input/output schemas and `structuredContent`. Served at exact path `/mcp` with per-request `WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined })`. |
 | **REST API** | `src/app/api/` | Thin handlers sharing `src/domain/*`, plus `/api/eval/token`, `/api/chat` (SSE), `/api/preferences/usual`, and `/api/orders/[id]/stream` (SSE). |
@@ -34,11 +42,12 @@ flowchart TD
 
 ---
 
-## Data Model (12 Postgres Tables)
+## Data Model (17 Postgres Tables)
 
 - **Identity & Auth**: `users`, `profiles` (address, city, lat/lng, diet, normalized allergens, default_budget), `sessions` (SHA-256 token hash), `api_tokens` (SHA-256 bearer token hash, prefix, revoked_at, last_used_at).
 - **Catalog**: `restaurants` (`city_normalized` index, coordinates, informational `open_hours`, authoritative `is_open`, `price_band`, `is_temporarily_closed`), `dishes` (`veg_type`, `prep_minutes`, `rating`, `allergens` **nullable** JSONB — `null` triggers fail-closed blocking for allergic users; `[]` means verified allergen-free). Real dataset (`120` restaurants `R001`–`R120`, `3,000` dishes `D0001`–`D3000`, `40` intents) is committed in `data/`.
 - **Commerce**: `carts` (1 row per user → single restaurant enforced), `cart_items` (`user_id`, `dish_id` PK), `order_previews` (128-bit random `id`, `cart_hash`, `total_inr`, `requires_high_value_ack`, `expires_at`, `used_at`), `orders` (base state `PLACED`/`CANCELLED`, `placed_at`, `prep_time_min`, `eta_minutes`), `order_items`.
+- **Plans and groups** (additive migrations `0003`, `0004`, `0005`): `cart_constraints` (one row per cart owner: source `plan`|`group`, group id, portions, cap, every diner's rules, revision), `order_previews.constraint_digest` (nullable; the rules a preview was checked under), `groups` (owner, status, restaurant, planned portions, host-stated rules for unjoined spots, cap, revision, frozen/applied revision, order id, expiry), `group_members` (user, role, alias, meal-only extras, ready revision), `group_contributions` (member, dish, quantity, active/declined), `group_invites` (SHA-256 of the secret, expiry, revoked_at). `0005` adds nullable columns: the plan's cuisine / max spice / max arrival minutes on `cart_constraints` and `groups`, the approved snapshot (`groups.frozen_snapshot`: lines, unit prices, total, digest) and `group_members.ready_digest`.
 - **Observability**: `eval_runs` is reserved in the schema. The current CLI writes JSON reports under `evals/results/`.
 
 ---
@@ -78,6 +87,7 @@ flowchart TD
 2. **Agent Layer**:
    - Code-level confirmation gate in `src/agent/policy.ts` blocks premature `place_order` even if an LLM tries to skip preview or user confirmation.
    - `src/agent/spend-cap.ts` extracts stated limits (English + Hinglish) into session state; `runAgentTurn` injects them as `max_total_inr` into every cap-aware call regardless of the model's arguments, keeps them across follow-ups, retires approval and asks one question on `BUDGET_EXCEEDED`, and clears them after an order.
+   - `src/agent/plan-request.ts` turns a multi-person request into planner input with deterministic phrase rules (no model call): restrictions first (`extractAllergies`: trigger-first lists, keyword-last lists, `-free`), then a cuisine only from the remaining text, so "no seafood" is never a seafood request. Names outside the catalog's seven allergen labels are kept, enforced and asked about (`/api/chat` returns a question and the plan form, never a plan).
    - `place_order` is never auto-retried on transient transport errors.
 3. **Abuse & Quota Layer**:
    - Per-IP fixed-window rate limiting on `POST /api/eval/token` (60/min) and `POST /mcp` (300/min), plus per-user rate limiting on `POST /api/chat` (20/min), returning HTTP `429` with `{ error_code, message, next_step }`.
@@ -86,11 +96,65 @@ flowchart TD
 
 ---
 
+## 23 Dec additions: continuity, evidence, planner, groups
+
+**Cross-client continuity.** Every MCP client and the web app already share one server cart per
+account. `/api/cart` now returns an ETag; `/chat` re-reads it with `If-None-Match` every 4.5 s while
+the tab is visible, at once on focus/reconnect, with exponential backoff to 30 s, sequence numbers
+that drop stale responses, and a pause during Genie's own turn. A change made elsewhere shows an
+aria-live notice and retires any preview or approval shown in the page; the server independently
+rejects the old confirmation by cart hash. An idle tab costs about seven 304s (0 body bytes) per 30 s.
+
+**Why this? / What the assistant saw.** Built by the server when a preview is shown, from the
+preview, a fresh `get_menu` checked against the profile and this turn's trace. No model call, never
+sent to a model. The second panel runs `observationForModel`, the same function the prompt builder
+uses, so it shows exactly what a live model is given. MCP omits flags derived from withheld
+descriptions; the user's panel gets those flag labels (never the text) from a separate lookup.
+
+**Planner ranking.** Pure function over the whole city catalog: one dish, or two different dishes
+split evenly, one restaurant, every dish suits every diner. Lexicographic objective: named dishes →
+no dessert-like items → two different base dishes → portion-weighted rating → ETA → total → ids. Not
+"maximise spend", not claimed optimal. Because the cheapest single-dish plan is always in scope,
+"won't fit" is a proof with the exact gap. 6–23 ms per city on the real catalog.
+
+**Why shared drafts preserve one-user cart ownership.** A group is a separate draft. Guests write
+requests to the draft, never to anyone's cart. Only the host imports an approved revision, into the
+host's own `carts` row, in one transaction; orders keep `orders.user_id = host`. So existing
+ownership checks (cart, preview, order, tracking, cancel) stay exactly as they were, and a grader
+token is unaffected.
+
+**Why server checks are repeated.** Clients are not trusted for prices, totals, diets, readiness or
+revisions. Apply re-derives diners from current profiles and re-reads the catalog; `add_to_cart`
+re-checks attached plan rules and refuses edits to an imported group cart; `preview_order` and
+`place_order` re-read the group, every member's current restrictions and current prices, and compare
+the stored constraint digest, so an approval cannot be recycled for a different plan with
+identical lines.
+
+**What happens on concurrent changes.** Cart writes lock the owner's profile row. Group writes lock
+the group row and require the expected revision (`GROUP_CHANGED` + latest view otherwise). Host
+import/abandon lock host profile → group row; nothing locks in the other order. Import is
+idempotent; a failing line rolls back the whole import including the old-cart replacement; two
+concurrent confirmations consume one single-use id and create one order.
+
+**How the independent client differs from the web app.** An external MCP client (Claude, Cursor, a
+grader) sees the same eight tools and the same server rules, including plan rules and the group
+lock, but it owns the human conversation: the server can require a fresh preview and
+`high_value_ack`, not prove a person said yes twice. Planning and groups are web actions; they are
+not MCP tools and add no required MCP argument.
+
+**Release switches.** `FEATURE_CART_SYNC`, `FEATURE_WHY_THIS`, `FEATURE_ASSISTANT_SAW`,
+`FEATURE_PLANNER`, `FEATURE_GROUPS` (default on; `0`/`false`/`off` disables). They hide UI and
+refuse creation routes only; attached plan/group rules, "Leave plan", group view, import of a frozen
+draft, reopen and abandon keep working.
+
 ## Trade-offs & Honest Limitations
 
 - **`high_value_ack` trust boundary**: The server sees a boolean, not the conversation, so it cannot prove a human confirmed twice. It guarantees an order above ₹2,000 is never placed unless the caller explicitly asserts `high_value_ack: true` after encountering `requires_high_value_ack: true` in `preview_order` (and `HIGH_VALUE_ACK_REQUIRED` if omitted, with the same confirmation id still usable). Genie enforces the two separate human replies in code; the tool descriptions instruct external clients to ask twice and state the amount.
 - **Optional spending cap**: `max_total_inr` is optional so existing clients keep working; a client that never passes it only gets the advisory profile-budget warning. A stronger future boundary would require an out-of-band human OTP / signed web approval click.
 - **In-memory rate limiter**: Sufficient for single-instance demos; swap to Redis/KV for multi-region serverless deployments.
+- **Polling, not push**: cart and group pages poll while visible. Cheap with 304s and survives serverless cold starts, but changes appear after up to ~4.5 s, not instantly.
+- **Planner scope**: one or two dishes, even split; no per-diner menus, no split restaurants, no nutrition claims. Meal suitability is a documented name list because the catalog has no dish category.
+- **Groups**: no payments or split bills; one host; guests see aliases only; reserved spots without host-stated rules are shown as unknown, never as allergy-free.
 - **Stateless MCP vs streaming notifications**: Stateless Streamable HTTP (`sessionIdGenerator: undefined`) deploys cleanly on Vercel serverless functions without sticky sessions; live order tracking uses a dedicated SSE endpoint (`GET /api/orders/[id]/stream`).
 - **Windows SWC fallback**: `scripts/next-run.mjs` isolates the `@next/swc-wasm-nodejs` workaround solely to Windows environments where Application Control blocks native `.node` binaries.
 
@@ -101,7 +165,8 @@ flowchart TD
 The [live app](https://twiggy-genie-xi.vercel.app) runs on Vercel in Singapore (`sin1`) and uses Neon Postgres in Singapore (`aws-ap-southeast-1`). Each `POST /mcp` creates a stateless Streamable HTTP transport and authenticates its bearer token. The Neon WebSocket pool uses a short idle timeout, with no scheduled keep-alive requests.
 
 - Runtime configuration includes `DATABASE_URL`, `APP_BASE_URL`, `GEMINI_API_KEY`, `GEMINI_MODEL`, `GROQ_API_KEY`, and `GROQ_MODEL`.
-- Optional runtime settings include `RATE_LIMIT_EVAL_TOKEN_PER_MIN`, `RATE_LIMIT_MCP_PER_MIN`, `RATE_LIMIT_CHAT_PER_MIN`, `DELIVERY_SPEED_KMH`, `HANDOFF_BUFFER_MIN`, `SIM_ACCEPTED_MIN`, and `SIM_PREPARING_MIN`.
+- **Migrations are not applied at runtime on Neon in production.** Run the migration-only `npm run db:migrate` against Neon **before** deploying code that needs them ([runbook](docs/MIGRATION_RUNBOOK.md)); `/api/health` reports `schema` and `npm run release:check` fails if it lags.
+- Optional runtime settings include `FEATURE_*` switches, `RATE_LIMIT_PLAN_PER_MIN`, `RATE_LIMIT_EVAL_TOKEN_PER_MIN`, `RATE_LIMIT_MCP_PER_MIN`, `RATE_LIMIT_CHAT_PER_MIN`, `DELIVERY_SPEED_KMH`, `HANDOFF_BUFFER_MIN`, `SIM_ACCEPTED_MIN`, and `SIM_PREPARING_MIN`.
 - The local eval runner uses `GEMINI_API_KEY_EVAL` and/or `GROQ_API_KEY_EVAL`. The deployment workflow is in [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md).
 
 The health route reports restaurant and dish counts plus the deployment commit when available. Genie requires the exact total on high-value confirmation. The mock planner can offer a constrained substitute for an unavailable biryani or named restaurant. Accepting the offer generates a preview and starts a separate checkout approval.

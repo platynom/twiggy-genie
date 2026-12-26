@@ -22,6 +22,27 @@
       "when": 1797873677008,
       "tag": "0002_profile_budget_precision",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798035668211,
+      "tag": "0003_cart_constraints",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798037671921,
+      "tag": "0004_groups",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798050963353,
+      "tag": "0005_review_bindings",
+      "breakpoints": true
     }
   ]
 }

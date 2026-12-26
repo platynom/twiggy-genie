@@ -62,6 +62,14 @@ Plain-English guide to every module so the owner can explain the codebase clearl
 - **`src/app/api/orders/[id]/stream/route.ts` (G3)**: User-scoped Server-Sent Events stream pushing simulated order stage transitions live into the chat feed via `EventSource` until terminal state (`DELIVERED` / `CANCELLED`) or disconnect.
 - **`src/app/chat/page.tsx` (G1 polish)**: Adds inline safety receipt pills (`Diet OK`, `Allergens OK`, budget warning, `>₹2,000` re-confirm badge), expandable tool-call JSON args, the `"Your usual from X?"` quick-action pill, and live SSE status cards.
 
+## Phase 9: Feature slices (23 Dec 2026)
+
+- **Continuity**: `cartVersion` + ETag on `GET /api/cart`; `CartSyncController` polls only while visible, backs off, drops out-of-order replies and pauses during Genie's own turn; an outside change retires the page's preview, and the server rejects stale confirmations anyway.
+- **Evidence**: `buildPreviewEvidence` (catalog checks, search position, limits, cheaper options) and `buildAssistantView` (`observationForModel`, the prompt builder's own function) ride on `preview_shown`. No model call.
+- **Planner**: `planMeal` (pure) + `loadPlanningCatalog` (two queries per city). `parsePlanRequest` recognises explicit group-size phrases only. `applyPlan` writes lines and `cart_constraints` in one transaction; `cart-constraints.ts` enforces them in add/preview/place with existing error codes.
+- **Groups**: `groups.ts` with revisioned writes, explicit conflicts, readiness reset, freeze, idempotent all-or-nothing import, edit lock and preview/checkout re-checks. Invite secret only in the URL fragment + httpOnly cookie. Host-only re-planning (`suggestForGroup`) prefers the group's current restaurant.
+- Interview sheet: [INTERVIEW_SHEET.md](INTERVIEW_SHEET.md). Demo: [WOW_DEMO.md](WOW_DEMO.md).
+
 ## Questions the Judges Will Ask
 
 ### 1. Why does the confirmation ID live in code (and Postgres) instead of the prompt?

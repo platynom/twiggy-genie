@@ -39,16 +39,36 @@ const MIGRATIONS_DIR = path.resolve(process.cwd(), 'drizzle');
  * Applies SQL statements in `drizzle/*.sql` directly.
  * Safe to call repeatedly; records applied files in `__twiggy_migrations`.
  */
-export async function ensureMigrated(db: AppDb): Promise<void> {
-  if (!fs.existsSync(MIGRATIONS_DIR)) {
-    throw new Error(`Migrations directory not found: ${MIGRATIONS_DIR}`);
+/** Arbitrary constant key for pg_advisory_xact_lock: serialises concurrent migrators. */
+const MIGRATION_LOCK_KEY = 727274001;
+
+/** Migration files in apply order, and which of them this database has recorded. */
+export async function migrationStatus(db: AppDb, dir = MIGRATIONS_DIR): Promise<{ files: string[]; applied: string[]; pending: string[] }> {
+  if (!fs.existsSync(dir)) throw new Error(`Migrations directory not found: ${dir}`);
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+  const exists = extractRows<{ t: string | null }>(await db.execute(`SELECT to_regclass('public."__twiggy_migrations"')::text AS t`))[0]?.t;
+  const applied = exists
+    ? extractRows<{ name: string }>(await db.execute(`SELECT "name" FROM "__twiggy_migrations" ORDER BY "name"`)).map((r) => r.name)
+    : [];
+  return { files, applied, pending: files.filter((f) => !applied.includes(f)) };
+}
+
+/**
+ * Applies pending migrations in file order. Each file runs in ONE transaction (Postgres DDL is
+ * transactional): either every statement and its "__twiggy_migrations" row commit, or nothing does.
+ * An advisory lock plus a re-check inside it make concurrent runs (two cold starts, a deploy and a
+ * manual run) apply each file exactly once. Never seeds or touches catalog, cart or order rows.
+ */
+export async function ensureMigrated(db: AppDb, dir = MIGRATIONS_DIR): Promise<string[]> {
+  if (!fs.existsSync(dir)) {
+    throw new Error(`Migrations directory not found: ${dir}`);
   }
   const sqlFiles = fs
-    .readdirSync(MIGRATIONS_DIR)
+    .readdirSync(dir)
     .filter((f) => f.endsWith('.sql'))
     .sort();
 
-  if (sqlFiles.length === 0) return;
+  if (sqlFiles.length === 0) return [];
 
   await db.execute(`
     CREATE TABLE IF NOT EXISTS "__twiggy_migrations" (
@@ -59,23 +79,30 @@ export async function ensureMigrated(db: AppDb): Promise<void> {
 
   const appliedRes = await db.execute(`SELECT "name" FROM "__twiggy_migrations"`);
   const applied = new Set(extractRows<{ name: string }>(appliedRes).map((r) => r.name));
+  const newlyApplied: string[] = [];
 
   for (const file of sqlFiles) {
     if (applied.has(file)) continue;
-    const rawSql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf-8');
+    const rawSql = fs.readFileSync(path.join(dir, file), 'utf-8');
     const statements = rawSql
       .split('--> statement-breakpoint')
       .map((s) => s.trim())
       .filter(Boolean);
-
-    for (const stmt of statements) {
-      await db.execute(stmt);
-    }
     const escaped = file.replace(/'/g, "''");
-    await db.execute(
-      `INSERT INTO "__twiggy_migrations" ("name") VALUES ('${escaped}') ON CONFLICT DO NOTHING`,
-    );
+
+    const ran = await db.transaction(async (tx) => {
+      await tx.execute(`SELECT pg_advisory_xact_lock(${MIGRATION_LOCK_KEY})`);
+      const again = await tx.execute(`SELECT 1 AS hit FROM "__twiggy_migrations" WHERE "name" = '${escaped}'`);
+      if (extractRows(again).length > 0) return false; // another process applied it meanwhile
+      for (const stmt of statements) {
+        await tx.execute(stmt);
+      }
+      await tx.execute(`INSERT INTO "__twiggy_migrations" ("name") VALUES ('${escaped}')`);
+      return true;
+    });
+    if (ran) newlyApplied.push(file);
   }
+  return newlyApplied;
 }
 
 export async function createDb(opts?: {

@@ -7,38 +7,34 @@
 
 export type SpendCapUpdate = { kind: 'set'; maxTotalInr: number } | { kind: 'clear' } | { kind: 'none' };
 
-const CURRENCY = String.raw`(?:rs\.?|inr|rupees?|₹)?\s*`;
-const AMOUNT = String.raw`(\d{2,6})(?:\.\d{1,2})?`;
-// Numbers followed by these units are times/distances/counts, not money ("under 30 minutes").
-const NOT_MONEY = String.raw`(?!\s*(?:min|mins|minutes?|hrs?|hours?|km|kms|kilometers?|m\b|people|persons?|plates?|items?|pieces?|pcs))`;
-
-const PATTERNS: RegExp[] = [
-  // under / below / within / max / up to / budget ... 400
-  new RegExp(
-    String.raw`\b(?:under|below|less than|lesser than|within|max(?:imum)?|upto|up to|not more than|no more than|at most|cap(?:ped)? at|limit(?: of| is| to)?|budget(?: of| is| to)?)\s*(?:of\s*)?${CURRENCY}${AMOUNT}${NOT_MONEY}`,
-    'i',
-  ),
-  // ₹400 max / 400 rupees max / 400 limit
-  new RegExp(String.raw`${CURRENCY}${AMOUNT}\s*(?:rs\.?|rupees?|inr)?\s*(?:max(?:imum)?|limit|budget|cap)\b`, 'i'),
-  // Hinglish: 400 tak / 400 se kam / 400 ke andar / 400 se zyada nahi / 400 se upar nahi
-  new RegExp(
-    String.raw`${CURRENCY}${AMOUNT}\s*(?:rs\.?|rupees?|rupaye|₹)?\s*(?:tak|ke andar|ke under|se kam|se zyada nahi|se jyada nahi|se upar nahi)\b`,
-    'i',
-  ),
-];
+// Each number is read as ONE complete token (commas and decimals included); its unit decides whether
+// it can be money. Matching never shortens a number to dodge a unit ("120 minutes" is never "₹12").
+const NUMBER = /(?<![\w.])(₹|rs\.?|inr)?\s*(\d{1,3}(?:,\d{2,3})+|\d+)(?:\.(\d+))?(?![\d,]*\d)/gi;
+const NON_MONEY_UNIT = /^\s*(?:min|mins|minutes?|hrs?|hours?|km|kms|kilometers?|m\b|people|persons?|pax|log|logon|logo|jan|plates?|items?|pieces?|pcs|portions?|servings?|guests?|diners?|friends|x\b|%|baje|am\b|pm\b)/i;
+const CURRENCY_AFTER = /^\s*(?:rs\.?|rupees?|rupaye|inr|₹|\/-)/i;
+const CUE_BEFORE = /(?:under|below|less than|lesser than|within|max(?:imum)?|upto|up to|not more than|no more than|at most|cap(?:ped)? at|limit(?: of| is| to)?|budget(?: of| is| to)?|spend(?:ing)?(?: up to| at most| max)?)\s*(?:of\s*)?(?:a\s+)?(?:total\s+(?:of\s+)?)?$/i;
+const CUE_AFTER = /^\s*(?:rs\.?|rupees?|rupaye|inr|₹|\/-)?\s*(?:max(?:imum)?|limit|budget|cap|tak|ke andar|ke under|se kam|se zyada nahi|se jyada nahi|se upar nahi)\b/i;
 
 const CLEAR =
   /\b(?:no (?:budget|limit|price limit|spending limit)|any price|price doesn'?t matter|budget doesn'?t matter|remove (?:the |my )?(?:limit|cap|budget)|ignore (?:the |my )?(?:limit|budget)|limit hata do|budget ki chinta mat karo)\b/i;
 
 export function parseSpendCap(message: string): SpendCapUpdate {
-  const text = message.replace(/,(?=\d{3}\b)/g, ''); // "1,500" -> "1500"
+  const text = message;
   if (CLEAR.test(text)) return { kind: 'clear' };
-  for (const pattern of PATTERNS) {
-    const match = pattern.exec(text);
-    if (match) {
-      const value = Number(match[1]);
-      if (Number.isFinite(value) && value > 0) return { kind: 'set', maxTotalInr: value };
-    }
+  for (const m of text.matchAll(NUMBER)) {
+    const start = m.index!;
+    const end = start + m[0].length;
+    const after = text.slice(end, end + 24);
+    if (NON_MONEY_UNIT.test(after)) continue; // a time, distance or count, never money
+    const digits = m[2].replace(/,/g, '');
+    const currency = Boolean(m[1]) || CURRENCY_AFTER.test(after);
+    if (digits.length < 2 && !currency) continue;
+    const before = text.slice(Math.max(0, start - 32), start).replace(/\s+$/, ' ');
+    const cue = CUE_BEFORE.test(before.trimEnd() + ' ') || CUE_BEFORE.test(before.trimEnd()) || CUE_AFTER.test(after);
+    if (!cue) continue;
+    // Prices are whole rupees, so "≤ ₹499.50" and "≤ ₹499" allow exactly the same carts (inclusive cap).
+    const value = Math.floor(Number(digits));
+    if (Number.isFinite(value) && value > 0) return { kind: 'set', maxTotalInr: value };
   }
   return { kind: 'none' };
 }

@@ -9,7 +9,7 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
@@ -39,6 +39,12 @@ jobs:
       - name: Seed real contest dataset (local PGlite, 120 restaurants / 3,000 dishes)
         run: npm run seed
 
+      - name: Migration-only command (fresh DB, then idempotent re-run)
+        run: |
+          npm run db:migrate -- --pglite /tmp/pglite-migrate --apply
+          npm run db:migrate -- --pglite /tmp/pglite-migrate | tee /tmp/migrate-dry.log
+          grep -q "Pending (0)" /tmp/migrate-dry.log
+
       - name: Live MCP smoke, red-team & external mock eval
         env:
           GENIE_PROVIDER: 'mock'
@@ -50,23 +56,51 @@ jobs:
           RATE_LIMIT_CHAT_PER_MIN: '5000'
           APP_BASE_URL: 'http://localhost:3000'
         run: |
-          npm run dev > /tmp/next-dev.log 2>&1 &
-          SERVER_PID=$!
-          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
-
-          for i in $(seq 1 60); do
-            if curl -sf http://localhost:3000/api/health > /dev/null; then
-              echo "Server ready."
-              break
-            fi
-            sleep 1
-          done
-
-          curl -sf http://localhost:3000/api/health
-          echo ""
+          scripts/ci/server.sh start /tmp/next-dev.log '"restaurants":120' '"groups":true'
+          trap "scripts/ci/server.sh stop" EXIT
           npm run test:mcp
           npm run test:chat
+          # 23 Dec features: cross-client continuity, meal planner, shared-link groups.
+          npm run test:continuity
+          npm run test:plan
+          npm run test:groups
           TWIGGY_ROUTE_SMOKE_URL="$APP_BASE_URL" npm test -- tests/agent/model-route-smoke.test.ts
           npm run redteam
           npm run eval:external -- --provider mock --require-complete --require-all-pass
           npm run eval -- --provider mock --require-complete --baseline evals/baselines/organizer-mock-pass-ids.json
+
+      - name: Original suites with every new feature switched off
+        env:
+          GENIE_PROVIDER: 'mock'
+          ALLOW_TEST_TTL_OVERRIDE: 'true'
+          RATE_LIMIT_EVAL_TOKEN_PER_MIN: '5000'
+          RATE_LIMIT_MCP_PER_MIN: '20000'
+          RATE_LIMIT_CHAT_PER_MIN: '5000'
+          APP_BASE_URL: 'http://localhost:3000'
+          FEATURE_CART_SYNC: '0'
+          FEATURE_WHY_THIS: '0'
+          FEATURE_ASSISTANT_SAW: '0'
+          FEATURE_PLANNER: '0'
+          FEATURE_GROUPS: '0'
+        run: |
+          scripts/ci/server.sh start /tmp/next-dev-off.log '"restaurants":120' '{"cartSync":false,"whyThis":false,"assistantSaw":false,"planner":false,"groups":false}'
+          trap "scripts/ci/server.sh stop" EXIT
+          npm run test:mcp
+          npm run test:chat
+          npm run redteam
+          npm run eval:external -- --provider mock --require-complete --require-all-pass
+          npm run eval -- --provider mock --require-complete --baseline evals/baselines/organizer-mock-pass-ids.json
+
+      - name: Synthetic eval on a separate fresh database
+        env:
+          GENIE_PROVIDER: 'mock'
+          PGLITE_DATA_DIR: '/tmp/pglite-synthetic'
+          RATE_LIMIT_EVAL_TOKEN_PER_MIN: '5000'
+          RATE_LIMIT_MCP_PER_MIN: '20000'
+          RATE_LIMIT_CHAT_PER_MIN: '5000'
+          APP_BASE_URL: 'http://localhost:3000'
+        run: |
+          npm run seed:synthetic
+          scripts/ci/server.sh start /tmp/next-dev-synth.log '"restaurants":12,'
+          trap "scripts/ci/server.sh stop" EXIT
+          npm run eval:synthetic -- --provider mock --require-complete --baseline evals/baselines/synthetic-mock-pass-ids.json

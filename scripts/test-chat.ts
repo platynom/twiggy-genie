@@ -12,6 +12,8 @@ const tokenResponse = await fetch(new URL('/api/eval/token', url), {
 });
 assert.equal(tokenResponse.status, 200);
 const { token } = await tokenResponse.json() as { token: string };
+// New disclosures are checked only when switched on; with them off the original event shape must hold.
+const flags = await (await fetch(new URL('/api/flags', url))).json().catch(() => ({})) as { whyThis?: boolean; assistantSaw?: boolean };
 const client = new TwiggyMcpClient(token, url.origin);
 let state: AgentSessionState = {};
 const history: Array<{ role: string; content: string }> = [];
@@ -33,6 +35,9 @@ async function turn(message: string) {
   console.log(message, '→', done.traces.map(t => t.tool).join(', ') || 'no tool');
   return {
     preview: events.find(e => e.type === 'preview_shown')?.preview as PreviewOrderResponse | undefined,
+    shown: events.find(e => e.type === 'preview_shown') as
+      | { evidence?: { checks: Array<{ id: string; status: string }> } | null; assistant_saw?: Array<{ model_input: string }> | null }
+      | undefined,
     ordered: events.some(e => e.type === 'order_placed'),
     reply: done.reply,
   };
@@ -48,6 +53,10 @@ try {
   assert.match(unavailable.reply, /I found [\s\S]+Would you like/);
   const accepted = await turn('yes');
   assert(accepted.preview && !accepted.ordered && accepted.preview.total_inr <= 500);
+  // Server-built "Why this?" evidence and the assistant's view ride on the preview event.
+  if (flags.whyThis) assert(accepted.shown?.evidence?.checks.some(c => c.id === 'diet' && c.status === 'pass'), 'missing Why this? evidence');
+  else assert(accepted.shown && !('evidence' in accepted.shown), 'evidence must be absent when switched off');
+  if (flags.assistantSaw) assert((accepted.shown?.assistant_saw?.length ?? 0) > 0, 'missing What the assistant saw');
   const kept = await turn('No, wait.');
   assert(!kept.ordered);
   assert(!(await turn('yes')).ordered);
