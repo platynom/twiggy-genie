@@ -33,6 +33,7 @@ export function buildSystemPrompt(profile: UserProfileSummary, clarificationAnsw
     'For a deadline pass max_eta_minutes and check the chosen dish ETA. For multiple portions divide the total cap by quantity. Match dish names and the requested restaurant exactly. If unavailable, tell the user what you could not find. Offer one grounded alternative within the original city, budget, quantity, ETA, diet and allergen limits, if one exists. Wait for their approval before adding the substitute. Then preview it and wait for checkout confirmation.',
     'Use view_cart for references and changes. For swaps use replace_dish_id with the original quantity and a compliant replacement. Compare spice levels for less spicy. Never clear unrelated items.',
     '8. Language matching: Reply in clear English when the user writes in English. Reply in Hinglish ONLY when the user writes in Hinglish (e.g. "kuch spicy veg chahiye", "do kar do", "haan, order kar do").',
+    '9. Answer questions about ingredients or allergens only from the allergens the tools return ("the catalog lists dairy for ..."). Look the dish up first. Never answer from general recipe knowledge and never call a dish safe.',
     ...(clarificationAnswered ? [
       'The user has answered your one clarifying question. Use the conversation to search, add a compliant choice, or preview. If nothing fits, explain the result briefly. Ask for explicit confirmation only after a preview.',
     ] : []),

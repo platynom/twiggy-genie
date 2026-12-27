@@ -22,6 +22,8 @@ export interface AgentSessionState {
     total: number;
     filters: Record<string, unknown>;
     jain: boolean;
+    /** The offer clears a cart from another restaurant, so accepting it also accepts that. */
+    replaceCart?: boolean;
   };
   previewConfirmationId?: string | null;
   previewTotalInr?: number | null;

@@ -55,14 +55,17 @@ export interface ObservedDish {
    */
   eligible: boolean;
   ineligibleReasons: string[];
+  /** Catalog diet marking, as the tool returned it (absent for cart lines). */
+  veg_type?: string;
+  is_jain?: boolean;
 }
 
 type Observation = { tool: string; isError: boolean; data: unknown };
 interface MenuData {
   restaurant?: { name?: string; cuisines?: string[]; is_open?: boolean };
-  dishes?: Array<{ id: string; name: string; price_inr?: number; allergens?: string[] | null; is_available?: boolean; allowed_for_you?: boolean; blocked_reasons?: string[] }>;
+  dishes?: Array<{ id: string; name: string; price_inr?: number; allergens?: string[] | null; is_available?: boolean; allowed_for_you?: boolean; blocked_reasons?: string[]; veg_type?: string; is_jain?: boolean }>;
 }
-interface SearchData { restaurants?: Array<{ name?: string; cuisines?: string[]; is_open?: boolean; sample_dishes?: Array<{ id?: string; name?: string; price_inr?: number; allergens?: string[] | null }> }> }
+interface SearchData { restaurants?: Array<{ name?: string; cuisines?: string[]; is_open?: boolean; sample_dishes?: Array<{ id?: string; name?: string; price_inr?: number; allergens?: string[] | null; veg_type?: string; is_jain?: boolean }> }> }
 interface CartData { restaurant_name?: string | null; items?: Array<{ dish_id: string; dish_name: string; unit_price_inr?: number }> }
 
 /** Finds a dish ID in what the tools returned during this turn. */
@@ -79,13 +82,13 @@ export function findObservedDish(observations: Observation[], dishId: string): O
         if (m.restaurant?.is_open === false) reasons.push('restaurant is closed');
         return { id: d.id, name: d.name, price_inr: d.price_inr ?? null, allergens: d.allergens ?? null, restaurant_name: m.restaurant?.name ?? null,
           cuisines: m.restaurant?.cuisines ?? [], source: 'menu', eligible: d.allowed_for_you === true && d.is_available !== false && m.restaurant?.is_open !== false,
-          ineligibleReasons: reasons };
+          ineligibleReasons: reasons, veg_type: d.veg_type, is_jain: d.is_jain };
       }
     } else if (o.tool === 'search_restaurants') {
       for (const r of (o.data as SearchData).restaurants ?? []) {
         const d = r.sample_dishes?.find((x) => x.id === dishId);
         if (d) return { id: dishId, name: d.name ?? dishId, price_inr: d.price_inr ?? null, allergens: d.allergens ?? null, restaurant_name: r.name ?? null,
-          cuisines: r.cuisines ?? [], source: 'search', eligible: r.is_open !== false, ineligibleReasons: r.is_open === false ? ['restaurant is closed'] : [] };
+          cuisines: r.cuisines ?? [], source: 'search', eligible: r.is_open !== false, ineligibleReasons: r.is_open === false ? ['restaurant is closed'] : [], veg_type: d.veg_type, is_jain: d.is_jain };
       }
     } else if (o.tool === 'add_to_cart' || o.tool === 'view_cart') {
       const c = o.data as CartData;
@@ -228,4 +231,55 @@ export function isGenericReask(reply: string, observations: Array<{ tool: string
     .filter((r) => r.is_open !== false);
   const names = open.flatMap((r) => [r.name, ...(r.sample_dishes ?? []).map((d) => d.name?.replace(/\s*\([^)]*\)\s*$/, ''))]);
   return open.some((r) => (r.sample_dishes ?? []).length > 0) && !names.some((n) => n && text.includes(n.toLowerCase()));
+}
+
+/**
+ * The diet named in the message that this dish does not meet, or null. Skipped when the message
+ * negates it ("not vegetarian", "non-veg") or also names meat, fish or egg ("a veg roll and chicken
+ * biryani"): then one dish cannot be judged against the whole request.
+ */
+export function dietConflict(message: string, dish: ObservedDish): 'vegetarian' | 'Jain' | null {
+  const text = message.toLowerCase().replace(/\bnon[-\s]?veg\w*/g, ' nonveg ').replace(/\b(?:not|no|without|isn't|aren't)\s+(?:a\s+|an\s+)?(?:pure\s+)?(?:veg\w*|jain)\b/g, ' nonveg ');
+  if (/\bnonveg\b/.test(text) || text.split(/[^a-z]+/).some((w) => NON_VEG_WORDS.has(w) || NON_VEG_WORDS.has(w.replace(/s$/, '')))) return null;
+  if (/\bjain\b/.test(text)) return dish.is_jain === false ? 'Jain' : null;
+  if (/\b(?:veg|vegetarian|veggie)\b/.test(text)) return dish.veg_type !== undefined && dish.veg_type !== 'veg' ? 'vegetarian' : null;
+  return null;
+}
+
+const CAPABILITY_QUESTION = /^(?:(?:hi|hey|hello)[,!. ]+)?(?:what (?:all )?can you do|what do you do|what can i (?:ask|say|do)(?: here)?|who are you|how (?:does|do) (?:this|it|you) work|help(?: me)?)(?: for me)?[?!. ]*$/i;
+export const isCapabilityQuestion = (message: string): boolean => CAPABILITY_QUESTION.test(message.trim());
+export const CAPABILITIES_REPLY = 'I find food that fits your diet, allergies and budget, build your cart and show a preview; nothing is ordered until you say yes. ' +
+  'I can also plan a meal for a group, change your cart, and track or cancel an order. Try "vegetarian dinner under ₹400" or "plan dinner for four under ₹1,600".';
+
+const ALLERGEN_NAMES = '(?:pea)?nuts?|tree[ -]?nuts?|dairy|milk|gluten|wheat|soya?|eggs?|shellfish|prawns?|allergens?';
+const ALLERGEN_QUESTION = new RegExp(`\\b(?:contain|contains|have|has|with|in|include|includes|free|safe|ingredients?)\\b[^?]*\\b(?:${ALLERGEN_NAMES})\\b|\\b(?:${ALLERGEN_NAMES})\\b[^?]*\\b(?:in|free|safe)\\b|\\bsafe for me\\b|\\bingredients?\\b`, 'i');
+const ASKING = /^\s*(?:does|do|is|are|has|have|can i|will|what|which|any)\b|\?\s*$/i;
+const ALLERGEN_CLAIM = new RegExp(`\\b(?:contain|contains|containing|free|safe|made (?:from|with|of)|without|include|includes|no)\\b`, 'i');
+/** The user asks whether food contains an allergen and the reply makes a statement about it. */
+export const isAllergenAnswer = (message: string, reply: string): boolean =>
+  ASKING.test(message) && ALLERGEN_QUESTION.test(message) && ALLERGEN_CLAIM.test(reply);
+export const ALLERGEN_LOOKUP_FALLBACK = 'I can answer that only from the allergens recorded in the catalog, and I have not looked that dish up. ' +
+  'Tell me the dish and the restaurant and I will check what is listed. Allergies saved in your profile are checked on every order.';
+
+const STATUS_TEXT: Record<string, string> = { PLACED: 'is placed', ACCEPTED: 'is accepted by the restaurant', PREPARING: 'is being prepared', OUT_FOR_DELIVERY: 'is out for delivery', DELIVERED: 'has been delivered', CANCELLED: 'has been cancelled' };
+/** One plain sentence from a track_order / cancel_order result. */
+export function orderStatusReply(isError: boolean, data: unknown): string {
+  if (isError) {
+    const e = data as { message?: string; next_step?: string } | null;
+    return [e?.message ?? 'That order could not be updated.', e?.next_step].filter(Boolean).join(' ');
+  }
+  const o = data as { order_id: string; status: string; restaurant_name: string; minutes_remaining?: number; total_inr?: number };
+  const active = !['DELIVERED', 'CANCELLED'].includes(o.status);
+  const text = STATUS_TEXT[o.status] ?? `is ${o.status.replace(/_/g, ' ').toLowerCase()}`;
+  return `Order **${o.order_id}** from ${o.restaurant_name} ${text}${active && o.minutes_remaining ? `, about ${o.minutes_remaining} min to go` : ''}.${o.status !== 'CANCELLED' && o.total_inr !== undefined ? ` Total ₹${o.total_inr}.` : ''}`;
+}
+
+export interface CartSummary { restaurant_name?: string | null; total_inr?: number; items?: Array<{ dish_name: string; quantity: number }> }
+export const cartItems = (cart: CartSummary): string => (cart.items ?? []).map((i) => `${i.quantity}× ${i.dish_name}`).join(', ');
+/** What the cart holds after a change, or null when there is nothing to report. */
+export function cartReply(data: unknown): string | null {
+  const cart = data as CartSummary | null | undefined;
+  if (!cart?.items) return null;
+  if (!cart.items.length) return 'Your cart is now empty.';
+  return `Your cart now has ${cartItems(cart)}${cart.restaurant_name ? ` from ${cart.restaurant_name}` : ''}${cart.total_inr !== undefined ? ` (₹${cart.total_inr})` : ''}. Say "preview order" to check out, or tell me what to change.`;
 }
