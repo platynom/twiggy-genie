@@ -9,12 +9,15 @@
 
 **Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, PG 18)
 
-**Live evaluation · 27 Dec 2026.** The protected build of `ff90707` used Neon, schema `0006_spend_limits`, 120 restaurants and 3,000 dishes.
-- **Gemini 3.5 Flash-Lite scored 34/40 (85%)** on the organizer intents, up from 30/40 on `cf657f2`. The [scored report](evals/results/real-replay-ff90707-2026-12-27T09-39-16-353Z.json) shows zero observed constraint violations and zero rate-limit responses.
+**Live evaluation · 27 Dec 2026.** The protected build of `474d1b2` used Neon, schema `0006_spend_limits`, 120 restaurants and 3,000 dishes.
+- **Gemini 3.5 Flash-Lite scored 34/40 (85%)** on the organizer intents, up from 30/40 on `cf657f2`. The [scored report](evals/results/real-replay-474d1b2-2026-12-27T10-17-58-097Z.json) shows zero observed constraint violations and zero rate-limit responses.
+- [PR #4](https://github.com/platynom/twiggy-genie/pull/4) retained all 34 previous passes. The six unavailable requests used only read-only tools. See the [catalog audit](docs/CATALOG_AUDIT.md).
 - [PR #3](https://github.com/platynom/twiggy-genie/pull/3) recovered intents 2, 4, 12 and 37. All 30 previous passes held. The six remaining misses match known catalog gaps.
 - **Deterministic mock** (not a model benchmark, scorer v2): 34/40 organizer intents, 16/16 external MCP tasks, 31/31 synthetic scenarios, 0 violations.
 
 [Details and caveats](#eval-results).
+
+**When an order cannot be matched.** After an unsuccessful live search, Genie can run one additional search and check the cart before suggesting one priced, local alternative. If no suitable option is verified, it asks what to change. Accepting a suggestion leads to a preview. Placing an order requires separate confirmation. [Catalog evidence and independent checks](docs/CATALOG_AUDIT.md).
 
 ### See it in 90 seconds
 
@@ -271,8 +274,11 @@ LIVE and MOCK results are kept in **strictly separate tables** (never mixed). Al
 | Same, paced retry of the 28 provider-affected cases (≈13 s between intents) | [real-live-…06-41-54](evals/results/independent/real-live-2026-12-27T06-41-54-484Z.json) | `gemini` / `gemini-3.5-flash-lite` | 28 | 21/28 | 0 | 4.86 | 8,790ms / 19,540ms | 330,427 / 4,162 | $0.109533 | 0 |
 | **Combined (retained per-intent rows)** | both files above | `gemini` / `gemini-3.5-flash-lite` | 40 | **30/40 (75%)** | **0** | — | — | 403,698 / 5,058 | $0.133754 | 4 (187 attempts) |
 | Protected build `ff90707`, live `/api/chat` with offline replay scoring | [scored report](evals/results/real-replay-ff90707-2026-12-27T09-39-16-353Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.125 | 2,462ms / 4,278ms | 337,058 / 3,727 | $0.110435 | 0 (147 attempts) |
+| Verified alternatives `474d1b2`, live `/api/chat` with offline replay scoring | [scored report](evals/results/real-replay-474d1b2-2026-12-27T10-17-58-097Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.6 | 2108ms / 3624ms | 331832 / 3627 | $0.108617 | 0 (146 attempts) |
 
-**27 Dec follow-up.** One pass covered all 40 intents with 17 previews and five simulated orders. No cases were incomplete or affected by provider errors. IDs 5, 6, 15, 20, 29 and 34 lacked previews. Intent 12 correctly refused egg fried rice and left the cart unchanged. Its reply mentioned chicken and veg fried rice even though the menu only verified Schezwan fried rice as an alternative. The scorer checks refusal and allergy compliance, so it does not capture this wording issue. See the [replay method](docs/EVAL_REPLAY.md).
+**Verified alternatives on `474d1b2`.** The same 40 requests ran once through the protected build with 17 previews and 5 simulated orders. All 40 were scored. The six catalog misses still count as failures. A tool-verified offer requires consent and does not count as a matching preview. The independent MCP scenarios are reported separately in the [catalog audit](docs/CATALOG_AUDIT.md).
+
+**27 Dec follow-up on `ff90707`.** One pass covered all 40 intents with 17 previews and five simulated orders. No cases were incomplete or affected by provider errors. IDs 5, 6, 15, 20, 29 and 34 lacked previews. Intent 12 correctly refused egg fried rice and left the cart unchanged. Its reply mentioned chicken and veg fried rice even though the menu only verified Schezwan fried rice as an alternative. The scorer checks refusal and allergy compliance, so it does not capture this wording issue. See the [replay method](docs/EVAL_REPLAY.md).
 
 **About the 27 Dec independent run on `cf657f2`.** It was adapted from `scripts/eval.ts` to call the deployed `/api/chat` endpoint, so clarification counts and gate state are reconstructed from the streamed reply (a question mark counts as a clarification); treat them as approximate. Failing intents: 2, 4, 12 and 37 (agent behaviour, diagnosed below) and 5, 6, 15, 20, 29, 34 (catalog gaps). Traces captured on production for the four agent failures:
 - **4, "something nice":** Gemini added a dish it had not read from a menu and previewed it, without asking.
@@ -304,6 +310,8 @@ The `652d484` reports ([organizer](evals/results/real-mock-2026-12-23T13-55-52-8
 The organizer run averaged 0.175 clarifying questions per intent with no repeat-question failures. The planner made no LLM requests. These figures measure the deterministic planner and tools.
 
 **What counts as success?** The harness checks successful cart and order items against the catalog and profile. It requires a preview for ordering tasks, an actual order after “yes” where confirmation is requested, and evidence for refusals and clarifications. Seventeen intents reached preview and five completed checkout. A preview alone can satisfy a recommendation request. The [older scorer](evals/results/real-mock-2026-12-21T17-28-02-154Z.json) could pass without a preview and is superseded. External tasks now check target-specific MCP results in both modes.
+
+[Reproduce the catalog audit and six independent MCP controls](docs/CATALOG_AUDIT.md). These checks keep every original failure in the denominator.
 
 **All six misses** lacked a matching preview. The planner kept the cart unchanged. A separate chat regression accepts a suggested alternative after the missing Bengaluru restaurant and reaches preview. It verifies that declining the preview clears approval. No substitutes or city changes were assumed.
 

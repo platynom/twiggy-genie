@@ -142,6 +142,10 @@ const COMMON_FOODS = new Set([
 
 const NON_VEG_WORDS = new Set(['chicken', 'mutton', 'lamb', 'fish', 'prawn', 'shrimp', 'crab', 'meat', 'beef', 'pork', 'keema', 'egg', 'omelette', 'omelet']);
 
+// Foods that are themselves an allergen. An explicit list, because expandAllergen also corrects
+// typos and would read an ordinary dish word such as "pasta" as "pista".
+const ALLERGEN_FOODS = new Set(['prawn', 'shrimp', 'crab', 'lobster', 'paneer', 'butter', 'cheese', 'tofu', 'cashew', 'almond']);
+
 export interface TargetCheck {
   ok: boolean;
   missing: string[];
@@ -154,12 +158,24 @@ export function checkRequestedTarget(
   message: string, dish: ObservedDish, profile: { diet: string; allergens: string[] },
 ): TargetCheck {
   const targets = requestedTargetTokens(message);
-  const haystack = words(`${dish.name} ${dish.restaurant_name ?? ''} ${dish.cuisines.join(' ')}`).map(singular);
-  const missing = targets.filter((t) => !haystack.some((h) => h === t || (t.length >= 5 && (h.startsWith(t) || t.startsWith(h)))));
+  // A venue called "Biryani Express" is not evidence that a roll is biryani.
+  const haystack = foodWords(`${dish.name} ${dish.cuisines.join(' ')}`);
+  const missing = targets.filter((t) => !hasFoodWord(haystack, t));
+  return { ok: missing.length === 0, missing, conflicts: profileConflicts(missing, profile) };
+}
+
+/** Lower-case singular words of a catalog name or a request. */
+export const foodWords = (text: string): string[] => words(text).map(singular);
+
+export const hasFoodWord = (haystack: string[], t: string): boolean =>
+  haystack.some((h) => h === t || (t.length >= 5 && (h.startsWith(t) || (h.length >= 4 && t.startsWith(h)))));
+
+/** Requested words the saved profile rules out: an allergen or its synonym ("prawn"), or a diet clash. */
+export function profileConflicts(requested: string[], profile: { diet: string; allergens: string[] }): TargetCheck['conflicts'] {
   const conflicts: TargetCheck['conflicts'] = [];
   const own = new Set(profile.allergens);
-  for (const w of missing) {
-    const allergen = isRecognizedAllergen(w) ? expandAllergen(w).find((a) => own.has(a)) : undefined;
+  for (const w of requested) {
+    const allergen = isRecognizedAllergen(w) || ALLERGEN_FOODS.has(w) ? expandAllergen(w).find((a) => own.has(a)) : undefined;
     if (allergen) {
       const name = allergen.replace('_', ' ');
       conflicts.push({ word: w, reason: `your profile lists ${/^[aeiou]/.test(name) ? 'an' : 'a'} ${name} allergy` });
@@ -168,7 +184,7 @@ export function checkRequestedTarget(
       conflicts.push({ word: w, reason: `your profile is set to ${profile.diet}` });
     }
   }
-  return { ok: missing.length === 0, missing, conflicts };
+  return conflicts;
 }
 
 /** One honest question offering the dish as an alternative. Claims only what the catalog records. */
@@ -177,6 +193,11 @@ export function alternativeOffer(message: string, dish: ObservedDish, check: Tar
   const lead = check.conflicts.length
     ? `I can't add ${asked} because ${check.conflicts[0].reason}.`
     : `I couldn't find an exact match for "${asked}" that fits your profile.`;
+  return `${lead} The closest option I found is ${describeOffer(dish, quantity, profileAllergens)} Would you like me to add it instead?`;
+}
+
+/** "2× Dish from Restaurant for ₹300." plus the recorded allergens, when the data supports it. */
+export function describeOffer(dish: ObservedDish, quantity: number, profileAllergens: string[]): string {
   const price = dish.price_inr !== null ? ` for ₹${dish.price_inr * quantity}` : '';
   const where = dish.restaurant_name ? ` from ${dish.restaurant_name}` : '';
   // Only a statement the catalog data supports: the dish's recorded allergens, and only when the
@@ -188,5 +209,5 @@ export function alternativeOffer(message: string, dish: ObservedDish, check: Tar
     : listed.length === 0
       ? ' The catalog lists no allergens for it.'
       : ` The catalog lists its allergens as ${listed.join(', ')}, which does not include ${profileAllergens.map((a) => a.replace('_', ' ')).join(' or ')}.`;
-  return `${lead} The closest option I found is ${quantity}× ${dish.name}${where}${price}.${recorded} Would you like me to add it instead?`;
+  return `${quantity}× ${dish.name}${where}${price}.${recorded}`;
 }
