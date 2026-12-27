@@ -46,7 +46,7 @@ Set `APP_BASE_URL` deliberately to the authorized Twiggy target. Both scripts ru
 
 ## Submission review verification
 
-The existing public release at `4c8012e` reported 120 restaurants and 3,000 dishes on Neon. A single harmless prompt through the public demo login received the expected Gemini text in 1,129 ms with zero MCP tool calls. That checks the deployed primary's availability at that moment. The proposed fallback was exercised with mocked providers, including a primary quota rejection followed by an alternate model attempting checkout without approval. The confirmation gate blocked the attempt before MCP dispatch. Live fallback verification awaits an approved credential environment for the chosen route. The full live evaluation, deployment and submission remain pending.
+The existing public release at `4c8012e` reported 120 restaurants and 3,000 dishes on Neon. A single harmless prompt through the public demo login received the expected Gemini text in 1,129 ms with zero MCP tool calls. That checks the deployed primary's availability at that moment. The proposed fallback was exercised with mocked providers, including a primary quota rejection followed by an alternate model attempting checkout without approval. The confirmation gate blocked the attempt before MCP dispatch. Live fallback verification awaits an approved credential environment for the chosen route. *(Historical, 23 Dec.)* Since then, production moved to `cf657f2`, and an independent 40-intent live run there scored 30/40 after pacing; its first pass hit 4 × HTTP 429 on this key's per-minute limit. See the README's live results table.
 
 ## Model routing and demo qualification
 

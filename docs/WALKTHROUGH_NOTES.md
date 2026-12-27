@@ -77,6 +77,14 @@ Prompts are advisory — an LLM can hallucinate "confirmed", get nudged by promp
 
 ### 2. How does the agent decide to ask vs act?
 
+**Since 27 Dec, three decisions are made in code before or around the model** (`src/agent/request-guards.ts`, applied in `src/agent/loop.ts`):
+- **Nothing named, so ask.** A message made only of filler and mood words ("something nice", "kuch achha", "I'm hungry") gets one fixed question. No model call and no tool call happen, so the cart cannot change. The next message is treated as the answer, and the loop will not ask again.
+- **Only real dishes.** The model can add only a dish that a tool returned in the same turn (a menu, a search sample or the cart). A guessed ID is sent back to it as an error; the server never sees it.
+- **Substitutes need consent.** If the user named a dish or cuisine and the chosen dish does not match those words, the add becomes an offer. The offer explains an allergy or diet conflict and asks "Would you like me to add it instead?". The catalog vocabulary decides which words name food. A "yes" adds that exact dish (the server re-checks it) and shows a preview. Ordering still needs a separate confirmation.
+
+Live evidence that the system prompt alone was not enough: on production `cf657f2`, Gemini answered "something nice" by previewing a dish it never looked up, and answered "egg fried rice" (egg allergy) with a Kung Pao Chicken preview. The prompt already told it to ask first and to wait for approval of substitutes.
+
+
 In live chat, the model decides how to proceed using this rule from [system-prompt.ts](../src/agent/system-prompt.ts).
 
 > Act when the user's request plus their profile pin down a reasonable choice: pick the best compliant option and state the assumption in one line. Ask exactly ONE short clarifying question only when (a) nothing identifies what to order (e.g. 'order food', 'get me something'), (b) the request conflicts with the profile or itself, (c) a reference is ambiguous (e.g. 'make it two' with an empty or multi-item cart), or (d) no compliant option fits and you need the user to relax a constraint. Never ask more than one question before acting.
@@ -89,6 +97,16 @@ In live chat, the model decides how to proceed using this rule from [system-prom
 - [The eval harness](../scripts/eval.ts) reports clarifying questions per intent and counts more than one as a task-quality failure.
 
 ### 3. Tell me about one real eval or dev failure and what you changed.
+
+**Most recent (27 Dec, live Gemini):** "get me a light jain lunch" (intent 2) never reached a preview.
+- **Symptom:** the trace showed `search_restaurants` called six times with `cuisine: "Jain"` or `query: "jain"`, each returning 0 restaurants.
+- **Cause:** Jain is a diet, not a cuisine, and it is already applied from the profile. Our own MCP schema listed "Jain" as a cuisine example, and search matches the term against restaurant and dish names.
+- **Fix:**
+  - search ignores a query or cuisine made only of diet or meal words and says so in `next_step`
+  - the schema example was corrected
+  - the loop refuses to re-run an identical call in the same turn
+- **Evidence:** tests on the real dataset show Jain results in Mumbai and Jain gluten-free results in Bengaluru. The live re-run is listed in the README.
+
 **Best current answer (23 Dec, `FAILURES.md`):** an independent review ran "make it two but keep the entire order under 400 rupees" against the live site with D0001 (₹343) in the cart. Genie set the quantity to 2 and offered a confirmable **₹686** preview: the deterministic "make it two" edit ran before any model saw the limit, and the server had no way to know about a limit typed in chat. The archived live eval showed the same class of bug (₹312 > ₹300, ₹378 > ₹350) but the old scorer counted it as a task failure, not a violation, so it read as "0 violations". What changed: (1) `max_total_inr` on the three cart/checkout tools, checked inside the cart transaction so an over-cap edit rolls back; (2) Genie extracts the cap and injects it into every call; (3) scorer v2 counts budget breaches as violations, so that historical run now shows 2. Same review found `"tree-nuts"` bypassed the allergen normaliser (hyphens survived), and that CI passed after the eval stopped at intent 8 on our own rate limiter; both are fixed with tests.
 
 Earlier examples (also in `FAILURES.md`):

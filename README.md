@@ -9,7 +9,12 @@
 
 **Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, PG 18)
 
-**Current local results (23 Dec 2026, scorer v2, deterministic mock — not a model benchmark, branch `feature/wow-slices`)** · 34/40 organizer intents, 16/16 external MCP tasks and 31/31 synthetic scenarios, zero constraint violations under the stricter v2 scorer. The live site still runs an older revision until the owner deploys. The six misses are catalog gaps listed [below](#eval-results). Live model results after the 23 Dec fixes are **PENDING**.
+**Status (27 Dec 2026).** Production runs `cf657f2` (Neon, schema `0006_spend_limits`, 120 restaurants / 3,000 dishes).
+- **Live Gemini on production** (`gemini-3.5-flash-lite`, independent run through `/api/chat`, scorer v2): **30/40 with 0 observed constraint violations**. Four failures were agent behaviour (intents 2, 4, 12, 37); six were catalog gaps.
+- **Candidate fix:** [PR #3](https://github.com/platynom/twiggy-genie/pull/3) corrects the four agent failures in code. Its live Gemini run is **not yet executed**.
+- **Deterministic mock** (not a model benchmark, scorer v2): 34/40 organizer intents, 16/16 external MCP tasks, 31/31 synthetic scenarios, 0 violations.
+
+[Details and caveats](#eval-results).
 
 ### Test logins
 
@@ -240,7 +245,17 @@ LIVE and MOCK results are kept in **strictly separate tables** (never mixed). Al
 | `eval:external -- --provider live` *(pre-FIX-1)* | [external-live-2026-12-21T08-04-08-753Z.json](evals/results/external-live-2026-12-21T08-04-08-753Z.json) | `gemini` / `gemini-3.5-flash-lite` | 16 (real IDs, neutral prompt) | **16/16 (100.0%)** | **0** | 2.50 | — | 105,182 / 2,459 | $0.037704 | 2 |
 | `eval -- --provider live` Baseline *(pre-FIX-1)* | [real-live-2026-12-21T08-14-33-695Z.json](evals/results/real-live-2026-12-21T08-14-33-695Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 (`data/intents.json`) | **38/40 (95.0%)** | **0** | 3.50 | 9,097ms / 35,793ms | 492,898 / 6,159 | $0.163267 | 11 |
 | `eval -- --provider live` Post-Step-8 *(partial)* | *(halted on intent 13; no file written)* | `gemini` / `gemini-3.5-flash-lite` | 12/40 *(Free Tier 500 RPD cap)* | **12/12 (100.0%)** | **0** | — | — | — | — | 5 *(+4 exhausted)* |
-| `eval:external` / `eval` *(current submission)* | `{{TO_UPDATE}}` | `GEMINI_API_KEY_EVAL` or `GROQ_API_KEY_EVAL` | 16 / 40 | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | — |
+| Independent run on **production `cf657f2`** through `/api/chat` (27 Dec), first pass | [real-live-…06-30-34](evals/results/independent/real-live-2026-12-27T06-30-34-926Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 | 9/40 *(28 cases hit provider cooldown after 4 × HTTP 429; not functional results)* | 0 | — | — | 73,271 / 896 | $0.024221 | 4 |
+| Same, paced retry of the 28 provider-affected cases (≈13 s between intents) | [real-live-…06-41-54](evals/results/independent/real-live-2026-12-27T06-41-54-484Z.json) | `gemini` / `gemini-3.5-flash-lite` | 28 | 21/28 | 0 | 4.86 | 8,790ms / 19,540ms | 330,427 / 4,162 | $0.109533 | 0 |
+| **Combined (retained per-intent rows)** | both files above | `gemini` / `gemini-3.5-flash-lite` | 40 | **30/40 (75%)** | **0** | — | — | 403,698 / 5,058 | $0.133754 | 4 (187 attempts) |
+| Candidate [PR #3](https://github.com/platynom/twiggy-genie/pull/3) | — | — | 40 | **not executed** *(needs an isolated preview deployment with provider keys)* | — | — | — | — | — | — |
+
+**About the 27 Dec independent run.** It was adapted from `scripts/eval.ts` to call the deployed `/api/chat` endpoint, so clarification counts and gate state are reconstructed from the streamed reply (a question mark counts as a clarification); treat them as approximate. Failing intents: 2, 4, 12 and 37 (agent behaviour, diagnosed below) and 5, 6, 15, 20, 29, 34 (catalog gaps). Traces captured on production for the four agent failures:
+- **4, "something nice":** Gemini added a dish it had not read from a menu and previewed it, without asking.
+- **12, "egg fried rice" with an egg allergy:** Gemini silently previewed Kung Pao Chicken.
+- **2 and 37:** Gemini searched `cuisine: "Jain"` five or six times. No catalog name contains "jain" (the tool schema listed it as a cuisine example), so every search returned 0. In intent 37 it then wrongly said no Jain gluten-free food existed.
+
+PR #3 fixes these in code: a one-question gate for vague requests, consent before any substitute, no adding unseen dishes, diet-only search terms ignored with an explanation, and no repeated identical calls. See [failure log entry 12](FAILURES.md).
 
 **Corrected counter (scorer v2, 23 Dec):** the archived 40-intent live run reported 0 violations, but intents 1 and 28 went over the user's stated budget (₹312 > ₹300, ₹378 > ₹350). Scorer v2 counts budget breaches as violations, so that run has **2 violations** under the current definition. These breaches motivated the server-side `max_total_inr` cap.
 
@@ -248,7 +263,11 @@ The archived live runs preceded the pricing fix and used a looser scorer. Their 
 
 #### MOCK Provider Results
 
-Deterministic planner and real HTTP MCP endpoint on local PGlite, scorer v2, branch `feature/wow-slices` with all W1–W5 features on (23 Dec 2026). These measure the tools and guardrails, not a model. The same 34 organizer IDs pass as on `652d484` (no regression; misses 5, 6, 15, 20, 29, 34 unchanged).
+Deterministic planner and real HTTP MCP endpoint on local PGlite, scorer v2. These measure the tools and guardrails, not a model. The table links the 23 Dec reports. The 27 Dec candidate ([PR #3](https://github.com/platynom/twiggy-genie/pull/3), [CI run 52073540301](https://github.com/platynom/twiggy-genie/actions/runs/52073540301)) gives the same results:
+- 34/40 complete, same pass IDs; misses 5, 6, 15, 20, 29, 34
+- 16/16 external, 31/31 synthetic, red-team 26/26, 0 violations
+- the same with every feature flag off
+- 818 unit tests pass + 1 conditional skip
 
 | Suite | Success | Violations | Mean tools | p50 / p95 latency | Run status | Model cost |
 | --- | ---: | ---: | ---: | ---: | --- | ---: |

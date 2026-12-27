@@ -1,5 +1,7 @@
 # Neon migration runbook (0003_cart_constraints, 0004_groups, 0005_review_bindings)
 
+> **Status (27 Dec 2026):** production Neon is at `0006_spend_limits` (all of 0003–0006 applied; health reports `schema: 0006_spend_limits.sql`). The steps below are kept for reference and for a fresh environment. PR #3 adds no migration.
+
 Owner-run only. Nothing in this repository changes production by itself: Neon production never
 migrates at runtime (`createDb` skips `ensureMigrated` when `DATABASE_URL` is set and
 `NODE_ENV=production`), builds never open a database connection (verified by building with an

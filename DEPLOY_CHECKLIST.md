@@ -27,7 +27,8 @@ npx vercel env add GROQ_MODEL --environment production --type config
 
 ## 3. Deploy the submission revision
 
-> **This release needs one additive migration on production (`0006_spend_limits`; `0003`–`0005` are already applied).**
+> **Status (27 Dec): `0006_spend_limits` is applied on production; PR #3 needs no migration.** For a fresh database the steps below still apply.
+> **(Historical) The 26 Dec release needed one additive migration on production (`0006_spend_limits`; `0003`–`0005` were already applied).**
 > **Apply it FIRST, with the migration-only command and a backup, following**
 > **[docs/MIGRATION_RUNBOOK.md](docs/MIGRATION_RUNBOOK.md).** That is the only database step this release requires.
 > Step 4 (`npm run seed:demo`) is an optional demo reset: it also migrates, but it resets the three demo

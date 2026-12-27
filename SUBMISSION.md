@@ -13,8 +13,9 @@ Next: OAuth for public connectors, a shared rate limiter, and real courier track
 | Mode | Genie intents | External MCP tasks | Constraint violations |
 | --- | --- | --- | --- |
 | Historical LIVE baseline (21 Dec) | 38/40 | 16/16 | 0 reported; **2 under scorer v2** (intents 1 and 28 over budget) |
-| Current LIVE refresh | PENDING | PENDING | PENDING |
-| Current MOCK (23 Dec, scorer v2; not a model benchmark) | 34/40 | 16/16 | 0 in both suites |
+| LIVE on production `cf657f2` (27 Dec, independent run via `/api/chat`, paced retry after 429s) | 30/40 | not re-run | 0 observed |
+| LIVE on candidate PR #3 | not executed | not executed | — |
+| Current MOCK (27 Dec candidate, scorer v2; not a model benchmark) | 34/40 | 16/16 | 0 in both suites |
 
 The historical scorer could accept missing orders. The stricter run counted six unavailable catalog requests as failures, with 17 previews and five completed orders. The other scenarios include refusals and clarifications. The [README](README.md#eval-results) links the results. The [deployment checklist](DEPLOY_CHECKLIST.md) describes the live refresh.
 
