@@ -15,7 +15,7 @@ Short answers for judges. The full method and every figure are in [EVALUATION_ME
 - a non-matching dish becomes an offer that needs the user's yes
 - diet words are ignored as search terms
 
-The same 34 pass on `ff90707`, `474d1b2`, `33b3923` and the current production build `bb16817`. One staged build in between (`d357645`) scored 33/40, so we did not release it; we fixed the cause and ran all 40 again.
+The same 34 pass on every released build since: `474d1b2`, `33b3923`, `bb16817` and the current `1e8a6ef`. Two staged builds in between (`d357645` and `17605ce`) scored 33/40, so we did not release them; we fixed each cause and ran all 40 again.
 
 **4. Why are six requests impossible?** In the supplied catalog:
 - Pune has 0 biryani dishes (intents 5 and 29)
@@ -56,7 +56,7 @@ Any catalog dish named in the reply that no tool returned is a failure.
 
 **12. How are unauthorized orders prevented?** On the server: an order needs a preview's confirmation ID, bound to the cart, single-use and expiring. Above ₹2,000 it also needs a second explicit acknowledgement. In the agent: an alternative is only offered; accepting it adds and previews, and placing still needs a separate yes. On the six impossible requests, no add, preview, order or cancel succeeded.
 
-**13. How are cost and latency measured?** From the model usage the server reports for each turn: 149 Gemini requests, 339,341 input and 3,761 output tokens, about $0.111 at list price, and per-intent latency of 2,921 ms median and 5,042 ms p95 on `bb16817`. We had 0 rate-limit responses and 0 fallback calls.
+**13. How are cost and latency measured?** From the model usage the server reports for each turn: 140 Gemini requests, 319,616 input and 3,548 output tokens, about $0.105 at list price, and per-intent latency of 2,540 ms median and 4,663 ms p95 on `1e8a6ef`. We had 0 rate-limit responses and 0 fallback calls.
 
 **14. What are the limits?**
 - Both scorers are ours.
