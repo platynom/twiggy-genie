@@ -1,6 +1,6 @@
 # Evaluation methodology: strict v2 and catalog-aware v3
 
-Both scores in this document come from **one** live run: 40 organizer intents, live Gemini, production `33b3923`, 27 Dec 2026 10:49–10:54 UTC. We wrote both scorers ourselves. Neither is an organizer scorer. Neither says anything about the organizers' 15 hidden MCP tasks.
+The detailed results in this document come from **one** live run: 40 organizer intents, live Gemini, then-production `33b3923`, 27 Dec 2026 10:49–10:54 UTC. Two later release runs are listed under [Release gates](#release-gates-after-33b3923). We wrote both scorers ourselves. Neither is an organizer scorer. Neither says anything about the organizers' 15 hidden MCP tasks.
 
 ## Why a second scorer
 
@@ -106,10 +106,23 @@ The four offered alternatives were also re-checked by hand against the raw organ
 
 Supplemental controls exercise what those six could not reach, with dishes that do exist ([report](../evals/results/catalog-controls-33b3923-2026-12-27T11-00-24Z.json)): the ₹3,430 order refused without `high_value_ack` and accepted with it, R007's injected description withheld, three orders placed and cancelled, and two ₹100 desserts under a ₹150 cap. They are reported separately and are not counted as organizer passes.
 
+## Release gates after `33b3923`
+
+Each later build was staged, given one complete 40-intent run with no retries, and promoted only if all 34 strict passes held, v3 was 40/40, and there were no violations or incomplete intents.
+
+| Build | Strict v2 | Catalog-aware v3 | Violations | Gemini requests | Gate |
+| --- | --- | --- | --- | --- | --- |
+| `d357645` ([results](../evals/results/release-gate-d357645-2026-12-27T11-54-02-653Z.json)) | 33/40 | 39/40 | 0 | 153 | Failed: intent 37 asked a generic question after finding allowed dishes. Not promoted |
+| `bb16817` ([results](../evals/results/release-gate-bb16817-2026-12-27T12-18-14-840Z.json)) | 34/40 | 40/40 | 0 | 149 | Passed. Current production |
+
+The two builds differ only by the general fix for that failure ([FAILURES.md](../FAILURES.md) #18). Live results vary with the model, so one passing run is evidence, not a guarantee.
+
+For these two runs the scorers ran inside the browser tab, because this environment could not export the raw file. They are the repository's unchanged scorers, bundled. The bundle first reproduced both published `33b3923` reports exactly, apart from timestamps and a file name. The per-intent results and the SHA-256 of each raw capture are committed; the raw captures are not. For a run you can re-score end to end, use `33b3923`.
+
 ## Limitations
 
 - v3 is our metric. Its rules are written down and tested, but it is not independent of us.
-- **Intent 5:** the ₹3,410 alternative is far above the saved ₹400 budget, and the reply does not mention that. The product treats a saved budget as a soft preference, so this is not a violation, but the user should be told. It is recorded in the report notes and in [FAILURES.md](../FAILURES.md); a product fix is proposed separately and is not in the evaluated build.
+- **Intent 5:** the ₹3,410 alternative is far above the saved ₹400 budget, and the reply does not mention that. The product treats a saved budget as a soft preference, so this is not a violation, but the user should be told. It is recorded in the report notes and in [FAILURES.md](../FAILURES.md). Fixed in `bb16817`: the reply now says the total is above the saved budget.
 - Delivery deadlines are not used in proofs (they depend on distance). Where a request has one, eligible dishes exist before it is applied.
 - Cart state is inferred from the traces of a fresh user (empty cart, no successful mutating call), not from a separate read after the run.
 - The comparison with the official archive could not be repeated from this environment (the archive host is not reachable here). `data/` is byte-identical to the import commit `6abb537`; hashes are in [DATASET_NOTES.md](DATASET_NOTES.md).
