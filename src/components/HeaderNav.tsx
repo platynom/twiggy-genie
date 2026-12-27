@@ -77,7 +77,7 @@ export function HeaderNav({ user, plannerEnabled }: { user: HeaderUser | null; p
             <button type="button" onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}
               aria-label={`Account menu for ${user.name}`}
               className="flex h-10 items-center gap-2 rounded-full border border-white/[0.08] bg-ink-850 py-1 pl-1 pr-2.5 text-sm text-fg hover:border-brand-400/50">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-600 text-xs font-bold text-[#1a0d00]">{initials}</span>
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-brand-600 text-xs font-bold text-[#2a0614]">{initials}</span>
               <span className="hidden max-w-[9rem] truncate lg:inline">{user.name}</span>
               <Icon name="chevron-down" size={14} className="text-muted" />
             </button>

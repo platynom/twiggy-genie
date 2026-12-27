@@ -8,7 +8,7 @@
  * Called by: MessageFeed (in place of the stored welcome message).
  */
 import { useEffect, useState } from 'react';
-import { GenieAvatar } from '../brand/Brand';
+import { Thali } from '../home/Thali';
 import { Icon } from '../ui/Icon';
 
 export interface ProfileSummary { name: string; diet: string; city: string; default_budget: number; allergens: string[] }
@@ -45,11 +45,11 @@ export function WelcomeState({ profile, onPrompt, plannerEnabled, onPlan, usualL
 
   return (
     <div className="mx-auto w-full max-w-2xl animate-rise py-4 sm:py-8">
-      <div className="flex items-center gap-3">
-        <GenieAvatar size={44} />
-        <div>
-          <h2 className="font-display text-xl font-bold text-fg sm:text-2xl">{first ? `Hi ${first}, what's on your mind?` : "What's on your mind?"}</h2>
-          <p className="text-sm text-muted">{budget ? `Let's find something that fits your ${budget} budget.` : 'Tell me what you feel like eating.'}</p>
+      <div className="flex items-center gap-4 sm:gap-6">
+        <Thali className="w-20 flex-none sm:w-36" />
+        <div className="min-w-0">
+          <h2 className="show text-[1.75rem] text-fg sm:text-[2.75rem]">{first ? `Hi ${first}, what's on your mind?` : "What's on your mind?"}</h2>
+          <p className="mt-2 text-sm text-muted sm:text-base">{budget ? `Let's find something that fits your ${budget} budget.` : 'Tell me what you feel like eating.'}</p>
         </div>
       </div>
 

@@ -131,7 +131,7 @@ export function ChatSidebars({
       <div className="flex items-center gap-3 px-4 py-2.5 lg:pt-5">
         <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-ink-800 text-brand-300 ring-1 ring-white/10">
           <Icon name="cart" size={18} />
-          {count > 0 && <span key={count} className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full bg-brand-500 px-1 text-center text-[11px] font-bold leading-5 text-[#1a0d00] animate-pop">{count}</span>}
+          {count > 0 && <span key={count} className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full bg-brand-500 px-1 text-center text-[11px] font-bold leading-5 text-[#2a0614] animate-pop">{count}</span>}
         </span>
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-bold text-fg">Live Cart</h2>

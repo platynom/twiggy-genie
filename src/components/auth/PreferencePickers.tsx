@@ -20,7 +20,7 @@ export function DietPicker({ value, onChange }: { value: Diet; onChange: (d: Die
   return (
     <fieldset>
       <legend className="label">Diet</legend>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2">
         {DIETS.map((d) => (
           <label key={d.value} className={`cursor-pointer rounded-xl p-2.5 ring-1 transition ${value === d.value ? 'bg-brand-500/10 ring-brand-400/70' : 'bg-ink-950 ring-white/[0.09] hover:ring-white/25'}`}>
             <input type="radio" name="diet" value={d.value} checked={value === d.value} onChange={() => onChange(d.value)} className="sr-only" />
