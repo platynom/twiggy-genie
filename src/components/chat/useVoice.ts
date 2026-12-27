@@ -7,15 +7,17 @@
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { transcriptOf, voiceErrorText } from './voice-text';
 
 interface BrowserSpeechRecognition {
   lang: string;
   interimResults: boolean;
   onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((e: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort: () => void;
 }
 
 type SpeechWindow = {
@@ -35,7 +37,8 @@ function getVoiceOutSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
 
-export function useVoice(onTranscript: (transcript: string) => void) {
+/** `onHeard` receives everything heard since the mic was pressed, updated while the user speaks. */
+export function useVoice(onHeard: (heard: string) => void) {
   const voiceInSupported = useSyncExternalStore(noopSubscribe, getVoiceInSupported, () => false);
   const voiceOutSupported = useSyncExternalStore(noopSubscribe, getVoiceOutSupported, () => false);
   const [listening, setListening] = useState(false);
@@ -45,7 +48,7 @@ export function useVoice(onTranscript: (transcript: string) => void) {
 
   useEffect(() => {
     return () => {
-      recognitionRef.current?.stop();
+      recognitionRef.current?.abort();
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
@@ -61,26 +64,43 @@ export function useVoice(onTranscript: (transcript: string) => void) {
       return;
     }
     if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
+      recognitionRef.current.stop(); // keeps what was heard so far
       setListening(false);
       return;
     }
     setVoiceNotice(null);
+    if (voiceOutSupported) window.speechSynthesis.cancel(); // do not transcribe Genie's own voice
     const rec = new Rec();
+    const current = () => recognitionRef.current === rec;
     rec.lang = 'en-IN';
-    rec.interimResults = false;
+    rec.interimResults = true;
     rec.onresult = (e) => {
-      const transcript = e.results?.[0]?.[0]?.transcript ?? '';
-      if (transcript) onTranscript(transcript);
+      const heard = transcriptOf(e.results);
+      if (current() && heard) onHeard(heard);
     };
-    rec.onerror = () => {
-      setVoiceNotice('Could not capture voice input. You can type instead.');
+    rec.onerror = (e) => {
+      if (!current()) return;
+      setVoiceNotice(voiceErrorText(e?.error));
       setListening(false);
     };
-    rec.onend = () => setListening(false);
+    rec.onend = () => { if (current()) setListening(false); };
     recognitionRef.current = rec;
     setListening(true);
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setVoiceNotice(voiceErrorText(undefined));
+      setListening(false);
+    }
+  }
+
+  /** Stops listening and ignores anything still arriving (the message was sent or edited by hand). */
+  function cancelVoiceInput() {
+    const rec = recognitionRef.current;
+    if (!rec) return;
+    recognitionRef.current = null;
+    rec.abort();
+    setListening(false);
   }
 
   function toggleSpeakReplies() {
@@ -108,6 +128,7 @@ export function useVoice(onTranscript: (transcript: string) => void) {
     speakReplies,
     voiceNotice,
     toggleVoiceInput,
+    cancelVoiceInput,
     toggleSpeakReplies,
     speakText,
   };

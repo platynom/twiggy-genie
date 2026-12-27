@@ -3,8 +3,8 @@
 /**
  * What: The chat message composer: auto-growing text area, Enter to send (Shift+Enter for a new
  *       line), voice input and read-aloud toggles, and a busy state that blocks duplicate sends.
- * Why: Replaces the single-line input and text "Mic"/"TTS" buttons. Voice behaviour is unchanged:
- *      the microphone is only requested when the user presses the mic button.
+ * Why: Replaces the single-line input and text "Mic"/"TTS" buttons. The microphone is only
+ *      requested when the user presses the mic button; speech appears in the text area as it is heard.
  * Called by: src/app/chat/page.tsx.
  */
 import { useEffect, useRef } from 'react';
@@ -58,7 +58,7 @@ export function Composer(p: ComposerProps) {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); p.onSend(); }
         }}
         aria-label="Message Genie"
-        placeholder='Ask Genie… e.g. "spicy veg under ₹300"'
+        placeholder={p.listening ? 'Listening… speak now' : 'Ask Genie… e.g. "spicy veg under ₹300"'}
         className="max-h-40 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-5 text-fg outline-none placeholder:text-subtle"
       />
       <button type="submit" disabled={p.sending || !p.value.trim()} aria-label="Send"

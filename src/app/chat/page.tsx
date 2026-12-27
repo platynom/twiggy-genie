@@ -24,6 +24,7 @@ import type {
 import { PlanCard, type ApplyResult, type PlanFormValue, type ProposeResponse } from '@/components/chat/PlanCard';
 import { useCartSync } from '@/components/chat/useCartSync';
 import { useVoice } from '@/components/chat/useVoice';
+import { withSpeech } from '@/components/chat/voice-text';
 import { Composer } from '@/components/chat/Composer';
 import { WelcomeState, type ProfileSummary } from '@/components/chat/WelcomeState';
 import { CUISINE_PROMPTS, intentMessage, isCuisine, takePendingIntent } from '@/lib/pending-intent';
@@ -66,9 +67,9 @@ export default function ChatPage() {
   const endRef = useRef<HTMLDivElement | null>(null);
   const messagesRef = useRef<ChatMsg[]>([]);
   const streamRef = useRef<EventSource | null>(null);
-  const voice = useVoice((transcript) =>
-    setInput((prev) => (prev ? `${prev} ${transcript}` : transcript)),
-  );
+  // Speech is written into the message box while the user talks, after anything already typed.
+  const typedBeforeVoice = useRef('');
+  const voice = useVoice((heard) => setInput(withSpeech(typedBeforeVoice.current, heard)));
 
   async function refreshSidebars() {
     const [pRes, cRes, oRes, uRes] = await Promise.all([
@@ -338,6 +339,7 @@ export default function ChatPage() {
   async function sendMessage(text: string) {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
+    voice.cancelVoiceInput();
     lastUserText.current = trimmed;
     setAtBottom(true);
     setSending(true);
@@ -621,18 +623,18 @@ export default function ChatPage() {
             </div>
           )}
           {voice.voiceNotice && (
-            <p className="mb-2 flex items-center gap-2 rounded-xl bg-warn/10 px-3 py-2 text-[11px] text-warn"><Icon name="info" size={13} />{voice.voiceNotice}</p>
+            <p className="mb-2 flex items-center gap-2 rounded-xl bg-warn/10 px-3 py-2 text-xs text-warn" role="status"><Icon name="info" size={14} />{voice.voiceNotice}</p>
           )}
           <Composer
             value={input}
-            onChange={setInput}
+            onChange={(v) => { voice.cancelVoiceInput(); setInput(v); }}
             onSend={() => void sendMessage(input)}
             sending={sending}
             listening={voice.listening}
             speakReplies={voice.speakReplies}
             voiceInSupported={voice.voiceInSupported}
             voiceOutSupported={voice.voiceOutSupported}
-            onToggleMic={voice.toggleVoiceInput}
+            onToggleMic={() => { if (!voice.listening) typedBeforeVoice.current = input; voice.toggleVoiceInput(); }}
             onToggleSpeak={voice.toggleSpeakReplies}
           />
           <p className="mt-1.5 hidden text-center text-[11px] text-subtle sm:block">Genie always shows a preview and asks before placing an order. Orders are simulated.</p>
