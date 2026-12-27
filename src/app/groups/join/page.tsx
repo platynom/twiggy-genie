@@ -52,7 +52,9 @@ export default function JoinGroupPage() {
       else setSummary(body.invite);
       setSignedIn(Boolean(body.signed_in));
       setLoading(false);
-    })();
+    })().catch(() => {
+      if (active) { setError('Could not check the invite. Open the invite link again.'); setLoading(false); }
+    });
     return () => { active = false; };
   }, []);
 

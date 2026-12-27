@@ -109,6 +109,13 @@ export function ChatSidebars({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Restaurant text requested from the conversation appears in this panel, which starts collapsed
+  // on small screens: open it, otherwise the tap seems to do nothing.
+  const [shownDesc, setShownDesc] = useState(untrustedDesc);
+  if (untrustedDesc !== shownDesc) {
+    setShownDesc(untrustedDesc);
+    if (untrustedDesc) setOpen(true);
+  }
   const count = cart?.items.reduce((s, i) => s + i.quantity, 0) ?? 0;
   const active = orders.find((o) => !['DELIVERED', 'CANCELLED'].includes(o.status));
 
@@ -227,14 +234,16 @@ export function ChatSidebars({
                   </div>
                   <p className="text-[11px] text-subtle"><code>{o.order_id}</code>{!['DELIVERED', 'CANCELLED'].includes(o.status) ? ` · about ${o.minutes_remaining} min left` : ''}</p>
                   <Timeline o={o} />
-                  <div className="mt-2.5 flex items-center justify-between text-[11px]">
-                    <button type="button" onClick={() => onWatchOrder(o.order_id)} className="font-medium text-sky-300 hover:underline">
-                      {o.status === 'DELIVERED' || o.status === 'CANCELLED' ? o.status : `Watch live (~${o.minutes_remaining}m)`}
-                    </button>
-                    {(o.status === 'PLACED' || o.status === 'ACCEPTED') && (
-                      <button type="button" onClick={() => onCancelOrder(o.order_id)} className="font-medium text-bad hover:underline">Cancel</button>
-                    )}
-                  </div>
+                  {!['DELIVERED', 'CANCELLED'].includes(o.status) && (
+                    <div className="mt-2.5 flex items-center justify-between text-[11px]">
+                      <button type="button" onClick={() => onWatchOrder(o.order_id)} className="font-medium text-sky-300 hover:underline">
+                        Watch live (~{o.minutes_remaining}m)
+                      </button>
+                      {(o.status === 'PLACED' || o.status === 'ACCEPTED') && (
+                        <button type="button" onClick={() => onCancelOrder(o.order_id)} className="font-medium text-bad hover:underline">Cancel</button>
+                      )}
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>

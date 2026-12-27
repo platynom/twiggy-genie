@@ -12,6 +12,7 @@ import { FormError } from '@/components/auth/AuthShell';
 import { AllergenPicker, DietPicker } from '@/components/auth/PreferencePickers';
 import { Icon } from '@/components/ui/Icon';
 import { useEffect, useState, type FormEvent } from 'react';
+import { SERVED_CITIES } from '@/lib/cities';
 
 interface ProfileData {
   address: string;
@@ -27,6 +28,7 @@ interface TokenMeta {
   token_prefix: string;
   created_at: string;
   last_used_at: string | null;
+  revoked_at: string | null;
 }
 
 export default function ProfilePage() {
@@ -39,16 +41,8 @@ export default function ProfilePage() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  async function loadAll() {
-    const pRes = await fetch('/api/profile');
-    if (pRes.status === 401) {
-      router.push('/login');
-      return;
-    }
-    const pJson = (await pRes.json()) as { profile: ProfileData };
-    setProfile(pJson.profile);
-    setAllergensText((pJson.profile.allergens ?? []).join(', '));
-
+  // Tokens only: re-reading the profile here would discard unsaved diet or allergy edits.
+  async function loadTokens() {
     const tRes = await fetch('/api/tokens');
     if (tRes.ok) {
       const tJson = (await tRes.json()) as { tokens: TokenMeta[] };
@@ -65,6 +59,7 @@ export default function ProfilePage() {
         router.push('/login');
         return;
       }
+      if (!pRes.ok) throw new Error(`HTTP ${pRes.status}`);
       const pJson = (await pRes.json()) as { profile: ProfileData };
       if (!active) return;
       setProfile(pJson.profile);
@@ -75,7 +70,9 @@ export default function ProfilePage() {
         const tJson = (await tRes.json()) as { tokens: TokenMeta[] };
         setTokens(tJson.tokens ?? []);
       }
-    })();
+    })().catch(() => {
+      if (active) setError('Could not load your profile. Refresh the page to try again.');
+    });
     return () => {
       active = false;
     };
@@ -112,6 +109,8 @@ export default function ProfilePage() {
         setAllergensText(data.profile.allergens.join(', '));
       }
       setStatusMsg('Profile saved.');
+    } catch {
+      setError('Could not reach the server, so your changes may not be saved. Try again.');
     } finally {
       setSaving(false);
     }
@@ -130,7 +129,11 @@ export default function ProfilePage() {
       return;
     }
     setMintedToken(data.token ?? null);
-    await loadAll();
+    await loadTokens();
+  }
+
+  if (!profile && error) {
+    return <main id="main" className="mx-auto max-w-5xl px-4 py-10 sm:px-6"><FormError message={error} /></main>;
   }
 
   if (!profile) {
@@ -161,7 +164,10 @@ export default function ProfilePage() {
             )}
             <div className="grid gap-4 sm:grid-cols-[1fr_2fr]">
               <label className="block"><span className="label">City</span>
-                <input value={profile.city} onChange={(e) => setProfile({ ...profile, city: e.target.value })} className="field" />
+                <select value={profile.city} onChange={(e) => setProfile({ ...profile, city: e.target.value })} className="field">
+                  {!SERVED_CITIES.includes(profile.city) && <option value={profile.city}>{profile.city} (not served)</option>}
+                  {SERVED_CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
               </label>
               <label className="block"><span className="label">Delivery address</span>
                 <input value={profile.address} autoComplete="street-address" onChange={(e) => setProfile({ ...profile, address: e.target.value })} className="field" />
@@ -208,7 +214,7 @@ export default function ProfilePage() {
                     <div className="truncate font-medium text-fg">{t.label}</div>
                     <code className="text-subtle">{t.token_prefix}…</code>
                   </div>
-                  <span className={`chip ${t.last_used_at ? 'border-ok/30 text-ok' : ''}`}>{t.last_used_at ? 'used' : 'unused'}</span>
+                  <span className={`chip ${!t.revoked_at && t.last_used_at ? 'border-ok/30 text-ok' : ''}`}>{t.revoked_at ? 'revoked' : t.last_used_at ? 'used' : 'unused'}</span>
                 </li>
               ))
             )}

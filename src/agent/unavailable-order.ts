@@ -71,6 +71,9 @@ function splitRestrictions(message: string) {
   return { wanted, avoid: [...avoid], unclear };
 }
 
+/** Catalog allergens this message itself rules out: "no peanuts", "allergic to soy", "dairy-free". */
+export const statedAllergens = (message: string): string[] => splitRestrictions(message).avoid;
+
 const NUMBERED_PLACE = /\b[Ff]rom\s+((?:(?!(?:under|below|within|for|in|with|max|less|than|at|and)\b)[\p{L}'’&-]+\s+){1,4}\d{1,4})\b(?!\s*(?:min|hour|rs|rupee|people|am\b|pm\b))/u;
 const CAPITALISED_PLACE = /\b[Ff]rom\s+((?:\p{Lu}[\p{L}'’&-]*\s+)+\p{Lu}[\p{L}'’&-]*)(?![\p{L}'’&-]|\s+(?:restaurants?|places?|joints?|cuisine|food)\b)/u;
 
@@ -240,7 +243,12 @@ export async function resolveUnavailableOrder(input: UnavailableOrderInput): Pro
       : `I couldn't find ${asked ? `"${asked}"` : 'a suitable dish'}${place ? ` at ${place}` : ''} available in the ${profile.city} options I checked (${limits}).`;
 
   if (choice && quantity !== null) {
-    const offer = describeOffer(choice.dish, quantity, allergens);
+    // A saved budget is a soft preference (only a stated cap is enforced), so an offer above it is
+    // allowed, but the user is told before being asked: "10× Chilli Paneer for ₹3,410" against ₹400.
+    const total = cost(choice);
+    const budgetNote = cap === null && profile.defaultBudget > 0 && total > profile.defaultBudget
+      ? ` That is above your saved ₹${profile.defaultBudget} budget.` : '';
+    const offer = describeOffer(choice.dish, quantity, allergens) + budgetNote;
     const reply = !conflicts.length && isRequested(choice)
       ? `I found a match in ${profile.city}: ${offer} Would you like me to add it?`
       : `${lead} ${targets.length ? 'The closest option I found is' : 'An open option from another restaurant is'} ${offer} Would you like me to add it instead?`;

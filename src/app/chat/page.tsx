@@ -290,7 +290,7 @@ export default function ChatPage() {
           {
             id: `sse-${orderId}-${data.status}-${Date.now()}`,
             role: 'status',
-            content: `Live update · Order ${data.order_id} (${data.restaurant_name}): ${data.status}${
+            content: `Live update · Order ${data.order_id} (${data.restaurant_name}): ${data.status.replace(/_/g, ' ').toLowerCase()}${
               data.status === 'DELIVERED' || data.status === 'CANCELLED'
                 ? ''
                 : ` · ~${data.minutes_remaining} min remaining`
@@ -328,7 +328,7 @@ export default function ChatPage() {
         id: `cancel-${Date.now()}`,
         role: 'status',
         content: res.ok
-          ? `Order ${orderId} status: ${data.status ?? 'CANCELLED'}.`
+          ? `Order ${orderId} status: ${(data.status ?? 'CANCELLED').replace(/_/g, ' ').toLowerCase()}.`
           : `Could not cancel ${orderId}: ${data.message ?? 'Error'}`,
       },
     ]);
@@ -462,6 +462,9 @@ export default function ChatPage() {
           }
         }
       }
+      // The stream closed without a reply (for example a server time limit): never leave "Thinking".
+      setMessages((prev) => prev.map((m) => (m.id === assistantId && m.content === 'Thinking...'
+        ? { ...m, content: 'Error: The reply was interrupted. Check your cart, then try again.' } : m)));
     } catch (err) {
       setMessages((prev) =>
         prev.map((m) =>

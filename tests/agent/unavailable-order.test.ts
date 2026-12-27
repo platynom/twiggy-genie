@@ -165,6 +165,18 @@ describe('the dish and the venue are different requirements', () => {
     expect(r.state.pendingAlternative).toMatchObject({ dishId: 'D8', quantity: 3, total: 660 });
     expect(r.reply).toContain('3× Paneer Tikka');
     expect(r.reply).toContain('instead?');
+    expect(r.reply).toContain('That is above your saved ₹500 budget.'); // ₹660 against a ₹500 saved budget
+  });
+
+  it('says nothing about the saved budget when the offer fits it, or when a stated cap governs', async () => {
+    const extra = search('Pune', venue('R9', 'House 9', 'Pune', ['North Indian'], [sample('D8', 'Paneer Tikka', 220)]));
+    const within = await turn({ message: 'order 2 paneer biryanis', profile: veg, first: search('Pune'), args: { query: 'biryani' }, reply: 'x', extra });
+    expect(within.r.state.pendingAlternative).toMatchObject({ total: 440 });
+    expect(within.r.reply).not.toContain('saved');
+    vi.restoreAllMocks(); vi.mocked(runLiveLlmStep).mockReset();
+    const capped = await turn({ message: 'order 3 paneer biryanis under 700', profile: veg, first: search('Pune'), args: { query: 'biryani' }, reply: 'x', extra });
+    expect(capped.r.state.pendingAlternative).toMatchObject({ total: 660 });
+    expect(capped.r.reply).not.toContain('saved');
   });
 
   it.each(['order chicken biryani for two', 'order from Biryani Express 4'])('blocks a premature add for %s', async message => {

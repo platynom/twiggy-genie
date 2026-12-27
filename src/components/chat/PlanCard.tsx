@@ -125,7 +125,9 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
   const dietCount = (diet: Diet) => form.extra_diners.filter((d) => d.diet === diet && d.allergens.length === 0).length;
   function setDietCount(diet: Diet, n: number) {
     const others = form.extra_diners.filter((d) => !(d.diet === diet && d.allergens.length === 0));
-    setForm({ ...form, extra_diners: [...others, ...Array.from({ length: Math.max(0, n) }, () => ({ diet, allergens: [] as string[] }))] });
+    // Typing is not limited by the input's max: a long number here would build a huge array.
+    const count = Math.min(20, Math.max(0, Math.trunc(n) || 0));
+    setForm({ ...form, extra_diners: [...others, ...Array.from({ length: count },() => ({ diet, allergens: [] as string[] }))] });
   }
   const fresh = proposal !== null && proposalKey === inputKey(form, avoidText);
 
@@ -185,6 +187,8 @@ export function PlanCard({ initial, proposal: incoming, currentCart, onClose, on
         setProposal((p) => (p ? { ...p, current_cart: cart, cart_version: cart.cart_version ?? p.cart_version } : p));
       }
       setReview(true);
+    } catch {
+      setError('Could not read your current cart. Check your connection and try again.');
     } finally { setBusy(false); }
   }
 

@@ -125,6 +125,9 @@ export default function ConnectPage() {
       setError(data.message ?? 'Failed to revoke token');
       return;
     }
+    // A token revoked right after minting must not stay in the copy-ready configs below.
+    const revoked = tokens.find((t) => t.id === id);
+    if (revoked && mintedToken?.startsWith(revoked.token_prefix)) setMintedToken(null);
     await refreshTokens();
   }
 

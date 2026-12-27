@@ -372,6 +372,7 @@ See [AI_USAGE.md](AI_USAGE.md) for full disclosure of what was AI-generated, how
 
 ## Known Limitations
 - **Gemini rate limits**: one key and one model (`gemini-3.5-flash-lite`), with no fallback configured in production. A fast burst of requests hits the per-minute limit (HTTP 429). Genie then answers with a clear retry message, and ordering through MCP clients is unaffected. Live evaluations must be paced.
+- **Allergens stated only in chat**: the server enforces the saved profile. For an allergen named in the current message ("no peanuts"), Genie blocks conflicting new dishes, but the restriction is not stored for later turns or other clients. Save allergies in the profile.
 - **Live-agent guards are rules, not understanding**: the substitute check compares the user's dish or cuisine words with the catalog vocabulary. An unusual synonym ("murgh" for chicken) can cause one extra confirmation question. It never causes a silent substitution.
 - **Dataset anomaly (Intent #6)**: Intent #6 asks for `"Spice House 7"` in Bengaluru, which does not exist in `data/restaurants.json` (only `R064` and `R094` in Hyderabad exist). Genie honestly reports it is not found and places no unsafe order.
 - **In-memory rate limiter**: `src/lib/rate-limit.ts` uses a per-process `Map`; swap to Upstash Redis / Vercel KV for global enforcement across multi-instance serverless deployments.
