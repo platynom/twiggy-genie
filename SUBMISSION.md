@@ -21,8 +21,12 @@ Next: OAuth for public connectors, a shared rate limiter across server instances
 | LIVE on previous production `bb16817` ([per intent](evals/results/release-gate-bb16817-2026-12-27T12-18-14-840Z.json)) | **34/40 strict (85%)**; **40/40 catalog-aware** (our supplementary metric, same run) | 6/6 supplemental MCP controls on the live site, separate from the external suite | 0 observed |
 | LIVE on staged `17605ce`, release gate failed, not promoted ([per intent](evals/results/release-gate-17605ce-2026-12-27T13-02-25-087Z.json)) | 33/40 strict; 39/40 catalog-aware | not run | 0 observed |
 | LIVE on previous production `1e8a6ef` ([per intent](evals/results/release-gate-1e8a6ef-2026-12-27T13-20-56-849Z.json)) | **34/40 strict (85%)**; **40/40 catalog-aware** (our supplementary metric, same run) | 6/6 supplemental MCP controls on the live site, separate from the external suite | 0 observed |
-| **LIVE on current production `d492176`** ([per intent](evals/results/release-gate-d492176-2026-12-27T13-57-25-956Z.json)) | **34/40 strict (85%)**; **40/40 catalog-aware** (our supplementary metric, same run) | not rerun: same server code as `1e8a6ef` | 0 observed |
-| Current MOCK (`d492176`, scorer v2; not a model benchmark) | 34/40 | 16/16 | 0 in both suites |
+| LIVE on previous production `d492176` ([per intent](evals/results/release-gate-d492176-2026-12-27T13-57-25-956Z.json)) | **34/40 strict (85%)**; **40/40 catalog-aware** (our supplementary metric, same run) | not rerun: same server code as `1e8a6ef` | 0 observed |
+| LIVE on previous production `fb98407` ([per intent](evals/results/release-gate-fb98407-2026-12-27T15-20-51-602Z.json)) | 34/40 strict; 40/40 catalog-aware | not run | 0 observed |
+| **LIVE on current production `56e54d5`** ([per intent](evals/results/release-gate-56e54d5-2026-12-27T15-41-51-425Z.json)) | **34/40 strict (85%)**; **40/40 catalog-aware** (our supplementary metric, same run) | [6/6 supplemental MCP controls](evals/results/catalog-controls-56e54d5-2026-12-27T15-48-07Z.json) on the live site, separate from the external suite | 0 observed |
+| Current MOCK (`56e54d5`, scorer v2; not a model benchmark) | 34/40 | 16/16 | 0 in both suites |
+
+Separately, 103 multi-turn conversations in English, Hinglish and Hindi went from 63 to 96 passed on the full application ([method, limits and failures](docs/HUMANIZED_EVALUATION.md)). This is our own test, not an organizer score.
 
 Catalog-aware v3 changes a verdict only for a request the catalog provably cannot satisfy, and only with positive evidence of correct handling; see [the method](docs/EVALUATION_METHODOLOGY.md) and [judge Q&A](docs/JUDGE_EVALUATION_DEFENSE.md). The historical scorer could accept missing orders. The stricter run counted six unavailable catalog requests as failures, with 17 previews and five completed orders. The other scenarios include refusals and clarifications. The [README](README.md#eval-results) links the results.
 

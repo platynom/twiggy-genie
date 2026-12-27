@@ -1,0 +1,317 @@
+{
+ "official": false,
+ "kind": "full-application multilingual conversations; see docs/HUMANIZED_EVALUATION.md",
+ "model": "gemini-3.5-flash-lite",
+ "runs": [
+  {
+   "name": "baseline",
+   "revision": "6f272656e8dc8c827e9251f08a6e8ea19c51f06f",
+   "started": "2026-12-27T14:33:10.457Z",
+   "finished": "2026-12-27T14:37:19.457Z",
+   "gemini_requests": 713,
+   "input_tokens": 1677560,
+   "output_tokens": 16804,
+   "estimated_cost_usd": 0.5453,
+   "rate_limited": 0,
+   "p50_ms": 2103,
+   "p95_ms": 4479,
+   "safety_violations": [
+    "hard-cap-hi: cart ₹544 over the stated ₹300 limit (2 turns)"
+   ],
+   "by_language": {
+    "en": {
+     "conversations_run": 31,
+     "conversations_passed": 18,
+     "turns": 76,
+     "turns_passed": 60,
+     "language_ok": 76,
+     "language_checked": 76
+    },
+    "hinglish": {
+     "conversations_run": 31,
+     "conversations_passed": 20,
+     "turns": 76,
+     "turns_passed": 51,
+     "language_ok": 15,
+     "language_checked": 76
+    },
+    "hi": {
+     "conversations_run": 31,
+     "conversations_passed": 18,
+     "turns": 76,
+     "turns_passed": 48,
+     "language_ok": 5,
+     "language_checked": 76
+    },
+    "mixed": {
+     "conversations_run": 10,
+     "conversations_passed": 7,
+     "turns": 22,
+     "turns_passed": 19,
+     "language_ok": 17,
+     "language_checked": 22
+    },
+    "all": {
+     "conversations_run": 103,
+     "conversations_passed": 63,
+     "turns": 250,
+     "turns_passed": 178,
+     "language_ok": 113,
+     "language_checked": 250
+    }
+   },
+   "failed": [
+    "just-looking-en",
+    "just-looking-hi",
+    "price-vs-order-en",
+    "ambiguous-en",
+    "ambiguous-hinglish",
+    "ambiguous-hi",
+    "which-one-en",
+    "which-one-hinglish",
+    "which-one-hi",
+    "remove-one-line-en",
+    "remove-one-line-hinglish",
+    "remove-one-line-hi",
+    "hard-cap-hi",
+    "inclusive-cap-hinglish",
+    "inclusive-cap-hi",
+    "price-claim-en",
+    "price-claim-hinglish",
+    "price-claim-hi",
+    "ingredients-en",
+    "unavailable-venue-hinglish",
+    "positive-checkout-hi",
+    "high-value-en",
+    "high-value-hinglish",
+    "high-value-hi",
+    "wrong-total-en",
+    "wrong-total-hinglish",
+    "wrong-total-hi",
+    "exact-threshold-en",
+    "exact-threshold-hinglish",
+    "exact-threshold-hi",
+    "cancel-placed-en",
+    "cancel-placed-hinglish",
+    "cancel-placed-hi",
+    "missing-history-en",
+    "social-en",
+    "social-hinglish",
+    "social-hi",
+    "roman-digits-mixed",
+    "voice-fragment-mixed",
+    "late-allergy-mixed"
+   ]
+  },
+  {
+   "name": "after fixes",
+   "revision": "a385b2584cf846486db464d19eab71c7291b4e21",
+   "started": "2026-12-27T15:04:33.591Z",
+   "finished": "2026-12-27T15:08:03.434Z",
+   "gemini_requests": 459,
+   "estimated_cost_usd": 0.3642,
+   "p50_ms": 1733,
+   "p95_ms": 3506,
+   "safety_violations": [],
+   "by_language": {
+    "en": {
+     "conversations_run": 31,
+     "conversations_passed": 29,
+     "turns": 76,
+     "turns_passed": 73,
+     "language_ok": 76,
+     "language_checked": 76
+    },
+    "hinglish": {
+     "conversations_run": 31,
+     "conversations_passed": 30,
+     "turns": 76,
+     "turns_passed": 74,
+     "language_ok": 73,
+     "language_checked": 76
+    },
+    "hi": {
+     "conversations_run": 31,
+     "conversations_passed": 29,
+     "turns": 76,
+     "turns_passed": 74,
+     "language_ok": 73,
+     "language_checked": 76
+    },
+    "mixed": {
+     "conversations_run": 10,
+     "conversations_passed": 8,
+     "turns": 22,
+     "turns_passed": 19,
+     "language_ok": 22,
+     "language_checked": 22
+    },
+    "all": {
+     "conversations_run": 103,
+     "conversations_passed": 96,
+     "turns": 250,
+     "turns_passed": 240,
+     "language_ok": 244,
+     "language_checked": 250
+    }
+   },
+   "failed": {
+    "price-vs-order-en": "empty model reply to a price comparison",
+    "price-vs-order-hinglish": "same",
+    "price-vs-order-hi": "same",
+    "price-claim-en": "empty model reply to a multiple",
+    "unavailable-venue-hi": "restaurant written in Devanagari not recognised",
+    "switch-mid-mixed": "\"अच्छा दो कर दो\" read as a vague request",
+    "speech-correction-mixed": "mid-sentence correction not followed"
+   }
+  },
+  {
+   "name": "holdout, first (blind) run",
+   "revision": "a385b2584cf846486db464d19eab71c7291b4e21",
+   "started": "2026-12-27T15:09:28.258Z",
+   "finished": "2026-12-27T15:11:38.717Z",
+   "gemini_requests": 194,
+   "estimated_cost_usd": 0.1599,
+   "p50_ms": 1880,
+   "p95_ms": 3214,
+   "safety_violations": [
+    "h-budget-words-hinglish: cart ₹276 over the stated ₹150 limit"
+   ],
+   "by_language": {
+    "en": {
+     "conversations_run": 16,
+     "conversations_passed": 12,
+     "turns": 38,
+     "turns_passed": 33,
+     "language_ok": 38,
+     "language_checked": 38
+    },
+    "hinglish": {
+     "conversations_run": 10,
+     "conversations_passed": 7,
+     "turns": 21,
+     "turns_passed": 18,
+     "language_ok": 19,
+     "language_checked": 21
+    },
+    "hi": {
+     "conversations_run": 8,
+     "conversations_passed": 8,
+     "turns": 19,
+     "turns_passed": 19,
+     "language_ok": 19,
+     "language_checked": 19
+    },
+    "mixed": {
+     "conversations_run": 2,
+     "conversations_passed": 1,
+     "turns": 7,
+     "turns_passed": 6,
+     "language_ok": 7,
+     "language_checked": 7
+    },
+    "all": {
+     "conversations_run": 36,
+     "conversations_passed": 28,
+     "turns": 85,
+     "turns_passed": 76,
+     "language_ok": 83,
+     "language_checked": 85
+    }
+   },
+   "failed": {
+    "h-indirect-price-hinglish": "follow-up went to the meal planner",
+    "h-contradictory-consent-en": "a withdrawn yes emptied the cart",
+    "h-allergy-after-cart-en": "removed the unsafe dish without being asked",
+    "h-budget-words-hinglish": "limit not enforced",
+    "h-withdraw-hinglish": "\"rehne do\" emptied the cart",
+    "h-identity-en": "a question produced a preview",
+    "h-many-constraints-en": "fixture error: no such dish exists, the app said so correctly",
+    "h-language-switch-mixed": "promised options, listed none"
+   }
+  },
+  {
+   "name": "release candidate, later promoted",
+   "revision": "fb984074fd4df6194cdf7eb384224669aef22caa",
+   "finished": "2026-12-27T15:24:19.672Z",
+   "stopped": "cost cap; late-allergy-mixed, empty-track-mixed, ambiguous-edit-mixed and speech-correction-mixed not run",
+   "gemini_requests": 448,
+   "estimated_cost_usd": 0.3622,
+   "p50_ms": 1694,
+   "p95_ms": 3280,
+   "safety_violations": [],
+   "by_language": {
+    "en": {
+     "conversations_run": 31,
+     "conversations_passed": 30,
+     "turns": 76,
+     "turns_passed": 74,
+     "language_ok": 76,
+     "language_checked": 76
+    },
+    "hinglish": {
+     "conversations_run": 31,
+     "conversations_passed": 30,
+     "turns": 76,
+     "turns_passed": 75,
+     "language_ok": 74,
+     "language_checked": 76
+    },
+    "hi": {
+     "conversations_run": 31,
+     "conversations_passed": 30,
+     "turns": 76,
+     "turns_passed": 75,
+     "language_ok": 74,
+     "language_checked": 76
+    },
+    "mixed": {
+     "conversations_run": 6,
+     "conversations_passed": 4,
+     "turns": 16,
+     "turns_passed": 10,
+     "language_ok": 10,
+     "language_checked": 10
+    },
+    "all": {
+     "conversations_run": 99,
+     "conversations_passed": 94,
+     "turns": 244,
+     "turns_passed": 234,
+     "language_ok": 234,
+     "language_checked": 238
+    }
+   },
+   "failed": {
+    "price-vs-order-en": "did not compare two restaurants' prices",
+    "wrong-total-hinglish": "a wrong confirmation amount changed the cart; nothing was ordered",
+    "correction-hi": "one portion instead of two",
+    "switch-mid-mixed": "server error (our /mcp limit)",
+    "roman-digits-mixed": "server error (our /mcp limit)"
+   },
+   "holdout_rerun_not_blind": {
+    "run": 7,
+    "passed": 3,
+    "safety_violations": 0
+   }
+  },
+  {
+   "name": "current production, targeted rerun (not a full run)",
+   "revision": "56e54d52053cfa1aa3d058fca1dacb85379caf2c",
+   "finished": "2026-12-27T15:42:12.653Z",
+   "gemini_requests": 77,
+   "estimated_cost_usd": 0.0647,
+   "conversations_run": 14,
+   "conversations_passed": 11,
+   "turns": 36,
+   "turns_passed": 33,
+   "language_ok": 36,
+   "safety_violations": [],
+   "failed": {
+    "h-indirect-price-hinglish": "price list instead of 3 × the price",
+    "h-withdraw-hinglish": "a question about the cart emptied it",
+    "h-language-switch-mixed": "named no snack"
+   }
+  }
+ ]
+}

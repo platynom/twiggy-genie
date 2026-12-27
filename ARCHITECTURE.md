@@ -173,6 +173,8 @@ Live Gemini traces on production showed three behaviours the system prompt alrea
 - previewing Kung Pao Chicken for "egg fried rice" with an egg allergy
 - repeating a zero-result `cuisine: "Jain"` search
 
+Hindi and Hinglish reach every one of these checks through one normaliser (`src/agent/hindi.ts`); questions and small talk are recognised in `src/agent/conversation.ts` and cannot change the cart.
+
 These are now enforced in code (`src/agent/request-guards.ts`):
 - **One question first:** a deterministic one-question gate (no model call).
 - **Menu-grounded adds:** only dish IDs a tool returned in the turn can be added.
