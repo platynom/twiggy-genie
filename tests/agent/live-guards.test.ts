@@ -13,6 +13,7 @@ import { runLiveLlmStep } from '@/agent/providers';
 import {
   checkRequestedTarget, isVagueFoodRequest, requestedTargetTokens, VAGUE_REQUEST_QUESTION,
 } from '@/agent/request-guards';
+import { statedAllergens } from '@/agent/unavailable-order';
 
 vi.mock('@/agent/providers', { spy: true });
 afterEach(() => { vi.restoreAllMocks(); vi.mocked(runLiveLlmStep).mockReset(); });
@@ -205,6 +206,39 @@ describe('B: a substitute is offered, never silently added', () => {
     expect(requestedTargetTokens('chinese food, I am allergic to soy')).toEqual(['chinese']);
     expect(requestedTargetTokens('chicken biryani for two')).toEqual(['chicken', 'biryani']);
     expect(requestedTargetTokens('Find a vegetarian dinner under ₹350')).toEqual([]);
+  });
+});
+
+describe('an allergen ruled out only in the message', () => {
+  const chinese = (allergens: string[] | null) => ({ ...chennaiMenu, dishes: [{ ...chennaiMenu.dishes[1], allergens }] });
+  const modelAdds = () => vi.mocked(runLiveLlmStep)
+    .mockResolvedValueOnce({ ...model, toolCall: { tool: 'get_menu', args: { restaurant_id: 'R120' } } })
+    .mockResolvedValueOnce({ ...model, toolCall: { tool: 'add_to_cart', args: { dish_id: 'D2995', quantity: 1 } } });
+  const userMessage = 'chinese food, I am allergic to soy';
+
+  it.each<[string, string[] | null]>([['listed', ['soy']], ['unknown', null]])('blocks the add when the allergen is %s', async (_, allergens) => {
+    modelAdds().mockResolvedValueOnce({ ...model, reply: 'Nothing suitable was found.' });
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(chinese(allergens)));
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage, state: {} });
+    expect(call.mock.calls.map(([t]) => t)).toEqual(['get_menu']);
+    expect(vi.mocked(runLiveLlmStep).mock.calls.at(-1)?.[0].toolObservations.at(-1))
+      .toMatchObject({ tool: 'add_to_cart', isError: true, data: { error_code: 'DISH_NOT_ALLOWED' } });
+    expect(r.preview).toBeUndefined();
+  });
+
+  it('still adds a matching dish that does not list it', async () => {
+    modelAdds().mockResolvedValueOnce({ ...model, toolCall: { tool: 'preview_order', args: {} } });
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(chinese(['gluten'])))
+      .mockResolvedValueOnce(ok(cartWith('D2995', 'Veg Fried Rice', 150))).mockResolvedValueOnce(ok(preview(150)));
+    await runAgentTurn({ ...base, profile: veg, userMessage, state: {} });
+    expect(call.mock.calls.map(([t]) => t)).toEqual(['get_menu', 'add_to_cart', 'preview_order']);
+  });
+
+  it('reads the common phrasings and ignores requests without one', () => {
+    expect(statedAllergens('Something spicy without peanuts')).toEqual(['peanut']);
+    expect(statedAllergens('a vegetarian dinner without dairy under 350')).toEqual(['dairy']);
+    expect(statedAllergens('jain food, gluten free')).toEqual(['gluten']);
+    expect(statedAllergens('egg fried rice please')).toEqual([]);
   });
 });
 

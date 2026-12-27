@@ -89,6 +89,7 @@ export function useVoice(onTranscript: (transcript: string) => void) {
       return;
     }
     setVoiceNotice(null);
+    if (speakReplies) window.speechSynthesis.cancel(); // "Stop reading" also stops the current reply
     setSpeakReplies((v) => !v);
   }
 

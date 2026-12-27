@@ -12,7 +12,7 @@ import { decideCartEdit } from './cart-edit';
 import { evaluatePlaceOrderGate, isExplicitAffirmative } from './policy';
 import { CAP_AWARE_TOOLS, parseSpendCap } from './spend-cap';
 import { retirePendingApproval } from './turn-state';
-import { isPlace, requestedRestaurant, resolveUnavailableOrder } from './unavailable-order';
+import { isPlace, requestedRestaurant, resolveUnavailableOrder, statedAllergens } from './unavailable-order';
 import type { ModelCapacity } from './model-capacity';
 import { estimateCostUsd } from './pricing';
 import {
@@ -366,6 +366,17 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             } });
             continue;
           }
+          // The server checks the saved profile only, so an allergen ruled out in this message
+          // ("something spicy without peanuts") is checked here. Missing allergen data fails closed.
+          const stated = statedAllergens(plannerMessage);
+          if (dish.source !== 'cart' && stated.length && (dish.allergens === null || dish.allergens.some((a) => stated.includes(a)))) {
+            stepResults.push({ tool: decisionTool, isError: true, data: {
+              error_code: 'DISH_NOT_ALLOWED',
+              message: `${dish.name} cannot be added: this request rules out ${stated.join(', ').replace(/_/g, ' ')}, and the catalog lists its allergens as ${dish.allergens?.join(', ') ?? 'unknown'}.`,
+              next_step: 'Pick a dish whose listed allergens avoid these, or tell the user no suitable option was found.',
+            } });
+            continue;
+          }
           if (dish.source !== 'cart') {
             const venue = requestedRestaurant(plannerMessage, opts.profile.city);
             const check = checkRequestedTarget(venue ? plannerMessage.replace(venue, '') : plannerMessage, dish, opts.profile);
@@ -390,7 +401,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             if (!check.ok) {
               // Not what the user named (e.g. Kung Pao Chicken for "egg fried rice"): offer, don't add.
               const quantity = Math.max(1, Math.floor(Number(decisionArgs.quantity ?? 1)));
-              finalReply = alternativeOffer(plannerMessage, dish, check, quantity, opts.profile.allergens);
+              finalReply = alternativeOffer(plannerMessage, dish, check, quantity, [...new Set([...opts.profile.allergens, ...stated])]);
               state.pendingAlternative = { dishId: dish.id, quantity, total: (dish.price_inr ?? 0) * quantity, filters: {}, jain: false };
               state.awaitingClarification = true;
               clarifyingQuestions = 1;

@@ -9,6 +9,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, type FormEvent } from 'react';
+import { SERVED_CITIES } from '@/lib/cities';
 import { nextQuery, safeNextPath } from '@/lib/safe-next';
 import { AuthShell, FormError, PasswordField } from '@/components/auth/AuthShell';
 import { AllergenPicker, DietPicker } from '@/components/auth/PreferencePickers';
@@ -56,6 +57,8 @@ export default function SignupPage() {
       }
       router.push(safeNextPath(window.location.search));
       router.refresh();
+    } catch {
+      setError('Could not reach the server. Check your connection and try again.');
     } finally {
       setLoading(false);
     }
@@ -71,9 +74,7 @@ export default function SignupPage() {
           </label>
           <label className="block"><span className="label">City</span>
             <select value={city} onChange={(e) => setCity(e.target.value)} className="field">
-              <option value="Bengaluru">Bengaluru</option>
-              <option value="Mumbai">Mumbai</option>
-              <option value="Delhi">Delhi</option>
+              {SERVED_CITIES.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
           </label>
         </div>

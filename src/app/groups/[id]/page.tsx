@@ -93,6 +93,9 @@ export default function GroupPage() {
       else if (data.view && typeof data.view === 'object') setView(data.view as GroupView);
       sync.current?.pokeNow();
       return data;
+    } catch {
+      setError('Could not reach the server. Check the latest plan, then try again.');
+      return null;
     } finally { setBusy(false); }
   }
 
