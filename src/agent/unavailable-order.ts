@@ -7,7 +7,8 @@
  *         Returns null (the model's reply stands) for browsing, edits, and any request it did match.
  * Called by: src/agent/loop.ts, tests/agent/unavailable-order.test.ts.
  */
-import { expandAllergen, isCatalogCheckable } from '@/domain/allergens';
+import { expandAllergen, isCatalogCheckable, isRecognizedAllergen } from '@/domain/allergens';
+import { say, toRoman, type ReplyLanguage } from './hindi';
 import { extractMaxEta, extractQuantity, extractSpice } from './mock-parsers';
 import {
   describeOffer, findObservedDish, foodWords, hasFoodWord, profileConflicts, requestedTargetTokens, type ObservedDish,
@@ -20,6 +21,9 @@ export interface UnavailableOrderInput {
   spendCapInr?: number | null;
   /** Live array: `read` appends its own entry. */
   traces: ToolTraceEntry[];
+  /** Allergies the user stated earlier in this conversation. */
+  avoid?: string[];
+  language?: ReplyLanguage;
   /** False when the user already answered this task's one clarifying question. */
   canAsk: boolean;
   /** Runs a read-only tool through the traced MCP client; null when no step is left. */
@@ -41,6 +45,7 @@ interface Entry { dish: ObservedDish; row: Row; venue: Venue; words: string[]; c
 
 const BROWSING = /^\s*(?:(?:please|can you|could you)\s+)?(?:show|browse|list|tell|explain|describe|compare|search|recommend|suggest|what|what['’]?s|which|who|how|why|when|where|is|are|does|do you|any|plan)\b/i;
 const EDITING = /\b(?:swap|replace|switch|change|remove|cancel|track|status|usual|repeat|reorder|again|instead|cart|menu|preview|checkout)\b/i;
+const EDITING_HINDI = /\b(?:hata|hatao|badal|wapas|bill|dikha|dikhao|kitna|kitne|kya hua)\b/i;
 // Requirements the tools cannot confirm for a single dish: no alternative is offered.
 const UNCHECKED = /\b(?:tomorrow|later|rated|rating|stars?)\b/i;
 const TIME = /\b(?:min(?:ute)?s?|hours?|hrs?)\b/i;
@@ -50,11 +55,46 @@ const VENUE_WORDS = new Set(['house', 'corner', 'point', 'hub', 'express', 'junc
 
 const RESTRICTION = /\b(?:allergic\s+to|without|no|avoid(?:ing)?|except|not)\b[^,.;!?\n]*?(?=[,.;!?\n]|\s(?:but|under|below|within|for|from|please|i|in)\b|$)|\b[\p{L}_]+[-\s](?:free|allerg(?:y|ies))\b|\b(?:vegan|eggless)\b/giu;
 
+// Roman Hindi allergen names. "ande se allergy" and "bina doodh ke" are put in the English word order
+// the restriction rule below already reads.
+const HINDI_ALLERGENS: Record<string, string> = { anda: 'egg', ande: 'egg', andey: 'egg', doodh: 'milk', dudh: 'milk', moongfali: 'peanut', mungfali: 'peanut', moongphali: 'peanut', moongfalli: 'peanut',
+  mungphali: 'peanut', soya: 'soy', gehu: 'wheat', gehun: 'wheat', jhinga: 'prawn', jheenga: 'prawn', til: 'sesame', kaju: 'cashew', badam: 'almond' };
+const ALLERGEN_PHRASE = String.raw`((?:[\p{L}_]+\s+(?:aur|and|ya|or)\s+)*(?:tree\s+)?[\p{L}_]+)`;
+function readable(message: string): string {
+  return toRoman(message)
+    .replace(new RegExp(String.raw`\b${ALLERGEN_PHRASE}\s+se\s+(?:(?:bahut|severe|bhi|mujhe|hi)\s+)*allerg(?:y|ic|ies)\b(?:\s+(?:hai|hoon|hu|h))?`, 'giu'), (_, names: string) => `allergic to ${names}, `)
+    .replace(/\bbina\s+([\p{L}_]+)(?:\s+(?:ke|ka|ki|wala|wali))?/giu, 'without $1 ')
+    .replace(/(allergic to |without )([^,.;!?\n]+)/giu, (_, lead: string, names: string) => lead + names.replace(/[\p{L}_]+/gu, (w) => HINDI_ALLERGENS[w.toLowerCase()] ?? (/^(?:aur|ya)$/i.test(w) ? 'and' : w)));
+}
+
+const ALLERGY_CLAIM = /\b(?:allergic\s+to\b[^,.;!?\n]*|(?:[\p{L}_]+\s+(?:and|aur|&)\s+)?[\p{L}_]+(?:\s+nut)?\s+allerg(?:y|ies)\b|allerg(?:y|ies)\s+(?:to|of|hai)\b[^,.;!?\n]*)/giu;
+const NOT_ALLERGIC = /\b(?:not|no longer|isn'?t|aren'?t|never)\s+(?:really\s+|actually\s+)?allergic\s+to\s+([^,.;!?\n]+)|\bno\s+([\p{L}_]+)\s+allergy\b|\b([\p{L}_]+)\s+se\s+(?:koi\s+)?allergy\s+nahi/giu;
+
+/**
+ * Allergies the message states as a fact about someone ("I'm allergic to eggs", "ande se allergy hai"),
+ * not one-off wishes ("no peanuts"). They are remembered for the conversation; `cleared` undoes them.
+ */
+export function allergyStatement(message: string): { stated: string[]; unverifiable: string[]; cleared: string[] } {
+  const roman = toRoman(message);
+  const cleared = new Set<string>();
+  for (const m of roman.matchAll(NOT_ALLERGIC)) for (const w of (m[1] ?? m[2] ?? m[3]).split(/\s+|,/)) if (w) expandAllergen(HINDI_ALLERGENS[w.toLowerCase()] ?? w).forEach((a) => cleared.add(a));
+  const stated = new Set<string>(); const unverifiable = new Set<string>();
+  for (const m of readable(roman.replace(NOT_ALLERGIC, ' ')).matchAll(ALLERGY_CLAIM)) {
+    const names = m[0].replace(/\ballergic\s+to\b|\ballerg(?:y|ies)\b|\b(?:to|of|hai|any|the|my|severe|mild|very|a|an|bahut|bhi|i|have|has|please|hoon|jain|veg|diet)\b/gi, ' ');
+    for (const part of names.split(/\band\b|\bor\b|&|\//)) {
+      const name = part.trim();
+      if (!name || /^(?:no|not|ignore|your|her|his|this|that|with|saved|peanut-free|bhool)$/i.test(name)) continue;
+      for (const a of expandAllergen(name)) (isCatalogCheckable(a) ? stated : isRecognizedAllergen(a) ? unverifiable : new Set<string>()).add(a);
+    }
+  }
+  return { stated: [...stated].filter((a) => !cleared.has(a)), unverifiable: [...unverifiable], cleared: [...cleared] };
+}
+
 /** Splits "no X" / "allergic to X" / "X free" from what the user wants. Unknown restrictions are `unclear`. */
 function splitRestrictions(message: string) {
   const avoid = new Set<string>();
   let unclear = false;
-  const wanted = message.replace(RESTRICTION, (clause) => {
+  const wanted = readable(message).replace(RESTRICTION, (clause) => {
     const named = clause.toLowerCase()
       .replace(/^(?:allergic\s+to|without|no|avoiding|avoid|except|not)\b/, '')
       .replace(/[-\s](?:free|allergy|allergies)$/, '');
@@ -79,6 +119,11 @@ export const withoutRestrictions = (message: string): string => splitRestriction
 const NUMBERED_PLACE = /\b[Ff]rom\s+((?:(?!(?:under|below|within|for|in|with|max|less|than|at|and)\b)[\p{L}'’&-]+\s+){1,4}\d{1,4})\b(?!\s*(?:min|hour|rs|rupee|people|am\b|pm\b))/u;
 const CAPITALISED_PLACE = /\b[Ff]rom\s+((?:\p{Lu}[\p{L}'’&-]*\s+)+\p{Lu}[\p{L}'’&-]*)(?![\p{L}'’&-]|\s+(?:restaurants?|places?|joints?|cuisine|food)\b)/u;
 
+// Every catalog restaurant is "<Name> <kind> <number>", so it is recognisable anywhere in a sentence and in
+// any language: "Urban Point 115 wala chilli paneer".
+const CATALOG_PLACE = /(?<![\p{L}\d])((?:\p{L}+\s+){1,2}?(?:Cafe|Co|Corner|Darbar|Express|House|Hub|Junction|Kitchen|Point)\s+\d{1,4})(?!\d)/iu;
+// "Cafe Moonbeam se", "from Cafe Moonbeam only": a capitalised name with a Hindi "from".
+const HINDI_FROM_PLACE = /((?:\p{Lu}[\p{L}'’&-]*\s+)+\p{Lu}[\p{L}'’&-]*)\s+(?:se|से)(?:\s+(?:hi|ही))?(?=[\s,.]|$)/u;
 const POSSESSIVE_PLACE = /\b(\p{L}{4,}['’]s)\s+(\p{L}+)/u;
 const NOT_A_PLACE = /^(?:today|tonight|tomorrow|what|that|there|here|where|chef|everyone|mother|father|brother|sister|wife|husband|friend|children|kids|valentine|genie)['’]s$/i;
 
@@ -86,7 +131,7 @@ const NOT_A_PLACE = /^(?:today|tonight|tomorrow|what|that|there|here|where|chef|
 export function requestedRestaurant(message: string, city: string): string | null {
   const owner = POSSESSIVE_PLACE.exec(message);
   const possessive = owner && !NOT_A_PLACE.test(owner[1]) && requestedTargetTokens(owner[2]).length ? owner : null;
-  const name = (NUMBERED_PLACE.exec(message) ?? CAPITALISED_PLACE.exec(message) ?? possessive)?.[1];
+  const name = (NUMBERED_PLACE.exec(message) ?? CATALOG_PLACE.exec(message.replace(/^\s*(?:add|order|get|show|give|put)\s+/i, '')) ?? CAPITALISED_PLACE.exec(message) ?? HINDI_FROM_PLACE.exec(message) ?? possessive)?.[1];
   return name && !name.toLowerCase().includes(city.toLowerCase()) ? name : null;
 }
 
@@ -147,11 +192,13 @@ export async function resolveUnavailableOrder(input: UnavailableOrderInput): Pro
   const { message, profile, traces, read } = input;
   const searches = traces.filter((t) => t.tool === 'search_restaurants' && !t.isError);
   if (!searches.length || traces.some((t) => t.tool !== 'search_restaurants' && t.tool !== 'get_menu')) return null;
-  if (BROWSING.test(message) || EDITING.test(message)) return null;
+  if (BROWSING.test(message) || EDITING.test(message) || EDITING_HINDI.test(toRoman(message))) return null;
 
   const place = requestedRestaurant(message, profile.city);
   const text = place ? message.replace(place, ' ') : message;
-  const { wanted: wantedText, avoid, unclear } = splitRestrictions(text);
+  const { wanted: wantedText, avoid: statedNow, unclear } = splitRestrictions(text);
+  const avoid = [...new Set([...statedNow, ...(input.avoid ?? [])])];
+  const lang = input.language;
   const targets = requestedTargetTokens(wantedText).filter((t) => !VENUE_WORDS.has(t));
   if (!targets.length && !place) return null;
 
@@ -230,23 +277,28 @@ export async function resolveUnavailableOrder(input: UnavailableOrderInput): Pro
       const items = cart.items;
       choice = candidates.find((e) => (items.length === 0 || cart.restaurant_id === e.venue.id) &&
         !items.some((i) => i.dish_id === e.dish.id) && (cap === null || (cart.total_inr !== undefined && cart.total_inr + cost(e) <= cap)));
-      if (!choice && items.length) cartNote = ` Your cart already has items from ${cart.restaurant_name ?? 'a restaurant'}, and nothing I found can be added to it within your limits.`;
+      if (!choice && items.length) {
+        const at = cart.restaurant_name ?? 'a restaurant';
+        cartNote = say(lang, ` Your cart already has items from ${at}, and nothing I found can be added to it within your limits.`,
+          ` Aapke cart mein pehle se ${at} ke items hain, aur aapki limits mein uske saath kuch add nahi ho sakta.`, ` आपके कार्ट में पहले से ${at} के आइटम हैं, और आपकी सीमा में उनके साथ कुछ नहीं जुड़ सकता।`);
+      }
     }
   }
 
   const asked = targets.join(' ');
   const allergens = [...new Set([...profile.allergens, ...avoid])];
   const limits = [
-    `${profile.diet === 'nonveg' ? 'non-veg' : profile.diet} profile`,
-    ...(allergens.length ? [`avoiding ${allergens.map((a) => a.replace('_', ' ')).join(', ')}`] : []),
-    ...(cap !== null ? [`within ₹${cap} total`] : []),
-    ...(maxEta !== undefined ? [`within ${maxEta} minutes`] : []),
+    say(lang, `${profile.diet === 'nonveg' ? 'non-veg' : profile.diet} profile`, `${profile.diet} profile`, `${profile.diet} प्रोफ़ाइल`),
+    ...(allergens.length ? [say(lang, `avoiding ${allergens.map((a) => a.replace('_', ' ')).join(', ')}`, `bina ${allergens.map((a) => a.replace('_', ' ')).join(', ')} ke`, `बिना ${allergens.map((a) => a.replace('_', ' ')).join(', ')} के`)] : []),
+    ...(cap !== null ? [say(lang, `within ₹${cap} total`, `total ₹${cap} tak`, `कुल ₹${cap} तक`)] : []),
+    ...(maxEta !== undefined ? [say(lang, `within ${maxEta} minutes`, `${maxEta} min ke andar`, `${maxEta} मिनट के अंदर`)] : []),
   ].join(', ');
   const placeSeen = place !== null && traces.some((t) => venuesOf(t).some(({ venue }) => venue.city?.toLowerCase() === profile.city.toLowerCase() && isPlace(venue.name, place)));
   const lead = conflicts.length
-    ? `I can't add ${asked} because ${conflicts[0].reason}.`
+    ? say(lang, `I can't add ${asked} because ${conflicts[0].reason}.`, `Main ${asked} add nahi kar sakta: ${conflicts[0].reason}.`, `मैं ${asked} नहीं जोड़ सकता: ${conflicts[0].reason}.`)
     : place && !placeSeen
-      ? `I couldn't find a restaurant called "${place}" in the ${profile.city} results I checked.`
+      ? say(lang, `I couldn't find a restaurant called "${place}" in the ${profile.city} results I checked.`, `${profile.city} mein "${place}" naam ka restaurant mujhe nahi mila.`, `${profile.city} में "${place}" नाम का रेस्टोरेंट मुझे नहीं मिला।`)
+      : lang && lang !== 'en' ? say(lang, '', `${asked ? `"${asked}"` : 'Aisi koi dish'}${place ? ` ${place} par` : ''} ${profile.city} mein nahi mili (${limits}).`, `${asked ? `"${asked}"` : 'ऐसी कोई डिश'}${place ? ` ${place} पर` : ''} ${profile.city} में नहीं मिली (${limits})।`)
       : `I couldn't find ${asked ? `"${asked}"` : 'a suitable dish'}${place ? ` at ${place}` : ''} available in the ${profile.city} options I checked (${limits}).`;
 
   if (choice && quantity !== null) {
@@ -254,11 +306,12 @@ export async function resolveUnavailableOrder(input: UnavailableOrderInput): Pro
     // allowed, but the user is told before being asked: "10× Chilli Paneer for ₹3,410" against ₹400.
     const total = cost(choice);
     const budgetNote = cap === null && profile.defaultBudget > 0 && total > profile.defaultBudget
-      ? ` That is above your saved ₹${profile.defaultBudget} budget.` : '';
-    const offer = describeOffer(choice.dish, quantity, allergens) + budgetNote;
+      ? say(lang, ` That is above your saved ₹${profile.defaultBudget} budget.`, ` Yeh aapke saved ₹${profile.defaultBudget} budget se zyada hai.`, ` यह आपके सेव किए ₹${profile.defaultBudget} के बजट से ज़्यादा है।`) : '';
+    const offer = describeOffer(choice.dish, quantity, allergens, lang) + budgetNote;
     const reply = !conflicts.length && isRequested(choice)
-      ? `I found a match in ${profile.city}: ${offer} Would you like me to add it?`
-      : `${lead} ${targets.length ? 'The closest option I found is' : 'An open option from another restaurant is'} ${offer} Would you like me to add it instead?`;
+      ? say(lang, `I found a match in ${profile.city}: ${offer} Would you like me to add it?`, `${profile.city} mein yeh mila: ${offer} Add kar doon?`, `${profile.city} में यह मिला: ${offer} जोड़ दूँ?`)
+      : `${lead} ${say(lang, `${targets.length ? 'The closest option I found is' : 'An open option from another restaurant is'} ${offer} Would you like me to add it instead?`,
+        `${targets.length ? 'Sabse milta-julta option' : 'Doosre restaurant ka ek option'}: ${offer} Iski jagah yeh add kar doon?`, `${targets.length ? 'सबसे मिलता-जुलता विकल्प' : 'दूसरे रेस्टोरेंट का एक विकल्प'}: ${offer} इसकी जगह यह जोड़ दूँ?`)}`;
     return {
       reply, asks: true,
       pendingAlternative: { dishId: choice.dish.id, quantity, total: cost(choice), filters: {}, jain },
@@ -275,16 +328,19 @@ export async function resolveUnavailableOrder(input: UnavailableOrderInput): Pro
     const venues = new Set<string>();
     const open = rankCandidates(true).filter((e) => e.venue.name && !venues.has(e.venue.name) && venues.add(e.venue.name)).slice(0, 3);
     if (open.length) {
-      const noDish = place && !placeSeen && asked ? ` I couldn't find any ${asked} there that fits your profile either.` : '';
-      const list = open.map((e) => `• **${e.dish.name}** from ${e.venue.name}: ₹${e.dish.price_inr}${e.row.eta_minutes ? `, about ${e.row.eta_minutes} min` : ''}`).join('\n');
+      const noDish = place && !placeSeen && asked ? say(lang, ` I couldn't find any ${asked} there that fits your profile either.`, ` ${asked} bhi aapki profile ke hisaab se nahi mila.`, ` ${asked} भी आपकी प्रोफ़ाइल के हिसाब से नहीं मिला।`) : '';
+      const list = open.map((e) => `• **${e.dish.name}** from ${e.venue.name}: ₹${e.dish.price_inr}${e.row.eta_minutes ? say(lang, `, about ${e.row.eta_minutes} min`, `, lagbhag ${e.row.eta_minutes} min`, `, लगभग ${e.row.eta_minutes} मिनट`) : ''}`).join('\n');
       return {
-        reply: `${lead}${noDish} Your cart is unchanged. These are open now and fit your limits:\n${list}${input.canAsk ? '\nWhich of these sounds good, or what else should I look for?' : ''}`,
+        reply: say(lang, `${lead}${noDish} Your cart is unchanged. These are open now and fit your limits:\n${list}${input.canAsk ? '\nWhich of these sounds good, or what else should I look for?' : ''}`,
+          `${lead}${noDish} Cart mein kuch nahi badla. Abhi yeh khule hain aur aapki limits mein hain:\n${list}${input.canAsk ? '\nInmein se kuch chalega, ya kuch aur dhoondhoon?' : ''}`,
+          `${lead}${noDish} कार्ट में कुछ नहीं बदला। अभी ये खुले हैं और आपकी सीमा में हैं:\n${list}${input.canAsk ? '\nइनमें से कुछ चलेगा, या कुछ और ढूँढूँ?' : ''}`),
         asks: input.canAsk,
       };
     }
   }
-  const statement = `${lead}${cartNote || ` I don't have a verified alternative to suggest in ${profile.city}.`} Your cart is unchanged.`;
+  const statement = say(lang, `${lead}${cartNote || ` I don't have a verified alternative to suggest in ${profile.city}.`} Your cart is unchanged.`,
+    `${lead}${cartNote || ' Iske badle abhi koi pakka option nahi hai.'} Cart mein kuch nahi badla.`, `${lead}${cartNote || ' इसके बदले अभी कोई पक्का विकल्प नहीं है।'} कार्ट में कुछ नहीं बदला।`);
   return input.canAsk
-    ? { reply: `${statement} Would you like to try a different ${place ? 'restaurant or dish' : 'dish or cuisine'}?`, asks: true }
+    ? { reply: `${statement} ${say(lang, `Would you like to try a different ${place ? 'restaurant or dish' : 'dish or cuisine'}?`, 'Kuch aur try karein?', 'कुछ और देखें?')}`, asks: true }
     : { reply: statement, asks: false };
 }
