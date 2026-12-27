@@ -13,7 +13,7 @@ const ITEMS = {
   chikki: 'Peanut Chikki', lemon: 'Lemon Rice', jamun: 'Gulab Jamun', custard: 'Fruit Custard',
 };
 const wala = (venue) => ({ en: ` from ${venue}`, hinglish: `${venue} wala `, hi: `${venue} वाला ` });
-const SC = wala('Sweet Corner 85'), RC = wala('Royal Co 19'), UP = wala('Urban Point 115'), DC = wala('Desi Cafe 55'), UJ = wala('Urban Junction 109');
+const SC = wala('Sweet Corner 85'), UJ = wala('Urban Junction 109');
 // Put the restaurant next to the first mention of a dish. `re` is the dish in that language.
 const at = (v, en, hinglish, hi) => ({ en: [[en, `$&${v.en}`]], hinglish: [[hinglish, `${v.hinglish}$&`]], hi: [[hi, `${v.hi}$&`]] });
 const swap = (en, enTo, hinglish, hinglishTo, hi, hiTo) => ({ en: [[en, enTo]], hinglish: [[hinglish, hinglishTo]], hi: [[hi, hiTo]] });
