@@ -339,7 +339,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             clarificationAnswered,
             conversational,
             answerOnly,
-            extra: { language: lang, avoid: state.avoidAllergens, unverifiable: allergy.unverifiable },
+            extra: { now: conversational ? new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12: true }).format(new Date()) : undefined, language: lang, avoid: state.avoidAllergens, unverifiable: allergy.unverifiable },
           });
         } catch (err) {
           // On the live site (scope === 'prod'), never fall back to mock;
@@ -448,7 +448,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       }
 
       // Prices the user sees in a conversational answer must come from the catalog, not the model.
-      if (conversational && modelReplied && decisionReply !== undefined) {
+      if ((conversational || answerOnly) && modelReplied && decisionReply !== undefined) {
         const wrong = unsupportedAmounts(decisionReply, {
           observations: stepResults, history: opts.history, message: opts.userMessage, known: [opts.profile.defaultBudget, state.spendCapInr],
         });
@@ -562,6 +562,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
               finalReply = status;
               opts.onEvent?.({ type: 'text_delta', text: finalReply });
               break;
+            }
+            // Before any fixed sentence, let the model say in its own words what it found or did not find.
+            if (!answerOnly && step < MAX_TOOL_STEPS && !isAllergenQuestion(plannerMessage)) {
+              answerOnly = true;
+              continue;
             }
             finalReply = !traces.some((t) => t.tool === 'search_restaurants' || t.tool === 'get_menu')
               ? say(lang, "I couldn't complete that. Could you tell me in a few words what you'd like me to do?", 'Yeh nahi ho paya. Thode shabdon mein bataiye kya karna hai?', 'यह नहीं हो पाया। थोड़े शब्दों में बताइए क्या करना है?')

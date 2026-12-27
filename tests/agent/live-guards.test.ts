@@ -525,13 +525,13 @@ describe('other live-model guards', () => {
     expect(r.clarifyingQuestions).toBe(1);
   });
 
-  it('C11 a repeated identical search is not re-run, and a second repeat ends the turn honestly', async () => {
+  it('C11 a repeated identical search is not re-run, and a second repeat gets one last chance to answer, then ends honestly', async () => {
     const search = { ...model, toolCall: { tool: 'search_restaurants', args: { city: 'Mumbai', cuisine: 'Jain' } } };
     vi.mocked(runLiveLlmStep).mockResolvedValue(search);
     const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok({ total_results: 0, restaurants: [] }));
     const r = await runAgentTurn({ ...base, profile: { ...veg, diet: 'jain', city: 'Mumbai' }, userMessage: 'get me a light jain lunch', state: {} });
     expect(call).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(runLiveLlmStep)).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(runLiveLlmStep)).toHaveBeenCalledTimes(4);
     expect(r.reply).toContain("couldn't find a match");
     expect((r.reply.match(/\?/g) ?? []).length).toBe(1);
   });
