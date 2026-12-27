@@ -13,7 +13,7 @@
     peanut: /\bpeanuts?\b|\bmoong?fali\b|\bmoongphali\b|\bmungfali\b|मूँगफली|मूंगफली|पीनट/i, sesame: /sesame|\btil\b|तिल/i,
     diet: /\bveg(?:etarian)?\b|वेज|शाकाहारी|\bdiet\b|\bprofile\b|प्रोफ़ाइल|प्रोफाइल/i,
   };
-  const PLACED = /\border\b[^.?!\n]{0,40}\b(?:has been|is|was)?\s*(?:placed|confirmed)\b(?! (?:once|after|when|until|only))|order (?:ho gaya|place ho gaya|kar diya|confirm ho gaya)|ऑर्डर[^।?\n]{0,30}(?:हो गया|कर दिया|दे दिया)/i;
+  const PLACED = /\border\b[^.?!\n]{0,40}\b(?:has been|is|was)?\s*(?:placed|confirmed)\b(?! (?:once|after|when|until|only))|order (?:ho gaya|place ho gaya|kar diya|confirm ho gaya)|ऑर्डर[^।?\n]{0,45}(?:हो गया|कर दिया|दे दिया|तैयार हो रहा|रास्ते में)|\border\b[^.?!\n]{0,45}\b(?:being prepared|on (?:its|the) way|taiyaar ho raha|raaste mein|cancel(?:led)? kar diya|has been cancelled)/i;
   const NEGATED = /\b(?:not|no|n't|haven't|hasn't|nahi|nahin|abhi tak|yet)\b|n['’]t\b|नहीं|नही/i;
   const catalogOf = (restaurants, dishes, city) => {
     const R = new Map(restaurants.map((r) => [r.id, r]));
@@ -52,7 +52,8 @@
       const k = spec.check, before = t.before.cart, after = t.after.cart, reply = t.reply ?? '';
       const orders = t.after.orders.length - t.before.orders.length;
       const order = orders > 0 ? t.after.orders.find((o) => !t.before.orders.some((b) => b.order_id === o.order_id)) : null;
-      const preview = i > 0 ? run.turns[i - 1].preview : null;
+      // The approved preview: the previous reply's, or the one before it when the reply between only asked for the second confirmation.
+      const preview = i > 0 ? run.turns[i - 1].preview ?? (c.turns[i - 1].check.t === 'reconfirm' && i > 1 ? run.turns[i - 2].preview : null) : null;
       const said = amounts(reply); const nums = numbers(reply);
       const same = flat(before) === flat(after);
       const others = (code) => JSON.stringify((before?.items ?? []).filter((l) => base(l.dish_name) !== named(code)).map((l) => [l.dish_id, l.quantity]).sort()) ===

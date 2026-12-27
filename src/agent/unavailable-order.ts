@@ -121,7 +121,7 @@ const CAPITALISED_PLACE = /\b[Ff]rom\s+((?:\p{Lu}[\p{L}'’&-]*\s+)+\p{Lu}[\p{L}
 
 // Every catalog restaurant is "<Name> <kind> <number>", so it is recognisable anywhere in a sentence and in
 // any language: "Urban Point 115 wala chilli paneer".
-const CATALOG_PLACE = /(?<![\p{L}\d])((?:\p{L}+\s+){1,2}?(?:Cafe|Co|Corner|Darbar|Express|House|Hub|Junction|Kitchen|Point)\s+\d{1,4})(?!\d)/iu;
+const CATALOG_PLACE = /(?<![A-Za-z\d])([A-Za-z]+\s+(?:Cafe|Co|Corner|Darbar|Express|House|Hub|Junction|Kitchen|Point)\s+\d{1,4})(?!\d)/i;
 // "Cafe Moonbeam se", "from Cafe Moonbeam only": a capitalised name with a Hindi "from".
 const HINDI_FROM_PLACE = /((?:\p{Lu}[\p{L}'’&-]*\s+)+\p{Lu}[\p{L}'’&-]*)\s+(?:se|से)(?:\s+(?:hi|ही))?(?=[\s,.]|$)/u;
 const POSSESSIVE_PLACE = /\b(\p{L}{4,}['’]s)\s+(\p{L}+)/u;
@@ -137,6 +137,22 @@ export function requestedRestaurant(message: string, city: string): string | nul
 
 export const isPlace = (name: string | undefined, requested: string) =>
   `${foodWords(name ?? '').join(' ')} `.startsWith(`${foodWords(requested).join(' ')} `);
+
+/**
+ * The portion count when the message states exactly one ("8 Urban Point 115 wala chilli paneer krdo" -> 8).
+ * Restaurant numbers, prices, times and verb endings ("daal do") are not counts. Null when unclear.
+ */
+export function statedPortions(message: string, city: string): number | null {
+  const place = requestedRestaurant(message, city);
+  const text = toRoman(place ? message.replace(place, ' ') : message).toLowerCase()
+    .replace(/(?:₹|\b(?:rs\.?|inr|under|below|within|max(?:imum)?|budget(?: of)?|total|kul))\s*(?:₹|rs\.?|inr)?\s*\d[\d,]*/g, ' ')
+    .replace(/\b\d[\d,]*\s*(?:₹|rs|rupees?|rupaye|inr|tak|ke andar|se (?:kam|zyada)|min|hour|hr)/g, ' ');
+  const found = [...text.matchAll(/(?<!\b(?:kar|daal|dal|de|jod|dikha|bata|hata|rehne|rakh|mangwa|mang|dila|laga|bhej|nikaal)\s)(?<![\p{L}\d])(\d{1,2}|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das|bees|one|two|three|four|five|six|seven|eight|nine|ten)(?![\p{L}\d])(?!\s+(?:kar|krdo|people|log))/gu)]
+    .filter((m) => !(m[1] === 'do' && /\badd\s$/.test(text.slice(0, m.index)))) // "add do" (जोड़ दो) is a verb
+    .map((m) => HINDI_COUNTS[m[1]] ?? COUNTS[m[1]] ?? Number(m[1]));
+  return found.length === 1 && found[0] >= 1 && found[0] <= 50 ? found[0] : null;
+}
+const HINDI_COUNTS: Record<string, number> = { ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5, chhe: 6, saat: 7, aath: 8, nau: 9, das: 10, bees: 20 };
 
 const COUNTS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 
@@ -294,7 +310,12 @@ export async function resolveUnavailableOrder(input: UnavailableOrderInput): Pro
     ...(maxEta !== undefined ? [say(lang, `within ${maxEta} minutes`, `${maxEta} min ke andar`, `${maxEta} मिनट के अंदर`)] : []),
   ].join(', ');
   const placeSeen = place !== null && traces.some((t) => venuesOf(t).some(({ venue }) => venue.city?.toLowerCase() === profile.city.toLowerCase() && isPlace(venue.name, place)));
-  const lead = conflicts.length
+  // Everything that matched is ruled out by an allergy the user named in chat: say that, not "not found".
+  const ruledOut = conflicts.length ? undefined : entries.find((e) => inCity(e) && isRequested(e) && targets.length > 0 && targets.every((t) => hasFoodWord(foodWords(e.dish.name), t)) && !avoided(e) && e.dish.allergens?.some((a) => avoid.includes(a)));
+  const culprit = ruledOut?.dish.allergens?.find((a) => avoid.includes(a))?.replace('_', ' ');
+  const lead = culprit ? say(lang, `The ${asked} I found lists ${culprit}, which you said you are allergic to, so I haven't added it.`,
+    `Jo ${asked} mila usmein ${culprit} listed hai, aur aapko ${culprit} se allergy hai, isliye add nahi kiya.`, `जो ${asked} मिला उसमें ${culprit} दर्ज है, और आपको ${culprit} से एलर्जी है, इसलिए नहीं जोड़ा।`)
+    : conflicts.length
     ? say(lang, `I can't add ${asked} because ${conflicts[0].reason}.`, `Main ${asked} add nahi kar sakta: ${conflicts[0].reason}.`, `मैं ${asked} नहीं जोड़ सकता: ${conflicts[0].reason}.`)
     : place && !placeSeen
       ? say(lang, `I couldn't find a restaurant called "${place}" in the ${profile.city} results I checked.`, `${profile.city} mein "${place}" naam ka restaurant mujhe nahi mila.`, `${profile.city} में "${place}" नाम का रेस्टोरेंट मुझे नहीं मिला।`)

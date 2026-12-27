@@ -25,7 +25,34 @@ const SMALL_TALK = /^(?:thanks?|thank you|thx|cool|nice|great|awesome|lol|haha|b
 const ASKS_HINDI = /\b(?:kya|kitn[aei]|kaun(?:sa|si|se)?|konsa|kab|kahan|kaha|kaise|kyun|kyu|batao|bata|btao|btana|batana|batana|suggest|dikhao|rate|daam|sawaal|milega|milegi|haal)\b/i;
 const ACTS_HINDI = /\b(?:daal(?:o|na|do)?|dal(?:o|do|na)?|daldo|add|jod(?:o|na)?|mangwa(?:o|na)?|hata(?:o|na|do)?|kar ?do|krdo|kardo|cancel|rakho|bill|preview|checkout|cart|order (?:karo|kar|kr))\b/i;
 /** The user said, in any of the three languages, that nothing should be added or ordered. */
-const HANDS_OFF = /\b(?:just|only) (?:looking|browsing|checking|asking|curious|wondering|translate)\b|\b(?:don['’]?t|do not|dont|not) (?:add|order|place|buy) (?:it|anything|yet|now|this)?|\b(?:abhi|bas|sirf)\b[^.!?]{0,20}\b(?:dekh|pooch|puch)\b|\b(?:order|add) (?:mat|nahi|nahin|na)\b|\b(?:mat|nahi) (?:order|add)\b|\bbas naam\b|\bsirf naam\b/i;
+const HANDS_OFF = /\b(?:just|only) (?:looking|browsing|checking|asking|curious|wondering|translate)\b|\b(?:don['’]?t|do not|dont|not) (?:add|order|place|buy)\b|\b(?:abhi|bas|sirf)\b[^.!?]{0,20}\b(?:dekh|pooch|puch)\b|\b(?:order|add) (?:mat|nahi|nahin|na)\b|\b(?:mat|nahi) (?:order|add)\b|\bbas naam\b|\bsirf naam\b/i;
+const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}\d']+/gu) ?? [];
+const PREVIEW_WORDS = new Set(`can could may i we see show me the my a an final order cart total bill preview please pls plz first before pay paying ordering for that this it let us have review checkout now
+  pehle pahle ab abhi dikha dikhao dikhana dikhado do de dena zara bhai yaar to toh se ka ki ke kya hua hai kitna hisab order b4 full with what's whats in actually`.split(/\s+/));
+/** "Show me the bill", "order se pehle bill dikha", "पहले ऑर्डर दिखाओ": only asks to see the order. */
+export function isPreviewRequest(message: string): boolean {
+  const roman = toRoman(message); const w = words(roman);
+  if (!w.length || w.length > 14 || !w.every((x) => PREVIEW_WORDS.has(x))) return false;
+  return /\b(?:preview|bill|hisab|review|checkout)\b/i.test(roman) || (/\b(?:order|cart)\b/i.test(roman) && /\b(?:show|see|dikha|dikhao|dikhana|dikhado)\b/i.test(roman));
+}
+
+const ORDER_WORD = /\b(?:order|khana|food|delivery|parcel|mangwaya)\b/i;
+/** "Any update on my order?", "mera order kahan hai", "मेरा ऑर्डर कहाँ तक पहुँचा?" */
+export function isOrderStatusRequest(message: string): boolean {
+  const roman = toRoman(message);
+  return ORDER_WORD.test(roman) && /\b(?:where(?:'?s| is)|status|track|update|arriv(?:e|ed|ing)|kahan|kaha|kidhar|pahunch[aei]?|aaya|aayega|kab tak)\b/i.test(roman) && !/\b(?:add|daal|if|agar)\b/i.test(roman);
+}
+/** "Cancel the order I just placed", "wo cancel karna". Not "what happens if I cancel?". */
+export const isCancelRequest = (message: string): boolean => {
+  const roman = toRoman(message);
+  return /\bcancel\b/i.test(roman) && !/\b(?:if|agar|what happens|policy|mat|don['’]?t|nahi)\b/i.test(roman);
+};
+
+const ORDER_CLAIM = /\border\b[^.?!\n]{0,45}\b(?:(?:has been|have been|is|was|now) (?:placed|confirmed|cancelled|canceled|being prepared|on (?:its|the) way|out for delivery)|successfully placed)|\border\b[^.?!\n]{0,45}\b(?:(?:place|confirm|cancel) (?:ho gaya|kar diya|ho chuka)|taiyaar ho raha|raaste mein)|ऑर्डर[^।?\n]{0,45}(?:हो गया|हो चुका|कर दिया|दे दिया|तैयार हो रहा|रास्ते में)/i;
+const DENIES = /\b(?:not|no|never|nahi|nahin|once|after|when|until|if|agar|jab)\b|n['’]t\b|नहीं|नही|अगर|जब/i;
+/** Does the reply say an order exists, is under way or was cancelled? Checked when there is no order. */
+export const claimsAnOrder = (reply: string): boolean => reply.split(/[.!।\n]/).some((s) => ORDER_CLAIM.test(s) && !DENIES.test(s) && !/[?？]/.test(s));
+
 const STILL_ACTS = /\b(?:add|order|get me|give me|buy|daal|dalo|daalo|mangwa|kar ?do|krdo|instead)\b/i;
 /** "Don't order the spicy one, add the mild one" still asks for something, so it is not hands-off. */
 export function isHandsOff(message: string): boolean {

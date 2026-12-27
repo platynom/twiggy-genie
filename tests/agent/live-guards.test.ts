@@ -290,11 +290,11 @@ describe('questions about orders, abilities and allergens (live-site review, 27 
     expect(r.reply).toBe('Order **ord-1** from Chaat Hub 1 has been delivered. Total ₹286.');
   });
 
-  it('"cancel my order" may track first, cancels once and reports it', async () => {
-    vi.mocked(runLiveLlmStep).mockResolvedValueOnce(track).mockResolvedValue({ ...model, toolCall: { tool: 'cancel_order', args: { order_id: 'ord-1' } } });
-    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok({ ...order, status: 'PLACED' })).mockResolvedValue(ok({ ...order, status: 'CANCELLED' }));
+  it('"cancel my order" cancels the known order once and reports it, without a model call', async () => {
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok({ ...order, status: 'CANCELLED' }));
     const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'cancel my order', state: { lastOrderId: 'ord-1' } });
-    expect(call.mock.calls.map(([t]) => t)).toEqual(['track_order', 'cancel_order']);
+    expect(call.mock.calls).toEqual([['cancel_order', { order_id: 'ord-1' }]]);
+    expect(runLiveLlmStep).not.toHaveBeenCalled();
     expect(r.reply).toBe('Order **ord-1** from Chaat Hub 1 has been cancelled.');
   });
 

@@ -9,7 +9,7 @@ import {
   isGenericReask, isVagueFoodRequest, observedDishIds, orderStatusReply, vagueQuestion,
 } from './request-guards';
 import { say, replyLanguage, toRoman } from './hindi';
-import { isConversational, isHandsOff, namesAnOption, optionsReply, unsupportedAmounts } from './conversation';
+import { claimsAnOrder, isCancelRequest, isConversational, isHandsOff, isOrderStatusRequest, isPreviewRequest, namesAnOption, optionsReply, unsupportedAmounts } from './conversation';
 import { TwiggyMcpClient } from './mcp-client';
 import { decideMockStep } from './mock-provider';
 import { extractQuantity, formatPreviewReply, type PreviewReplyInput } from './mock-parsers';
@@ -17,7 +17,7 @@ import { decideCartEdit } from './cart-edit';
 import { evaluatePlaceOrderGate, isExplicitAffirmative } from './policy';
 import { CAP_AWARE_TOOLS, parseSpendCap } from './spend-cap';
 import { retirePendingApproval } from './turn-state';
-import { allergyStatement, isPlace, requestedRestaurant, resolveUnavailableOrder, statedAllergens, withoutRestrictions } from './unavailable-order';
+import { allergyStatement, isPlace, requestedRestaurant, resolveUnavailableOrder, statedAllergens, statedPortions, withoutRestrictions } from './unavailable-order';
 import type { ModelCapacity } from './model-capacity';
 import { estimateCostUsd } from './pricing';
 import {
@@ -177,7 +177,13 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   let sentBackAllergenAnswer = false;
   let sentBackAmounts = false;
   let answerOnly = false;
+  let sentBackOrderClaim = false;
+  const hasOrder = Boolean(state.lastOrderId);
+  const previewAsked = !useMock && isPreviewRequest(opts.userMessage) && !isHandsOff(opts.userMessage);
+  const statusAsked = !useMock && isOrderStatusRequest(opts.userMessage);
+  const cancelAsked = !useMock && hasOrder && !state.cartDishIds?.length && isCancelRequest(opts.userMessage);
   const mismatched = new Set<string>();
+  const doneEdits = new Set<string>();
   let previewNext = false;
   const addedThisTurn = () => traces.some((t) => t.tool === 'add_to_cart' && !t.isError && Number(t.args.quantity ?? 1) > 0) &&
     Boolean((lastCart as CartSummary | undefined)?.items?.length) && !lastPreview;
@@ -239,6 +245,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       let statePatch: Partial<AgentSessionState> | undefined;
       let fromModel = false;
       let modelReplied = false;
+      let direct = false;
 
       const edit = decideCartEdit(opts.userMessage, stepResults, lang);
       if (previewNext) {
@@ -261,6 +268,21 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         decisionTool = 'add_to_cart';
         decisionArgs = { dish_id: pendingAlternative!.dishId, quantity: pendingAlternative!.quantity, ...(pendingAlternative!.replaceCart ? { replace_cart: true } : {}) };
       } else if (acceptingAlternative && step === 2) {
+        decisionTool = 'preview_order';
+      } else if (step === 1 && cancelAsked) {
+        decisionTool = 'cancel_order';
+        decisionArgs = { order_id: state.lastOrderId! };
+        direct = true;
+      } else if (step === 1 && statusAsked && hasOrder) {
+        decisionTool = 'track_order';
+        decisionArgs = { order_id: state.lastOrderId! };
+        direct = true;
+      } else if (step === 1 && statusAsked) {
+        state.awaitingClarification = false;
+        decisionReply = say(lang, "I don't see an order placed in this chat, so there is nothing on its way from here. Orders placed earlier are listed in the Order Tracker on this page. If you have the order ID, send it and I'll check it.",
+          'Is chat mein abhi koi order place nahi hua hai, isliye raaste mein kuch nahi hai. Purane orders isi page ke Order Tracker mein dikhte hain. Order ID ho toh bhejiye, main check kar leta hoon.',
+          'इस चैट में अभी कोई ऑर्डर नहीं दिया गया है, इसलिए रास्ते में कुछ नहीं है। पुराने ऑर्डर इसी पेज के Order Tracker में दिखते हैं। ऑर्डर ID हो तो भेजिए, मैं देख लेता हूँ।');
+      } else if (step === 1 && previewAsked) {
         decisionTool = 'preview_order';
       } else if (step === 1 && /^(?:preview(?: my| the)?(?: order| cart)?|checkout)$/i.test(opts.userMessage.trim())) {
         decisionTool = 'preview_order';
@@ -386,6 +408,22 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           continue;
         }
         decisionReply = ALLERGEN_LOOKUP_FALLBACK;
+      }
+
+      // No order exists, but the reply speaks of one ("your order is being prepared", seen live after a
+      // preview): correct it once, then say plainly that nothing has been ordered.
+      if (modelReplied && decisionReply !== undefined && !state.lastOrderId && claimsAnOrder(decisionReply)) {
+        if (!sentBackOrderClaim && step < MAX_TOOL_STEPS) {
+          sentBackOrderClaim = true;
+          stepResults.push({ tool: 'track_order', isError: true, data: {
+            error_code: 'NO_ORDER_EXISTS',
+            message: 'No order has been placed in this conversation, so nothing was placed, prepared, delivered or cancelled.',
+            next_step: 'Answer again without saying or implying that an order exists or was cancelled.',
+          } });
+          continue;
+        }
+        decisionReply = say(lang, 'Nothing has been ordered yet. You can say "preview order" to see your cart, or tell me what you would like.',
+          'Abhi kuch order nahi hua hai. Cart dekhne ke liye "preview dikhao" likhiye, ya bataiye kya chahiye.', 'अभी कुछ ऑर्डर नहीं हुआ है। कार्ट देखने के लिए "प्रीव्यू दिखाओ" लिखिए, या बताइए क्या चाहिए।');
       }
 
       // The search already returned suitable dishes, but the model asks "what would you like?" with
@@ -540,6 +578,19 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           void _unasked;
           decisionArgs = rest;
         }
+        if (decisionTool === 'add_to_cart' && decisionArgs.mode !== 'increment') {
+          // The same edit again changes nothing: the cart is as asked, so show it.
+          const edit = JSON.stringify([decisionArgs.dish_id, decisionArgs.quantity, decisionArgs.replace_dish_id]);
+          if (doneEdits.has(edit) && lastCart) {
+            previewNext = true;
+            continue;
+          }
+          if (decisionArgs.quantity === 1 && !decisionArgs.replace_dish_id && !/\b(?:and|aur|plus)\b|,/.test(toRoman(plannerMessage))) {
+            // The user gave one portion count and the model sent 1 (seen live: "8 Urban Point 115 wala ...").
+            const portions = statedPortions(plannerMessage, opts.profile.city);
+            if (portions && portions > 1) decisionArgs = { ...decisionArgs, quantity: portions };
+          }
+        }
         if (decisionTool === 'add_to_cart' && Number(decisionArgs.quantity ?? 1) > 0) {
           const dish = findObservedDish(stepResults, String(decisionArgs.dish_id ?? ''));
           if (!dish) {
@@ -585,7 +636,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           }
           if (dish.source !== 'cart') {
             const venue = requestedRestaurant(plannerMessage, opts.profile.city);
-            const check = checkRequestedTarget(venue ? plannerMessage.replace(venue, '') : plannerMessage, dish, opts.profile);
+            const named = checkRequestedTarget(venue ? plannerMessage.replace(venue, '') : plannerMessage, dish, opts.profile);
             if (venue && !isPlace(dish.restaurant_name ?? undefined, venue)) {
               if (await finishUnavailable(step)) break;
               finalReply = say(lang, `I couldn't verify a match at ${venue}. Would you like to choose another restaurant?`, `${venue} par yeh nahi mila. Koi aur restaurant dekhein?`, `${venue} पर यह नहीं मिला। कोई और रेस्टोरेंट देखें?`);
@@ -594,6 +645,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
               opts.onEvent?.({ type: 'text_delta', text: finalReply });
               break;
             }
+            // A dish already in the cart is being edited, so its name need not cover every word of the message.
+            const check = !named.ok && state.cartDishIds?.includes(dish.id) ? { ...named, ok: true } : named;
             const offerTotal = (dish.price_inr ?? 0) * Math.max(1, Math.floor(Number(decisionArgs.quantity ?? 1)));
             if (!check.ok && state.spendCapInr && offerTotal > state.spendCapInr) {
               // Never offer an alternative that alone breaks the user's stated limit.
@@ -605,7 +658,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
               continue;
             }
             // The named dish is in the results already ("lemon rice too" while the model re-adds the idlis).
-            const better = check.ok || mismatched.has(dish.id) ? undefined : observedDishIds(stepResults).map((id) => findObservedDish(stepResults, id))
+            const better = named.ok || mismatched.has(dish.id) ? undefined : observedDishIds(stepResults).map((id) => findObservedDish(stepResults, id))
               .find((d) => d && d.source !== 'cart' && d.eligible && (!venue || isPlace(d.restaurant_name ?? undefined, venue)) && checkRequestedTarget(venue ? plannerMessage.replace(venue, '') : plannerMessage, d, opts.profile).ok &&
                 !(d.allergens === null || d.allergens.some((a) => stated.includes(a))));
             if (better) {
@@ -736,7 +789,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
 
       // Tracking and cancellation are answered from the tool result itself (seen live: the model
       // repeated track_order until the turn ended with an unrelated "couldn't find a match").
-      if (fromModel && (decisionTool === 'cancel_order' || (decisionTool === 'track_order' && !/\bcancel/i.test(opts.userMessage)))) {
+      if ((fromModel || direct) && (decisionTool === 'cancel_order' || (decisionTool === 'track_order' && !/\bcancel/i.test(opts.userMessage)))) {
         finalReply = orderStatusReply(res.isError, res.data, lang);
         opts.onEvent?.({ type: 'text_delta', text: finalReply });
         break;
@@ -746,7 +799,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       // needs to reconstruct an opaque ID from conversational history.
       if (res.isError && (decisionTool === 'place_order' || decisionTool === 'preview_order')) {
         const error = res.data as { message?: string; next_step?: string };
-        finalReply = [error.message, error.next_step].filter(Boolean).join(' ') || 'Checkout failed. Please preview your cart again.';
+        const empty = (res.data as { error_code?: string }).error_code === 'CART_EMPTY';
+        finalReply = empty && !useMock ? cartStatusReply({ items: [] }, lang)! : [error.message, error.next_step].filter(Boolean).join(' ') || 'Checkout failed. Please preview your cart again.';
         state.previewConfirmationId = null;
         state.previewShownInPriorTurn = false;
         opts.onEvent?.({ type: 'text_delta', text: finalReply });
@@ -774,6 +828,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           state.lastAddedDishId = null;
           state.lastAddedDishName = null;
           state.lastAddedQuantity = null;
+          state.cartDishIds = (c.items ?? []).map((i) => i.dish_id);
+          if (decisionTool === 'add_to_cart') doneEdits.add(JSON.stringify([decisionArgs.dish_id, decisionArgs.quantity, decisionArgs.replace_dish_id]));
           if (first) {
             state.lastAddedDishId = first.dish_id;
             state.lastAddedDishName = first.dish_name;
@@ -824,6 +880,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           state.previewShownInPriorTurn = false;
           state.highValueAskedInPriorTurn = false;
           state.lastAddedDishId = null;
+          state.cartDishIds = [];
           state.awaitingClarification = false;
           state.spendCapInr = null;
           finalReply = say(lang, `Order **${o.order_id}** placed with ${o.restaurant_name} for **₹${o.total_inr}**. ETA ~${o.eta_minutes} min.`,
