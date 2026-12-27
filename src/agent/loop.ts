@@ -8,6 +8,7 @@ import {
   ALLERGEN_LOOKUP_FALLBACK, ALLERGEN_NOT_FOUND, alternativeOffer, CAPABILITIES_REPLY, cartItems, cartReply, type CartSummary, checkRequestedTarget, dietConflict, findObservedDish, isAllergenAnswer, isAllergenQuestion, isCapabilityQuestion,
   isGenericReask, isVagueFoodRequest, orderStatusReply, VAGUE_REQUEST_QUESTION,
 } from './request-guards';
+import { isConversational, namesAnOption, optionsReply, unsupportedAmounts } from './conversation';
 import { TwiggyMcpClient } from './mcp-client';
 import { decideMockStep } from './mock-provider';
 import { extractQuantity, formatPreviewReply, type PreviewReplyInput } from './mock-parsers';
@@ -120,7 +121,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   const capUpdate = parseSpendCap(opts.userMessage);
   if (capUpdate.kind === 'set') state.spendCapInr = capUpdate.maxTotalInr;
   if (capUpdate.kind === 'clear') state.spendCapInr = null;
-  const clarificationAnswered = state.awaitingClarification === true;
+  // A question, a request for a list or small talk is conversation: it is not the answer to an order
+  // clarification, and the live model's own words are shown (src/agent/conversation.ts).
+  const conversational = !canUseMockProvider({ forceProvider: opts.forceProvider, scope: opts.keyScope ?? 'prod' }) &&
+    !isExplicitAffirmative(opts.userMessage) && isConversational(opts.userMessage);
+  const clarificationAnswered = state.awaitingClarification === true && !conversational;
   const declining = /^(?:no|nope|nah|no[, ]+wait|nahi|na|mat karo|ruko|stop|wait|don't order|do not order)[.!\s]*$/i.test(opts.userMessage.trim());
   // "no thanks" to an alternative offered last turn ends it. Anything longer is a new request.
   const decliningOffer = Boolean(state.pendingAlternative) &&
@@ -162,6 +167,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   let llmCalls = 0;
   let sentBackReask = false;
   let sentBackAllergenAnswer = false;
+  let sentBackAmounts = false;
   let previewNext = false;
   const addedThisTurn = () => traces.some((t) => t.tool === 'add_to_cart' && !t.isError && Number(t.args.quantity ?? 1) > 0) &&
     Boolean((lastCart as CartSummary | undefined)?.items?.length) && !lastPreview;
@@ -287,6 +293,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             capacity,
             deadline: scope === 'prod' ? startMs + 36_000 : undefined,
             clarificationAnswered,
+            conversational,
           });
         } catch (err) {
           // On the live site (scope === 'prod'), never fall back to mock;
@@ -335,7 +342,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         opts.onEvent?.({ type: 'state_update', state: { ...state } });
       }
 
-      if (modelReplied && decisionReply !== undefined && await finishUnavailable(step)) break;
+      if (modelReplied && !conversational && decisionReply !== undefined && await finishUnavailable(step)) break;
 
       // The dish is in the cart but the model stopped talking instead of previewing: show the preview.
       if (modelReplied && decisionReply !== undefined && step < MAX_TOOL_STEPS && addedThisTurn()) {
@@ -372,12 +379,57 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         continue;
       }
 
+      // Prices the user sees in a conversational answer must come from the catalog, not the model.
+      if (conversational && modelReplied && decisionReply !== undefined) {
+        const wrong = unsupportedAmounts(decisionReply, {
+          observations: stepResults, history: opts.history, message: opts.userMessage, known: [opts.profile.defaultBudget, state.spendCapInr],
+        });
+        if (wrong.length && !sentBackAmounts && step < MAX_TOOL_STEPS) {
+          sentBackAmounts = true;
+          stepResults.push({ tool: 'search_restaurants', isError: true, data: {
+            error_code: 'PRICE_NOT_VERIFIED',
+            message: `Your draft answer used ${wrong.map((n) => `₹${n}`).join(', ')}, which no tool result in this turn supports for that dish.`,
+            next_step: 'Look the dishes up by name, then answer again using only prices from the results.',
+          } });
+          continue;
+        }
+        if (wrong.length) {
+          decisionReply = optionsReply(stepResults) ?? "I couldn't confirm those prices in the catalog. Name a dish or a restaurant and I'll look up its current price.";
+        }
+      }
+
+      // The user already answered one question. Another question is fine when it names real options;
+      // otherwise the model is asked once more to choose, and then the options themselves are shown.
+      if (clarificationAnswered && modelReplied && decisionReply !== undefined && /[?？]/u.test(decisionReply) &&
+          !lastPreview && !lastOrder && !namesAnOption(decisionReply, stepResults)) {
+        if (!sentBackReask && step < MAX_TOOL_STEPS) {
+          sentBackReask = true;
+          stepResults.push({ tool: 'search_restaurants', isError: true, data: {
+            error_code: 'ALREADY_ANSWERED',
+            message: 'The user has already answered a question in this conversation. Another general question does not help them.',
+            next_step: 'Use what they said. Search if you have not, then choose the best match, add it and preview it, or name two or three specific dishes you found with their restaurants and prices.',
+          } });
+          continue;
+        }
+        decisionReply = optionsReply(stepResults) ?? decisionReply;
+      }
+
+      if (decisionReply !== undefined && conversational) {
+        // The answer is shown whole. A closing question here is conversation, not an order clarification.
+        state.awaitingClarification = false;
+        finalReply = decisionReply;
+        opts.onEvent?.({ type: 'text_delta', text: finalReply });
+        break;
+      }
+
       if (decisionReply !== undefined) {
         const question = /[?？]+/u.exec(decisionReply);
         if (question && !lastPreview && !lastOrder) {
           const end = question.index + question[0].length;
           if (clarificationAnswered && modelReplied) {
-            finalReply = "I looked at the options but couldn't settle on one from that. Name a dish, a cuisine or a budget and I'll find something that fits your profile.";
+            finalReply = decisionReply;
+            state.awaitingClarification = true;
+            clarifyingQuestions = 1;
           } else {
             finalReply = decisionReply.slice(0, end);
             state.awaitingClarification = true;
@@ -400,7 +452,14 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         if (READ_ONLY_TOOLS.has(decisionTool) && executedCalls.has(signature)) {
           // The model repeated a call it already made this turn (seen live: six identical searches).
           if (++repeatedCalls >= 2) {
-            if (await finishUnavailable(step)) break;
+            const list = conversational ? optionsReply(stepResults) : null;
+            if (list) {
+              state.awaitingClarification = false;
+              finalReply = list;
+              opts.onEvent?.({ type: 'text_delta', text: finalReply });
+              break;
+            }
+            if (!conversational && await finishUnavailable(step)) break;
             if (step < MAX_TOOL_STEPS && addedThisTurn()) {
               previewNext = true;
               continue;
@@ -684,7 +743,14 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       }
     }
 
-    if (!finalReply && !useMock) await finishUnavailable(MAX_TOOL_STEPS + 1);
+    if (!finalReply && conversational) {
+      const list = optionsReply(stepResults);
+      if (list) {
+        finalReply = list;
+        opts.onEvent?.({ type: 'text_delta', text: finalReply });
+      }
+    }
+    if (!finalReply && !useMock && !conversational) await finishUnavailable(MAX_TOOL_STEPS + 1);
     if (!finalReply) {
       finalReply =
         'I reached the step limit for this turn. Please tell me the next step (for example, pick a specific dish or say "preview order").';

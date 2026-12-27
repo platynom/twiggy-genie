@@ -83,6 +83,7 @@ export async function runLiveLlmStep(opts: {
   toolObservations: Array<{ tool: string; isError: boolean; data: unknown }>;
   keyScope?: LlmKeyScope;
   clarificationAnswered?: boolean;
+  conversational?: boolean;
   capacity?: ModelCapacity;
   deadline?: number;
 }): Promise<ProviderStepDecision> {
@@ -92,7 +93,7 @@ export async function runLiveLlmStep(opts: {
   const start = capacity.attempts;
   const { route, result } = await generateLive({
     capacity, scope, deadline: opts.deadline,
-    system: buildSystemPrompt(opts.profile, opts.clarificationAnswered),
+    system: buildSystemPrompt(opts.profile, opts.clarificationAnswered, opts.conversational),
     prompt: formatConversationPrompt(opts.history, opts.userMessage, opts.toolObservations),
     tools: buildAiSdkTools(),
   });
