@@ -45,6 +45,12 @@ export class TwiggyMcpClient {
       requestInit: {
         headers: {
           Authorization: `Bearer ${this.bearerToken}`,
+          // On a protected Vercel preview the agent's call to its own /mcp would be stopped by
+          // Deployment Protection. Vercel exposes this secret only when the project owner has
+          // created a "Protection Bypass for Automation"; without it nothing is sent.
+          ...(process.env.VERCEL_AUTOMATION_BYPASS_SECRET
+            ? { 'x-vercel-protection-bypass': process.env.VERCEL_AUTOMATION_BYPASS_SECRET }
+            : {}),
         },
       },
     });
