@@ -21,6 +21,7 @@ Set `CHROME_PATH` if Chrome is not at `/usr/bin/google-chrome`, and `APP_BASE_UR
 | `groups.mjs` | Shared-link group ordering |
 | `panels.mjs` | "Why this?" and "What the assistant saw" |
 | `planner.mjs` | Meal planner to cart |
+| `planner-buttons.mjs` | Every planner button puts the planner on screen; laptop and phone |
 | `qa-handoff.mjs` | Core order journey |
 | `qa-mobile-panel.mjs` | Phone cart panel |
 | `demo-rehearsal.mjs` | The full demo script |

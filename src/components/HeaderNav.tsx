@@ -6,7 +6,7 @@
  *      Log in / Sign up. Nothing else changes about authentication (same /api/auth/logout call).
  * Called by: SiteHeader.
  */
-import { clearPendingIntent } from '@/lib/pending-intent';
+import { clearPendingIntent, OPEN_PLANNER_EVENT } from '@/lib/pending-intent';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -55,7 +55,15 @@ export function HeaderNav({ user, plannerEnabled }: { user: HeaderUser | null; p
         </Link>
         <nav aria-label="Main" className="ml-auto flex items-center gap-0.5 sm:ml-6 sm:mr-auto">
           {links.filter((l) => l.show).map((l) => (
-            <Link key={l.href} href={l.href} aria-label={l.label} title={l.label}
+            <Link key={l.href} href={l.href}
+              onClick={(e) => {
+                // The chat page reads ?plan=1 once, on load. Already there: ask it to open the planner.
+                // Ctrl/Cmd/Shift-click still opens a new tab, which does load the page.
+                if (l.icon !== 'plan' || pathname !== '/chat' || e.metaKey || e.ctrlKey || e.shiftKey) return;
+                e.preventDefault();
+                window.dispatchEvent(new Event(OPEN_PLANNER_EVENT));
+              }}
+              aria-label={l.label} title={l.label}
               aria-current={active(l.href) ? 'page' : undefined}
               className={`flex h-10 items-center gap-1.5 rounded-lg px-2.5 text-sm font-medium transition-colors ${
                 active(l.href) ? 'bg-white/[0.06] text-fg' : 'text-muted hover:bg-white/[0.04] hover:text-fg'}`}>
