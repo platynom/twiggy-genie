@@ -9,7 +9,7 @@ import {
   isGenericReask, isVagueFoodRequest, observedDishIds, orderStatusReply, vagueQuestion,
 } from './request-guards';
 import { say, replyLanguage, toRoman } from './hindi';
-import { claimsAnOrder, isCancelRequest, isConversational, isHandsOff, isOrderStatusRequest, isPreviewRequest, namesAnOption, optionsReply, unsupportedAmounts } from './conversation';
+import { claimsAnOrder, isCancelRequest, isConversational, isHandsOff, isOrderStatusRequest, isPreviewRequest, isStalling, isWithdrawal, namesAnOption, optionsReply, unsupportedAmounts } from './conversation';
 import { TwiggyMcpClient } from './mcp-client';
 import { decideMockStep } from './mock-provider';
 import { extractQuantity, formatPreviewReply, type PreviewReplyInput } from './mock-parsers';
@@ -131,10 +131,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   if (capUpdate.kind === 'clear') state.spendCapInr = null;
   // A question, a request for a list or small talk is conversation: it is not the answer to an order
   // clarification, and the live model's own words are shown (src/agent/conversation.ts).
-  const conversational = !canUseMockProvider({ forceProvider: opts.forceProvider, scope: opts.keyScope ?? 'prod' }) &&
+  const useMockTurn = canUseMockProvider({ forceProvider: opts.forceProvider, scope: opts.keyScope ?? 'prod' });
+  const conversational = !useMockTurn &&
     !isExplicitAffirmative(opts.userMessage) && isConversational(opts.userMessage);
   const clarificationAnswered = state.awaitingClarification === true && !conversational;
-  const declining = /^(?:no|nope|nah|no[, ]+wait|nahi|na|mat karo|ruko|stop|wait|not yet|hold (?:off|on)|no[, ]+hold (?:off|on)|(?:don't|don’t|do not) order(?: it| yet| now)*|(?:abhi )?order mat kar(?:o|na)?|nahi ruko|abhi nahi)[.!\s]*$/i.test(roman);
+  const declining = /^(?:no|nope|nah|no[, ]+wait|nahi|na|mat karo|ruko|stop|wait|not yet|hold (?:off|on)|no[, ]+hold (?:off|on)|(?:don't|don’t|do not) order(?: it| yet| now)*|(?:abhi )?order mat kar(?:o|na)?|nahi ruko|abhi nahi)[.!\s]*$/i.test(roman) || (!useMockTurn && isWithdrawal(opts.userMessage));
   // "no thanks" to an alternative offered last turn ends it. Anything longer is a new request.
   const decliningOffer = Boolean(state.pendingAlternative) &&
     /^(?:(?:no|nope|nah|nahi)(?:[\s,.!]+(?:thanks|thank you|thx|leave it|skip it|not now|that'?s (?:ok|okay|fine)|it'?s (?:ok|okay|fine)))?|never ?mind|leave it|skip it|forget it|not now|not interested)[.!\s]*$/i
@@ -178,6 +179,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   let sentBackAmounts = false;
   let answerOnly = false;
   let sentBackOrderClaim = false;
+  let retriedEmpty = false;
   const hasOrder = Boolean(state.lastOrderId);
   const previewAsked = !useMock && isPreviewRequest(opts.userMessage) && !isHandsOff(opts.userMessage);
   const statusAsked = !useMock && isOrderStatusRequest(opts.userMessage);
@@ -301,7 +303,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       } else if (step === 1 && isCapabilityQuestion(opts.userMessage)) {
         state.awaitingClarification = false;
         decisionReply = CAPABILITIES_REPLY;
-      } else if (step === 1 && !clarificationAnswered && isVagueFoodRequest(opts.userMessage)) {
+      } else if (step === 1 && !edit && !clarificationAnswered && isVagueFoodRequest(opts.userMessage)) {
         // "something nice" names nothing to order: ask ONE question, no model call, no cart change.
         decisionReply = vagueQuestion(lang);
       } else if (edit?.kind === 'tool') {
@@ -367,7 +369,13 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           decisionArgs = llmRes.toolCall.args;
           fromModel = true;
         } else {
-          decisionReply = llmRes.reply;
+          // An empty model reply is not an answer. Ask once more; after that, show what was found.
+          if (llmRes.empty && !retriedEmpty && step < MAX_TOOL_STEPS) {
+            retriedEmpty = true;
+            answerOnly = stepResults.some((r) => !r.isError);
+            continue;
+          }
+          decisionReply = llmRes.empty ? optionsReply(stepResults, lang) ?? say(lang, llmRes.reply ?? '', 'Aur kya madad kar sakta hoon?', 'और क्या मदद कर सकता हूँ?') : llmRes.reply;
           modelReplied = true;
         }
       }
@@ -457,6 +465,16 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           decisionReply = optionsReply(stepResults, lang) ?? say(lang, "I couldn't confirm those prices in the catalog. Name a dish or a restaurant and I'll look up its current price.",
             'Yeh prices catalog mein confirm nahi ho paye. Dish ya restaurant ka naam bataiye, main sahi price dekh leta hoon.', 'ये दाम कैटलॉग में पक्के नहीं हो पाए। डिश या रेस्टोरेंट का नाम बताइए, मैं सही दाम देख लेता हूँ।');
         }
+      }
+
+      // "Let's see what's available for you!" with nothing after it, although the search is done.
+      if (conversational && modelReplied && decisionReply !== undefined && isStalling(decisionReply, stepResults)) {
+        if (!sentBackReask && step < MAX_TOOL_STEPS) {
+          sentBackReask = true;
+          answerOnly = true;
+          continue;
+        }
+        decisionReply = optionsReply(stepResults, lang) ?? decisionReply;
       }
 
       // The user already answered one question. Another question is fine when it names real options;

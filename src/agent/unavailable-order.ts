@@ -124,6 +124,8 @@ const CAPITALISED_PLACE = /\b[Ff]rom\s+((?:\p{Lu}[\p{L}'’&-]*\s+)+\p{Lu}[\p{L}
 const CATALOG_PLACE = /(?<![A-Za-z\d])([A-Za-z]+\s+(?:Cafe|Co|Corner|Darbar|Express|House|Hub|Junction|Kitchen|Point)\s+\d{1,4})(?!\d)/i;
 // "Cafe Moonbeam se", "from Cafe Moonbeam only": a capitalised name with a Hindi "from".
 const HINDI_FROM_PLACE = /((?:\p{Lu}[\p{L}'’&-]*\s+)+\p{Lu}[\p{L}'’&-]*)\s+(?:se|से)(?:\s+(?:hi|ही))?(?=[\s,.]|$)/u;
+// The same with the restaurant written in Devanagari: "सिर्फ़ कैफ़े मूनबीम से".
+const DEVANAGARI_PLACE = /((?:कैफ़े|कैफे|होटल|ढाबा|रेस्टोरेंट|रेस्तराँ)\s+[\u0900-\u097F]+)\s+से(?=[\s,।]|$)/u;
 const POSSESSIVE_PLACE = /\b(\p{L}{4,}['’]s)\s+(\p{L}+)/u;
 const NOT_A_PLACE = /^(?:today|tonight|tomorrow|what|that|there|here|where|chef|everyone|mother|father|brother|sister|wife|husband|friend|children|kids|valentine|genie)['’]s$/i;
 
@@ -131,7 +133,7 @@ const NOT_A_PLACE = /^(?:today|tonight|tomorrow|what|that|there|here|where|chef|
 export function requestedRestaurant(message: string, city: string): string | null {
   const owner = POSSESSIVE_PLACE.exec(message);
   const possessive = owner && !NOT_A_PLACE.test(owner[1]) && requestedTargetTokens(owner[2]).length ? owner : null;
-  const name = (NUMBERED_PLACE.exec(message) ?? CATALOG_PLACE.exec(message.replace(/^\s*(?:add|order|get|show|give|put)\s+/i, '')) ?? CAPITALISED_PLACE.exec(message) ?? HINDI_FROM_PLACE.exec(message) ?? possessive)?.[1];
+  const name = (NUMBERED_PLACE.exec(message) ?? CATALOG_PLACE.exec(message.replace(/^\s*(?:add|order|get|show|give|put)\s+/i, '')) ?? CAPITALISED_PLACE.exec(message) ?? HINDI_FROM_PLACE.exec(message) ?? DEVANAGARI_PLACE.exec(message.normalize('NFC')) ?? possessive)?.[1];
   return name && !name.toLowerCase().includes(city.toLowerCase()) ? name : null;
 }
 

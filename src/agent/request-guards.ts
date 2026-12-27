@@ -133,7 +133,18 @@ const KEEP = /\b(?:leave|keep)\b[^,.;!?\n]*|\b[\p{L}]+(?:\s+(?:ko|dono|both))?\s
 /** The words in a request that name a dish or cuisine ("egg fried rice" -> egg, fried, rice). */
 export function requestedTargetTokens(message: string): string[] {
   // "the idli, leave the dosa alone" / "dosa mat chhedna": what must stay as it is, is not the target.
-  const tokens = words(toRoman(message).replace(KEEP, ' '));
+  // "ek dosa... no wait, cancel that, sirf ek idli": what counts is what follows the correction.
+  const parts = toRoman(message).replace(KEEP, ' ').split(CORRECTION);
+  for (const part of parts.slice(1).reverse()) {
+    const corrected = targetTokens(part);
+    if (corrected.length) return corrected;
+  }
+  return targetTokens(parts.join(' '));
+}
+const CORRECTION = /\b(?:no,? wait|cancel that|scratch that|sorry sorry|sorry|nahi nahi|arre nahi|i mean(?:t)?)\b/i;
+
+function targetTokens(text: string): string[] {
+  const tokens = words(text);
   const out: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];

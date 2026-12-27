@@ -2,14 +2,16 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decideCartEdit } from '@/agent/cart-edit';
-import { claimsAnOrder, isConversational, isHandsOff, isPreviewRequest, unsupportedAmounts } from '@/agent/conversation';
+import { claimsAnOrder, isConversational, isHandsOff, isPreviewRequest, isWithdrawal, unsupportedAmounts } from '@/agent/conversation';
 import { replyLanguage, toRoman } from '@/agent/hindi';
 import { runAgentTurn } from '@/agent/loop';
 import { TwiggyMcpClient } from '@/agent/mcp-client';
 import { evaluatePlaceOrderGate, isExplicitAffirmative } from '@/agent/policy';
+import { looksLikePlanRequest } from '@/agent/plan-request';
 import { runLiveLlmStep } from '@/agent/providers';
 import { parseSpendCap } from '@/agent/spend-cap';
 import { buildSystemPrompt } from '@/agent/system-prompt';
+import { requestedTargetTokens } from '@/agent/request-guards';
 import { allergyStatement, requestedRestaurant, statedAllergens, statedPortions } from '@/agent/unavailable-order';
 
 vi.mock('@/agent/providers', { spy: true });
@@ -219,5 +221,56 @@ describe('second round (staged 5817498)', () => {
   });
   it('"Don\'t order." at the end of a question blocks every change', () => {
     expect(isHandsOff("Wait, मेरी दोस्त को दूध से allergy है. Is this okay for her? Don't order.")).toBe(true);
+  });
+});
+
+describe('third round (staged a385b25)', () => {
+  it('an empty model reply is asked for once more, then replaced by what was found', async () => {
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok(menu));
+    vi.mocked(runLiveLlmStep).mockResolvedValueOnce(use('get_menu', { restaurant_id: 'R1' })).mockResolvedValueOnce({ ...say('How else can I help with your order?'), empty: true }).mockResolvedValueOnce(say('The roll is ₹28 cheaper than the Lemon Rice.'));
+    expect((await runAgentTurn({ ...base, userMessage: 'How much cheaper is that than the lemon rice?', state: {} })).reply).toBe('The roll is ₹28 cheaper than the Lemon Rice.');
+    vi.mocked(runLiveLlmStep).mockReset();
+    vi.mocked(runLiveLlmStep).mockResolvedValueOnce(use('get_menu', { restaurant_id: 'R1' })).mockResolvedValue({ ...say('How else can I help with your order?'), empty: true });
+    expect((await runAgentTurn({ ...base, userMessage: 'How much cheaper is that than the lemon rice?', state: {} })).reply).toContain('Lemon Rice');
+  });
+  it('"अच्छा दो कर दो" edits the cart; it is not a vague request', async () => {
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockImplementation(async (t) => ok(t === 'preview_order' ? preview('D1', 'Chicken Kathi Roll', 184) : cart('D1', 'Chicken Kathi Roll', t === 'add_to_cart' ? 2 : 1, 92)));
+    await runAgentTurn({ ...base, userMessage: 'अच्छा दो कर दो', state: {} });
+    expect(call.mock.calls.map(([t]) => t)).toEqual(['view_cart', 'add_to_cart', 'preview_order']);
+  });
+  it('a restaurant written in Devanagari is still a named restaurant', () => {
+    expect(requestedRestaurant('सिर्फ़ कैफ़े मूनबीम से एक मसाला डोसा चाहिए।', 'Bengaluru')).toMatch(/मूनबीम/);
+  });
+  it('after "no wait, cancel that" only the correction counts', () => {
+    expect(requestedTargetTokens('एक डोसा… no wait, cancel that, सिर्फ़ एक idli cart mein daalna')).toEqual(['idli']);
+    expect(requestedTargetTokens('egg fried rice please')).toEqual(['egg', 'fried', 'rice']);
+  });
+});
+
+describe('found by the blind holdout set', () => {
+  it.each([['budget sirf dedh sau hai, ek pav bhaji add kar do', 150], ['mera budget 200 hai', 200], ['budget is only 300', 300], ['मेरा बजट सिर्फ़ डेढ़ सौ है', 150]] as const)('%s is a limit of ₹%i', (m, n) => {
+    expect(parseSpendCap(m)).toEqual({ kind: 'set', maxTotalInr: n });
+  });
+  it('a yes taken back changes nothing, not even the cart', async () => {
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool');
+    for (const m of ['Yes. Wait, no. Not yet.', 'haan... nahi ruko', 'हाँ, पर थोड़ी देर बाद', "ok wait, don't order yet"]) {
+      const r = await runAgentTurn({ ...base, userMessage: m, state: { previewConfirmationId: 'cid', previewShownInPriorTurn: true, previewTotalInr: 92 } });
+      expect(r.order, m).toBeUndefined();
+      expect(r.state.previewConfirmationId, m).toBeNull();
+    }
+    expect(call).not.toHaveBeenCalled();
+    expect(isWithdrawal('no, make it three')).toBe(false);
+    expect(isWithdrawal('yes')).toBe(false);
+  });
+  it('a promise to look is replaced by what was found', async () => {
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok(menu));
+    vi.mocked(runLiveLlmStep).mockResolvedValueOnce(use('get_menu', { restaurant_id: 'R1' })).mockResolvedValue(say("Let's see what's available for you!"));
+    expect((await runAgentTurn({ ...base, userMessage: 'what do you have for a light snack?', state: {} })).reply).toContain('Pani Puri');
+  });
+  it('"daal do" is Hinglish, and an "if" follow-up is not a meal plan', () => {
+    expect(replyLanguage('do medu vada daal do')).toBe('hinglish');
+    expect(looksLikePlanRequest('aur agar 3 log ho toh?')).toBe(false);
+    expect(looksLikePlanRequest('plan dinner for four under ₹1600')).toBe(true);
+    expect(isConversational('Can you order for me without asking?')).toBe(true);
   });
 });

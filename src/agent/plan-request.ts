@@ -182,6 +182,8 @@ function cuisinePreference(text: string, spans: Array<[number, number]>): { cuis
 
 export function looksLikePlanRequest(message: string): boolean {
   if (NOT_PLAN.test(message)) return false;
+  // "aur agar 3 log ho toh?" after a price is a follow-up question for Genie, not a new plan.
+  if (/^\s*(?:aur\s+|and\s+|accha\s+|achha\s+)?(?:agar|if)\b/i.test(message) && !PLAN_WORDS.test(message)) return false;
   return PLAN_WORDS.test(message) || GROUP_PATTERNS.some((p) => p.test(message));
 }
 

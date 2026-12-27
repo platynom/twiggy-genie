@@ -20,6 +20,7 @@ import type { ToolTraceEntry } from '@/agent/types';
 import { isEnabled } from '@/lib/flags';
 import { parsePlanRequest } from '@/agent/plan-request';
 import { retirePendingApproval } from '@/agent/turn-state';
+import { replyLanguage, say } from '@/agent/hindi';
 import { formatPlanReply } from '@/agent/plan-reply';
 import { proposePlan } from '@/domain/plan-service';
 import { MAX_PORTIONS, unverifiableMessage } from '@/domain/planner';
@@ -93,6 +94,7 @@ export async function POST(req: NextRequest) {
   const planAsk = isEnabled('planner') ? parsePlanRequest(input.message) : null;
   if (planAsk) {
     const started = Date.now();
+    const lang = replyLanguage(input.message, (input.state as AgentSessionState).language);
     const events: unknown[] = [];
     let reply: string;
     if (planAsk.unrecognizedAllergens.length) {
@@ -109,7 +111,8 @@ export async function POST(req: NextRequest) {
       reply = `Plans cover up to ${MAX_PORTIONS} portions, and you asked for ${planAsk.portions}. Should I plan for a smaller party (up to ${MAX_PORTIONS}), or would you rather split this into two orders? Nothing was added to your cart.`;
       events.push({ type: 'plan_form', prefill: { portions: null, cap_inr: planAsk.capInr, extra_diners: planAsk.extraDiners, cuisine: planAsk.cuisine, max_spice: planAsk.maxSpice, max_eta_minutes: planAsk.maxEtaMinutes }, requested_portions: planAsk.portions });
     } else if (planAsk.portions === null) {
-      reply = 'How many people should I plan for? Fill in the plan card and I\'ll check every open restaurant in your city.';
+      reply = say(lang, 'How many people should I plan for? Fill in the plan card and I\'ll check every open restaurant in your city.',
+        'Kitne logon ke liye plan karna hai? Plan card bhar dijiye, main aapke sheher ke saare khule restaurants check kar lunga.', 'कितने लोगों के लिए प्लान करना है? प्लान कार्ड भर दीजिए, मैं आपके शहर के सारे खुले रेस्टोरेंट देख लूँगा।');
       events.push({ type: 'plan_form', prefill: { portions: null, cap_inr: planAsk.capInr, extra_diners: planAsk.extraDiners, cuisine: planAsk.cuisine, max_spice: planAsk.maxSpice, max_eta_minutes: planAsk.maxEtaMinutes } });
     } else {
       const planInput = {
@@ -117,7 +120,7 @@ export async function POST(req: NextRequest) {
         cuisine: planAsk.cuisine, max_spice: planAsk.maxSpice, max_eta_minutes: planAsk.maxEtaMinutes,
       };
       const proposal = await proposePlan({ db, userId: auth.user.id, profile: auth.profile }, planInput);
-      reply = formatPlanReply(proposal, planAsk.unrecognizedAllergens);
+      reply = formatPlanReply(proposal, planAsk.unrecognizedAllergens, lang);
       events.push({ type: 'plan_proposed', proposal, unrecognized_allergens: planAsk.unrecognizedAllergens });
     }
     const body = [...events, { type: 'text_delta', text: reply }, {

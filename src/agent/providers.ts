@@ -36,6 +36,8 @@ interface ProviderStepDecision {
   model: string;
   toolCall?: { tool: string; args: Record<string, unknown> };
   reply?: string;
+  /** The model returned no text; `reply` is only a placeholder. */
+  empty?: boolean;
   inputTokens: number;
   outputTokens: number;
   rateLimit429Count: number;
@@ -97,7 +99,8 @@ export async function runLiveLlmStep(opts: {
   const { route, result } = await generateLive({
     capacity, scope, deadline: opts.deadline,
     system: buildSystemPrompt(opts.profile, opts.clarificationAnswered, opts.conversational, opts.extra),
-    prompt: formatConversationPrompt(opts.history, opts.userMessage, opts.toolObservations),
+    prompt: formatConversationPrompt(opts.history, opts.userMessage, opts.toolObservations) + (opts.answerOnly
+      ? '\nNo more lookups are possible in this turn. Answer the last USER message now, in words, from the results above and the conversation.' : ''),
     tools: opts.answerOnly ? {} : buildAiSdkTools(),
   });
   const first = result.toolCalls?.[0];
@@ -110,6 +113,6 @@ export async function runLiveLlmStep(opts: {
     rateLimit429Count: capacity.usage().reduce((n, line) => n + line.rejected429, 0) - before,
     ...(first
       ? { toolCall: { tool: first.toolName, args: (first.input ?? {}) as Record<string, unknown> } }
-      : { reply: result.text?.trim() || 'How else can I help with your order?' }),
+      : { reply: result.text?.trim() || 'How else can I help with your order?', ...(result.text?.trim() ? {} : { empty: true }) }),
   };
 }
