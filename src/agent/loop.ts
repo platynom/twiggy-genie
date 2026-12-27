@@ -12,6 +12,7 @@ import { decideCartEdit } from './cart-edit';
 import { evaluatePlaceOrderGate, isExplicitAffirmative } from './policy';
 import { CAP_AWARE_TOOLS, parseSpendCap } from './spend-cap';
 import { retirePendingApproval } from './turn-state';
+import { isPlace, requestedRestaurant, resolveUnavailableOrder } from './unavailable-order';
 import type { ModelCapacity } from './model-capacity';
 import { estimateCostUsd } from './pricing';
 import {
@@ -163,6 +164,35 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   let repeatedCalls = 0;
   const acceptingAlternative = Boolean(pendingAlternative) && !useMock;
 
+  // Ends the turn from tool results when the model stops without finding what the user tried to
+  // order (src/agent/unavailable-order.ts). False leaves the model's own reply in place.
+  const finishUnavailable = async (fromStep: number): Promise<boolean> => {
+    let step = fromStep;
+    const outcome = await resolveUnavailableOrder({
+      message: plannerMessage, profile: opts.profile, spendCapInr: state.spendCapInr, traces, canAsk: !clarificationAnswered,
+      read: async (tool, args) => {
+        if (step > MAX_TOOL_STEPS) return null;
+        opts.onEvent?.({ type: 'tool_start', step, tool, args });
+        const res = await mcp.callTool(tool, args).catch(() => ({
+          isError: true, durationMs: 0, data: { error_code: 'READ_FAILED', message: 'The lookup did not complete.' } as unknown,
+        }));
+        const entry: ToolTraceEntry = { step, tool, args, isError: res.isError, durationMs: res.durationMs,
+          summary: summarizeToolResult(tool, res.isError, res.data), result: res.data };
+        step++;
+        traces.push(entry);
+        opts.onEvent?.({ type: 'tool_result', entry });
+        return res;
+      },
+    });
+    if (!outcome) return false;
+    finalReply = outcome.reply;
+    if (outcome.pendingAlternative) state.pendingAlternative = outcome.pendingAlternative;
+    state.awaitingClarification = outcome.asks;
+    clarifyingQuestions = outcome.asks ? 1 : 0;
+    opts.onEvent?.({ type: 'text_delta', text: finalReply });
+    return true;
+  };
+
   try {
     for (let step = 1; step <= MAX_TOOL_STEPS; step++) {
       let decisionTool: string | undefined;
@@ -170,6 +200,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       let decisionReply: string | undefined;
       let statePatch: Partial<AgentSessionState> | undefined;
       let fromModel = false;
+      let modelReplied = false;
 
       const edit = decideCartEdit(opts.userMessage, stepResults);
       if (confirming && step === 1) {
@@ -252,6 +283,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           fromModel = true;
         } else {
           decisionReply = llmRes.reply;
+          modelReplied = true;
         }
       }
 
@@ -268,6 +300,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         Object.assign(state, statePatch);
         opts.onEvent?.({ type: 'state_update', state: { ...state } });
       }
+
+      if (modelReplied && decisionReply !== undefined && await finishUnavailable(step)) break;
 
       if (decisionReply !== undefined) {
         const question = /[?？]+/u.exec(decisionReply);
@@ -297,6 +331,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         if (READ_ONLY_TOOLS.has(decisionTool) && executedCalls.has(signature)) {
           // The model repeated a call it already made this turn (seen live: six identical searches).
           if (++repeatedCalls >= 2) {
+            if (await finishUnavailable(step)) break;
             finalReply = `I couldn't find a match for that within your profile's restrictions in ${opts.profile.city}. Would you like to try a different dish, cuisine or budget?`;
             state.awaitingClarification = true;
             clarifyingQuestions = 1;
@@ -332,7 +367,16 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             continue;
           }
           if (dish.source !== 'cart') {
-            const check = checkRequestedTarget(plannerMessage, dish, opts.profile);
+            const venue = requestedRestaurant(plannerMessage, opts.profile.city);
+            const check = checkRequestedTarget(venue ? plannerMessage.replace(venue, '') : plannerMessage, dish, opts.profile);
+            if (venue && !isPlace(dish.restaurant_name ?? undefined, venue)) {
+              if (await finishUnavailable(step)) break;
+              finalReply = `I couldn't verify a match at ${venue}. Would you like to choose another restaurant?`;
+              state.awaitingClarification = true;
+              clarifyingQuestions = 1;
+              opts.onEvent?.({ type: 'text_delta', text: finalReply });
+              break;
+            }
             const offerTotal = (dish.price_inr ?? 0) * Math.max(1, Math.floor(Number(decisionArgs.quantity ?? 1)));
             if (!check.ok && state.spendCapInr && offerTotal > state.spendCapInr) {
               // Never offer an alternative that alone breaks the user's stated limit.
@@ -494,6 +538,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       }
     }
 
+    if (!finalReply && !useMock) await finishUnavailable(MAX_TOOL_STEPS + 1);
     if (!finalReply) {
       finalReply =
         'I reached the step limit for this turn. Please tell me the next step (for example, pick a specific dish or say "preview order").';

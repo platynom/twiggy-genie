@@ -16,6 +16,8 @@
 
 [Details and caveats](#eval-results).
 
+**When an order cannot be matched.** After an unsuccessful live search, Genie can check one more search and the cart before suggesting one priced, local alternative. If no suitable option is verified, it asks what to change. Accepting a suggestion leads to a preview. Placing an order requires separate confirmation. [Catalog evidence and independent checks](docs/CATALOG_AUDIT.md).
+
 ### See it in 90 seconds
 
 1. **Plan for a group.** Sign in (test logins below), open **Meal planner**, and ask: *"Plan a vegetarian dinner for four under ₹1,600 total. One person cannot have dairy."* You get four portions, a ₹1,600 cap, no-dairy handling, and cheaper or faster alternatives.
@@ -304,6 +306,8 @@ The `652d484` reports ([organizer](evals/results/real-mock-2026-12-23T13-55-52-8
 The organizer run averaged 0.175 clarifying questions per intent with no repeat-question failures. The planner made no LLM requests. These figures measure the deterministic planner and tools.
 
 **What counts as success?** The harness checks successful cart and order items against the catalog and profile. It requires a preview for ordering tasks, an actual order after “yes” where confirmation is requested, and evidence for refusals and clarifications. Seventeen intents reached preview and five completed checkout. A preview alone can satisfy a recommendation request. The [older scorer](evals/results/real-mock-2026-12-21T17-28-02-154Z.json) could pass without a preview and is superseded. External tasks now check target-specific MCP results in both modes.
+
+[Reproduce the catalog audit and six independent MCP controls](docs/CATALOG_AUDIT.md). These checks keep every original failure in the denominator.
 
 **All six misses** lacked a matching preview. The planner kept the cart unchanged. A separate chat regression accepts a suggested alternative after the missing Bengaluru restaurant and reaches preview. It verifies that declining the preview clears approval. No substitutes or city changes were assumed.
 
