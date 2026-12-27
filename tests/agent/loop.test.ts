@@ -93,7 +93,7 @@ it('injects the stated cap into a live model tool call and asks once when the se
     .mockResolvedValueOnce({ ...provider, toolCall: { tool: 'add_to_cart', args: { dish_id: 'D0005', quantity: 2 } } });
   const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce({
     isError: false, rawText: '', durationMs: 0,
-    data: { restaurant: { id: 'R001', name: 'Cafe', cuisines: ['South Indian'] }, dishes: [{ id: 'D0005', name: 'Upma', price_inr: 260 }] },
+    data: { restaurant: { id: 'R001', name: 'Cafe', cuisines: ['South Indian'], is_open: true }, dishes: [{ id: 'D0005', name: 'Upma', price_inr: 260, is_available: true, allowed_for_you: true, blocked_reasons: [] }] },
   }).mockResolvedValue({
     isError: true,
     data: {

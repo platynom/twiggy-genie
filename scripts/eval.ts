@@ -31,8 +31,17 @@ interface ReplayDone {
   state: AgentSessionState; traces: ToolTraceEntry[];
   modelUsage?: Array<{ provider: string; model: string; attempts: number; successes: number; rejected429: number; otherFailures: number; retries: number; fallbackAttempts: number; inputTokens: number; outputTokens: number }>;
 }
-interface ReplayFile { meta: Record<string, unknown>; intents: Record<string, { turns: ReplayTurn[] }> }
+interface ReplayIntent { turns: ReplayTurn[]; complete?: boolean; incompleteReason?: string | null; providerAffected?: boolean }
+interface ReplayFile { meta: Record<string, unknown>; intents: Record<string, ReplayIntent> }
 const REPLAY: ReplayFile | null = REPLAY_PATH ? JSON.parse(fs.readFileSync(REPLAY_PATH, 'utf8')) : null;
+if (REPLAY && (typeof REPLAY.meta.revision !== 'string' || !REPLAY.meta.revision)) {
+  throw new Error('replay: meta.revision missing; results from an unidentified deployment are not scored');
+}
+/** Executed, but not every turn came back: not scored, reported separately (never as a pass or fail). */
+const replayIncomplete = (id: string) => {
+  const it = REPLAY?.intents[id];
+  return Boolean(it && (it.complete === false || it.turns.some((t) => !t.done)));
+};
 const replayUsage = new Map<string, NonNullable<ReplayDone['modelUsage']>[number]>();
 
 /** Rebuilds the fields the scorer reads from one captured turn's structured `done` event. */
@@ -217,6 +226,7 @@ async function main() {
 
   for (let idx = 0; idx < selectedIntents.length; idx++) {
     if (REPLAY && !REPLAY.intents[String(selectedIntents[idx].id)]) continue; // not executed: reported as such, not scored
+    if (REPLAY && replayIncomplete(String(selectedIntents[idx].id))) continue; // incomplete: listed in replay_coverage
     if (modelCapacity && modelCapacity.attempts >= maxRequests) {
       stoppedEarlyReason = `max_requests_reached (${modelCapacity?.attempts ?? 0}/${maxRequests})`;
       console.warn(`[eval] Stopping cleanly: ${stoppedEarlyReason}`);
@@ -551,7 +561,16 @@ async function main() {
   const usage = REPLAY ? [...replayUsage.values()] : modelCapacity?.usage() ?? [];
   const replayAttempts = usage.reduce((n, lane) => n + lane.attempts, 0);
   const summary = {
-    ...(REPLAY ? { transport: `replay of deployed /api/chat (${String(REPLAY.meta.endpoint ?? 'unknown')})`, replay_meta: REPLAY.meta } : {}),
+    ...(REPLAY ? { transport: `replay of deployed /api/chat (${String(REPLAY.meta.endpoint ?? 'unknown')})`, replay_meta: REPLAY.meta,
+      replay_coverage: {
+        revision: REPLAY.meta.revision,
+        selected: selectedIntents.length,
+        scored: rows.length,
+        not_executed_ids: selectedIntents.map((i) => String(i.id)).filter((id) => !REPLAY.intents[id]),
+        incomplete_ids: selectedIntents.map((i) => String(i.id)).filter((id) => REPLAY.intents[id] && replayIncomplete(id)),
+        // Scored normally, but a 429/provider failure occurred during the intent.
+        provider_affected: rows.filter((r) => REPLAY.intents[String(r.id)]?.providerAffected).map((r) => ({ id: String(r.id), passed: r.passed })),
+      } } : {}),
     timestamp: new Date().toISOString(),
     mode: providerMode === 'mock' ? 'MOCK' : 'LIVE',
     // v2 (2026-12-23): budget breaches are violations; unrelated substitutions fail.
@@ -591,7 +610,7 @@ async function main() {
   const outDir = path.resolve(process.cwd(), 'evals', 'results');
   fs.mkdirSync(outDir, { recursive: true });
   const stamp = summary.timestamp.replace(/[:.]/g, '-');
-  const outPath = path.join(outDir, `${bundle.source}-${providerMode}-${stamp}.json`);
+  const outPath = path.join(outDir, `${bundle.source}-${REPLAY ? `replay-${String(REPLAY.meta.revision).slice(0, 7)}` : providerMode}-${stamp}.json`);
   fs.writeFileSync(outPath, JSON.stringify(summary, null, 2));
 
   console.log(

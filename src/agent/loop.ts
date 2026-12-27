@@ -321,8 +321,28 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             } });
             continue;
           }
+          if (dish.source !== 'cart' && !dish.eligible) {
+            // The server already said no for this user (allergen, diet, missing data, unavailable,
+            // closed). It is never offered or sent; the model is told why and must pick again.
+            stepResults.push({ tool: decisionTool, isError: true, data: {
+              error_code: 'DISH_NOT_ALLOWED',
+              message: `${dish.name} cannot be added for this user: ${dish.ineligibleReasons.join('; ') || 'not allowed for this profile'}.`,
+              next_step: 'Pick a dish with allowed_for_you: true from get_menu, or tell the user no suitable option was found.',
+            } });
+            continue;
+          }
           if (dish.source !== 'cart') {
             const check = checkRequestedTarget(plannerMessage, dish, opts.profile);
+            const offerTotal = (dish.price_inr ?? 0) * Math.max(1, Math.floor(Number(decisionArgs.quantity ?? 1)));
+            if (!check.ok && state.spendCapInr && offerTotal > state.spendCapInr) {
+              // Never offer an alternative that alone breaks the user's stated limit.
+              stepResults.push({ tool: decisionTool, isError: true, data: {
+                error_code: 'BUDGET_EXCEEDED',
+                message: `${dish.name} costs ₹${offerTotal}, over the user's ₹${state.spendCapInr} limit.`,
+                next_step: 'Pick a cheaper dish or tell the user.',
+              } });
+              continue;
+            }
             if (!check.ok) {
               // Not what the user named (e.g. Kung Pao Chicken for "egg fried rice"): offer, don't add.
               const quantity = Math.max(1, Math.floor(Number(decisionArgs.quantity ?? 1)));

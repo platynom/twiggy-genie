@@ -15,7 +15,7 @@ import {
 } from '@/agent/request-guards';
 
 vi.mock('@/agent/providers', { spy: true });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.restoreAllMocks(); vi.mocked(runLiveLlmStep).mockReset(); });
 
 const model = { provider: 'gemini' as const, model: 'test', inputTokens: 0, outputTokens: 0, rateLimit429Count: 0, llmCalls: 1 };
 const veg = { diet: 'veg', allergens: [] as string[], city: 'Delhi', defaultBudget: 500 };
@@ -24,11 +24,12 @@ const base = { bearerToken: 'unused', history: [], forceProvider: 'live' as cons
 const ok = (data: unknown) => ({ isError: false, data, rawText: '', durationMs: 0 });
 const err = (data: unknown) => ({ isError: true, data, rawText: '', durationMs: 0 });
 
+// Fixtures follow the real tool output: get_menu returns allowed_for_you / blocked_reasons per dish.
 const chennaiSearch = { city: 'Chennai', total_results: 1, restaurants: [{ id: 'R120', name: 'Urban Point 120', cuisines: ['Chinese'], is_open: true,
   sample_dishes: [{ id: 'D2991', name: 'Kung Pao Chicken (Large)', price_inr: 184, allergens: ['soy'] }] }] };
-const chennaiMenu = { restaurant: { id: 'R120', name: 'Urban Point 120', cuisines: ['Chinese'] }, dishes: [
-  { id: 'D2991', name: 'Kung Pao Chicken (Large)', price_inr: 184, allergens: ['soy'] },
-  { id: 'D2995', name: 'Veg Fried Rice', price_inr: 150, allergens: ['soy'] },
+const chennaiMenu = { restaurant: { id: 'R120', name: 'Urban Point 120', cuisines: ['Chinese'], is_open: true }, dishes: [
+  { id: 'D2991', name: 'Kung Pao Chicken (Large)', price_inr: 184, allergens: ['soy'], is_available: true, allowed_for_you: true, blocked_reasons: [] },
+  { id: 'D2995', name: 'Veg Fried Rice', price_inr: 150, allergens: ['soy'], is_available: true, allowed_for_you: true, blocked_reasons: [] },
 ] };
 const cartWith = (dishId: string, name: string, price: number, quantity = 1) => ({ restaurant_id: 'R120', restaurant_name: 'Urban Point 120', is_open: true,
   items: [{ dish_id: dishId, dish_name: name, quantity, unit_price_inr: price, line_total_inr: price * quantity }], subtotal_inr: price * quantity, total_inr: price * quantity, item_count: quantity });
@@ -121,7 +122,7 @@ describe('B: a substitute is offered, never silently added', () => {
     expect(call.mock.calls.map(([t]) => t)).toEqual(['search_restaurants', 'get_menu']);
     expect(r.reply).toMatch(/^I can't add egg fried rice because your profile lists an egg allergy\./);
     expect(r.reply).toContain('Kung Pao Chicken (Large) from Urban Point 120 for ₹184');
-    expect(r.reply).toContain("recorded allergens don't include egg");
+    expect(r.reply).toContain('The catalog lists its allergens as soy, which does not include egg.');
     expect(r.reply.trim().endsWith('Would you like me to add it instead?')).toBe(true);
     expect(r.clarifyingQuestions).toBe(1);
     expect(r.preview).toBeUndefined();
@@ -180,7 +181,7 @@ describe('B: a substitute is offered, never silently added', () => {
   });
 
   it('B14 equivalent phrasings behave the same', () => {
-    const dish = { id: 'D2991', name: 'Kung Pao Chicken (Large)', price_inr: 184, allergens: ['soy'], restaurant_name: 'Urban Point 120', cuisines: ['Chinese'], source: 'menu' as const };
+    const dish = { id: 'D2991', name: 'Kung Pao Chicken (Large)', price_inr: 184, allergens: ['soy'], restaurant_name: 'Urban Point 120', cuisines: ['Chinese'], source: 'menu' as const, eligible: true, ineligibleReasons: [] };
     for (const m of ['egg fried rice please', 'I want egg fried rice', 'can I get egg fried rice', 'egg fried rice for one'])
       expect(checkRequestedTarget(m, dish, eggAllergic), m).toMatchObject({ ok: false, conflicts: [{ word: 'egg' }] });
   });

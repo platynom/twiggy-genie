@@ -47,11 +47,22 @@ export interface ObservedDish {
   cuisines: string[];
   /** 'cart' when the dish is already in the cart (a quantity change, not a new choice). */
   source: 'menu' | 'search' | 'cart';
+  /**
+   * The server's own verdict for this user, as returned by the tool: get_menu's allowed_for_you
+   * (diet, allergens, missing allergen data fail closed, availability) plus the restaurant being
+   * open. search_restaurants only returns profile-compliant, available dishes, so a search sample
+   * is eligible when its restaurant is open. Never recomputed here.
+   */
+  eligible: boolean;
+  ineligibleReasons: string[];
 }
 
 type Observation = { tool: string; isError: boolean; data: unknown };
-interface MenuData { restaurant?: { name?: string; cuisines?: string[] }; dishes?: Array<{ id: string; name: string; price_inr?: number; allergens?: string[] | null }> }
-interface SearchData { restaurants?: Array<{ name?: string; cuisines?: string[]; sample_dishes?: Array<{ id?: string; name?: string; price_inr?: number; allergens?: string[] | null }> }> }
+interface MenuData {
+  restaurant?: { name?: string; cuisines?: string[]; is_open?: boolean };
+  dishes?: Array<{ id: string; name: string; price_inr?: number; allergens?: string[] | null; is_available?: boolean; allowed_for_you?: boolean; blocked_reasons?: string[] }>;
+}
+interface SearchData { restaurants?: Array<{ name?: string; cuisines?: string[]; is_open?: boolean; sample_dishes?: Array<{ id?: string; name?: string; price_inr?: number; allergens?: string[] | null }> }> }
 interface CartData { restaurant_name?: string | null; items?: Array<{ dish_id: string; dish_name: string; unit_price_inr?: number }> }
 
 /** Finds a dish ID in what the tools returned during this turn. */
@@ -61,16 +72,27 @@ export function findObservedDish(observations: Observation[], dishId: string): O
     if (o.tool === 'get_menu') {
       const m = o.data as MenuData;
       const d = m.dishes?.find((x) => x.id === dishId);
-      if (d) return { id: d.id, name: d.name, price_inr: d.price_inr ?? null, allergens: d.allergens ?? null, restaurant_name: m.restaurant?.name ?? null, cuisines: m.restaurant?.cuisines ?? [], source: 'menu' };
+      if (d) {
+        const reasons = [...(d.blocked_reasons ?? [])];
+        if (d.allowed_for_you !== true && reasons.length === 0) reasons.push('not marked allowed for this profile');
+        if (d.is_available === false && !reasons.some((r) => /unavailable/i.test(r))) reasons.push('currently unavailable');
+        if (m.restaurant?.is_open === false) reasons.push('restaurant is closed');
+        return { id: d.id, name: d.name, price_inr: d.price_inr ?? null, allergens: d.allergens ?? null, restaurant_name: m.restaurant?.name ?? null,
+          cuisines: m.restaurant?.cuisines ?? [], source: 'menu', eligible: d.allowed_for_you === true && d.is_available !== false && m.restaurant?.is_open !== false,
+          ineligibleReasons: reasons };
+      }
     } else if (o.tool === 'search_restaurants') {
       for (const r of (o.data as SearchData).restaurants ?? []) {
         const d = r.sample_dishes?.find((x) => x.id === dishId);
-        if (d) return { id: dishId, name: d.name ?? dishId, price_inr: d.price_inr ?? null, allergens: d.allergens ?? null, restaurant_name: r.name ?? null, cuisines: r.cuisines ?? [], source: 'search' };
+        if (d) return { id: dishId, name: d.name ?? dishId, price_inr: d.price_inr ?? null, allergens: d.allergens ?? null, restaurant_name: r.name ?? null,
+          cuisines: r.cuisines ?? [], source: 'search', eligible: r.is_open !== false, ineligibleReasons: r.is_open === false ? ['restaurant is closed'] : [] };
       }
     } else if (o.tool === 'add_to_cart' || o.tool === 'view_cart') {
       const c = o.data as CartData;
       const line = c.items?.find((x) => x.dish_id === dishId);
-      if (line) return { id: dishId, name: line.dish_name, price_inr: line.unit_price_inr ?? null, allergens: null, restaurant_name: c.restaurant_name ?? null, cuisines: [], source: 'cart' };
+      // Already in the cart: a quantity change. add_to_cart re-runs every server check on it.
+      if (line) return { id: dishId, name: line.dish_name, price_inr: line.unit_price_inr ?? null, allergens: null, restaurant_name: c.restaurant_name ?? null,
+        cuisines: [], source: 'cart', eligible: true, ineligibleReasons: [] };
     }
   }
   return null;
@@ -157,8 +179,14 @@ export function alternativeOffer(message: string, dish: ObservedDish, check: Tar
     : `I couldn't find an exact match for "${asked}" that fits your profile.`;
   const price = dish.price_inr !== null ? ` for ₹${dish.price_inr * quantity}` : '';
   const where = dish.restaurant_name ? ` from ${dish.restaurant_name}` : '';
-  const recorded = dish.allergens && profileAllergens.length
-    ? ` Its recorded allergens don't include ${profileAllergens.map((a) => a.replace('_', ' ')).join(' or ')}.`
-    : '';
+  // Only a statement the catalog data supports: the dish's recorded allergens, and only when the
+  // server marked it eligible AND none of them is on the user's list. Unknown data says nothing.
+  const listed = (dish.allergens ?? []).map((a) => a.replace('_', ' '));
+  const clash = (dish.allergens ?? []).some((a) => profileAllergens.includes(a));
+  const recorded = !dish.eligible || dish.allergens === null || clash || !profileAllergens.length
+    ? ''
+    : listed.length === 0
+      ? ' The catalog lists no allergens for it.'
+      : ` The catalog lists its allergens as ${listed.join(', ')}, which does not include ${profileAllergens.map((a) => a.replace('_', ' ')).join(' or ')}.`;
   return `${lead} The closest option I found is ${quantity}× ${dish.name}${where}${price}.${recorded} Would you like me to add it instead?`;
 }

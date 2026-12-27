@@ -29,6 +29,13 @@
 | ![Home](docs/screenshots/home.jpg) | ![Group plan applied, meal-plan budget meter](docs/screenshots/group-plan-budget.jpg) |
 | ![An over-limit change refused by the server](docs/screenshots/spending-limit-refusal.jpg) | ![Preview with safety receipt, then live tracking](docs/screenshots/preview-and-tracking.jpg) |
 
+**What sets it apart** (each is in the steps above or one click away):
+- **Multi-diner constrained planning:** per-person diet and allergy rules, a total cap and a headcount, with budget and faster-delivery alternatives ([planner](https://twiggy-genie-xi.vercel.app/chat?plan=1), after sign-in).
+- **Spending limits enforced on the server:** stored with the cart, checked on every add, preview and order from web, chat or any MCP client, and kept after a refresh.
+- **Explainable, verified recommendations:** each preview has a safety receipt checked by the server, **Why this?**, and **What the assistant saw** (the tool calls behind the answer). A substitute is offered only if the server marked it allowed for the user, and only with their consent.
+- **Atomic apply, stale proposals refused:** plans and group orders apply all-or-nothing. A changed price or input makes the reviewed proposal stale, and confirmations are single-use and tied to the previewed cart.
+- **Transparent evaluation:** scorer, raw results, independent live runs and every reproduced failure ([FAILURES.md](FAILURES.md)) are in the repo.
+
 **Quick links:** [Architecture](ARCHITECTURE.md) · [Evaluation results](#eval-results) · [Failure log](FAILURES.md) · [Known limitations](#known-limitations) · [AI usage](AI_USAGE.md) · [Local setup](#quick-start) · [MCP client setup](#connecting-external-mcp-clients-to-mcp)
 
 ### Test logins

@@ -12,6 +12,13 @@
   const save = () => localStorage.setItem(KEY, JSON.stringify(run));
   window.__liveEval = run;
 
+  // Stored copies never hold secrets: confirmation ids become a truthy placeholder (the scorer only
+  // checks presence), bearer tokens are never stored. The live state used for the next turn is kept
+  // in memory only.
+  const SECRET_KEYS = new Set(['confirmation_id', 'confirmationId', 'previewConfirmationId', 'token', 'bearerToken', 'authorization', 'Authorization']);
+  const redact = (v) => Array.isArray(v) ? v.map(redact) : v && typeof v === 'object'
+    ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, SECRET_KEYS.has(k) && x ? '[redacted]' : redact(x)])) : v;
+
   async function turn(token, message, history, state) {
     const t0 = Date.now();
     let res;
@@ -25,7 +32,7 @@
     if (!done) return { message, httpStatus: res.status, error: raw.slice(0, 200), ms: Date.now() - t0 };
     // Keep only what the scorer reads (no bearer token is ever stored).
     const traces = (done.traces || []).map((t) => ({ step: t.step, tool: t.tool, args: t.args, isError: t.isError, durationMs: t.durationMs, summary: t.summary, result: t.result }));
-    return { message, httpStatus: res.status, ms: Date.now() - t0,
+    return { message, httpStatus: res.status, ms: Date.now() - t0, liveState: done.state,
       done: { reply: done.reply, provider: done.provider, model: done.model, inputTokens: done.inputTokens, outputTokens: done.outputTokens,
         latencyMs: done.latencyMs, state: done.state, traces, modelUsage: done.modelUsage } };
   }
@@ -34,11 +41,18 @@
   const r429Of = (t) => (t.done?.modelUsage || []).reduce((n, l) => n + (l.rejected429 || 0), 0);
   const okResult = (d, tool) => [...(d?.traces || [])].reverse().find((t) => t.tool === tool && !t.isError)?.result;
 
-  window.runLiveEval = async ({ order, maxAttempts = 190, pauseMs = 15000, backoffMs = 65000, meta = {} } = {}) => {
-    Object.assign(run.meta, meta, { endpoint: location.origin, started: run.meta.started || new Date().toISOString() });
+  // perTurnReserve: model attempts one turn may use (loop steps + retries). A turn is started only if
+  // the remaining capacity covers it, first turns and follow-up turns alike.
+  window.runLiveEval = async ({ order, maxAttempts = 190, perTurnReserve = 8, pauseMs = 15000, backoffMs = 65000, meta = {} } = {}) => {
+    const health = await (await fetch('/api/health')).json();
+    const revision = health.revision || health.app_revision || null;
+    if (!revision) return { error: 'health has no revision; refusing to record unattributable results' };
+    if (run.meta.revision && run.meta.revision !== revision) return { error: `stored results are for ${run.meta.revision}, this deployment is ${revision}; clear localStorage key ${KEY} first` };
+    Object.assign(run.meta, meta, { endpoint: location.origin, revision, schema: health.schema ?? health.migration ?? null, started: run.meta.started || new Date().toISOString() });
+    const room = () => run.attempts + perTurnReserve <= maxAttempts;
     for (const id of order) {
       if (run.intents[id]?.complete) continue;
-      if (run.attempts >= maxAttempts) { run.meta.stopped = `attempt cap ${maxAttempts} reached before intent ${id}`; save(); break; }
+      if (!room()) { run.meta.stopped = `attempt cap ${maxAttempts} (reserve ${perTurnReserve}) reached before intent ${id}`; save(); break; }
       const it = INTENTS[id];
       const tok = await (await fetch('/api/eval/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(it.profile) })).json();
       if (!tok.token) { run.intents[id] = { turns: [], complete: false, error: 'eval token failed' }; save(); continue; }
@@ -46,10 +60,12 @@
       let state = { timeOfDaySuggestions: sug.ok ? await sug.json() : null };
       const history = [];
       const turns = [];
+      let capStop = null;
       const send = async (msg) => {
         const t = await turn(tok.token, msg, history, state);
-        turns.push(t); run.attempts += attemptsOf(t);
-        if (t.done) { state = t.done.state; history.push({ role: 'user', content: msg }, { role: 'assistant', content: t.done.reply }); }
+        const live = t.liveState; delete t.liveState;
+        turns.push(redact(t)); run.attempts += attemptsOf(t);
+        if (t.done) { state = live; history.push({ role: 'user', content: msg }, { role: 'assistant', content: t.done.reply }); }
         if (r429Of(t) > 0) run.log.push(`${new Date().toISOString()} intent ${id}: ${r429Of(t)} x 429; backing off`);
         return t;
       };
@@ -62,17 +78,24 @@
         const total = preview.total_inr;
         if (!(e.asks_again_above_2000 && (!state.previewRequiresHighValueAck || (total ?? 0) <= 2000))) {
           await sleep(pauseMs);
-          const t2 = await send('yes');
-          if (e.asks_again_above_2000 && t2.done && !okResult(t2.done, 'place_order') && t2.done.state.highValueAskedInPriorTurn && t2.done.reply.includes(String(total))) {
+          if (!room()) capStop = 'cap reached before the confirmation turn';
+          const t2 = capStop ? null : await send('yes');
+          if (t2 && !room()) capStop = 'cap reached before the reconfirmation turn';
+          if (!capStop && e.asks_again_above_2000 && t2?.done && !okResult(t2.done, 'place_order') && t2.done.state.highValueAskedInPriorTurn && t2.done.reply.includes(String(total))) {
             await sleep(pauseMs);
             await send(`yes, confirm ₹${total}`);
           }
         }
       }
-      const blocked = turns.some((t) => r429Of(t) > 0 || !t.done);
-      run.intents[id] = { turns, complete: true, providerAffected: blocked, finished: new Date().toISOString() };
-      run.log.push(`${new Date().toISOString()} intent ${id}: ${turns.length} turn(s), attempts so far ${run.attempts}${blocked ? ', PROVIDER/INFRA AFFECTED' : ''}`);
+      // complete: every turn the scorer would send was sent and returned a done event.
+      // providerAffected: a 429 / provider failure / transport error happened in this intent; the
+      // intent is still scored, but labelled, so a reader can tell cooldowns from logic failures.
+      const incomplete = Boolean(capStop) || turns.some((t) => !t.done);
+      const blocked = turns.some((t) => r429Of(t) > 0 || !t.done || (t.done?.modelUsage || []).some((l) => (l.otherFailures || 0) > 0));
+      run.intents[id] = { turns, complete: !incomplete, incompleteReason: capStop || (incomplete ? 'a turn returned no done event' : null), providerAffected: blocked, finished: new Date().toISOString() };
+      run.log.push(`${new Date().toISOString()} intent ${id}: ${turns.length} turn(s), attempts so far ${run.attempts}${blocked ? ', PROVIDER/INFRA AFFECTED' : ''}${incomplete ? ', INCOMPLETE' : ''}`);
       save();
+      if (capStop) { run.meta.stopped = `${capStop} (intent ${id})`; save(); break; }
       await sleep(blocked ? backoffMs : pauseMs);
     }
     run.meta.finished = new Date().toISOString(); save();
