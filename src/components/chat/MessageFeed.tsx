@@ -14,7 +14,8 @@ import type { ReactNode, RefObject } from 'react';
 import { GenieAvatar, WorkingDots } from '../brand/Brand';
 import { Icon, type IconName } from '../ui/Icon';
 import { AssistantSawPanel, WhyThisPanel } from './PreviewPanels';
-import { Cooking, ReplyDishes } from './DishPhoto';
+import { Cooking, DishTiles, ReplyDishes } from './DishPhoto';
+import { DIET_NAME } from './diet-switch';
 import { TOOL_LABELS, type ChatMsg, type TraceEntry } from './types';
 
 const DONE_LABELS: Record<string, [string, IconName]> = {
@@ -37,6 +38,10 @@ interface MessageFeedProps {
   welcome: ReactNode;
   renderAfter?: (msgId: string) => ReactNode;
   onRetry?: () => void;
+  onDish: (dishId: string, dish: string, restaurant: string) => void;
+  /** Answers a diet offer. Only the newest message's offer can be answered. */
+  onDiet: (offer: NonNullable<ChatMsg['dietOffer']>, yes: boolean) => void;
+  dietName: string;
 }
 
 function Rich({ text }: { text: string }) {
@@ -117,7 +122,7 @@ function StatusLine({ m }: { m: ChatMsg }) {
   );
 }
 
-export function MessageFeed({ messages, expandedTrace, onToggleTrace, onShowRestaurantText, endRef, welcome, renderAfter, onRetry }: MessageFeedProps) {
+export function MessageFeed({ messages, expandedTrace, onToggleTrace, onShowRestaurantText, endRef, welcome, renderAfter, onRetry, onDish, onDiet, dietName }: MessageFeedProps) {
   const lastId = messages[messages.length - 1]?.id;
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-3 py-4 sm:px-5" aria-live="polite" aria-relevant="additions">
@@ -159,6 +164,13 @@ export function MessageFeed({ messages, expandedTrace, onToggleTrace, onShowRest
               )}
 
               {!thinking && !isError && <ReplyDishes text={m.content} />}
+              {m.dishes && m.dishes.length > 0 && <DishTiles dishes={m.dishes} onDish={onDish} />}
+              {m.dietOffer && !thinking && m.id === lastId && (
+                <div className="mt-2.5 flex flex-wrap gap-2" role="group" aria-label="Change your diet preference">
+                  <button type="button" onClick={() => onDiet(m.dietOffer!, true)} className="btn btn-primary h-10 rounded-full px-4">Switch to {DIET_NAME[m.dietOffer.target]}</button>
+                  {m.dietOffer.asked && <button type="button" onClick={() => onDiet(m.dietOffer!, false)} className="btn btn-secondary h-10 rounded-full px-4">Stay {dietName}</button>}
+                </div>
+              )}
 
               {m.receipt && (
                 <ul className="mt-2 flex flex-wrap gap-1.5 text-[11px]" aria-label="Safety checks">
