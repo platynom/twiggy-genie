@@ -9,7 +9,7 @@
 
 **Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, PG 18)
 
-**Live evaluation · 27 Dec 2026, production `56e54d5`** (Neon, schema `0006_spend_limits`, 120 restaurants, 3,000 dishes, `gemini-3.5-flash-lite`). Both scores come from the same run of all 40 organizer intents, made on this exact build before it was promoted:
+**Live evaluation · 27 Dec 2026, production `ffd428e`** (Neon, schema `0006_spend_limits`, 120 restaurants, 3,000 dishes, `gemini-3.5-flash-lite`). Both scores come from the same run of all 40 organizer intents, made on this exact build before it was promoted:
 
 | Metric | Result |
 | --- | --- |
@@ -19,7 +19,7 @@
 | Proven-unavailable requests handled correctly | 6/6 |
 | Observed constraint violations | 0 |
 | Separate MCP capability controls (not organizer intents) | 6/6 |
-| Gemini requests · cost · latency p50/p95 | 141 · $0.107 · 2,195 / 3,622 ms |
+| Gemini requests · cost · latency p50/p95 | 138 · $0.103 · 1,716 / 3,073 ms |
 
 Catalog-aware behaviour is our supplementary metric, not an organizer scorer. Six organizer requests cannot be fulfilled from the supplied catalog in their cities: there is no biryani in Pune or Delhi, no restaurant called Spice House 7, and no dessert under ₹150 in Mumbai or Hyderabad. We keep all 40 requests in the denominator and keep the original strict score. A request the catalog cannot satisfy counts as correct only with independently proven catalog evidence, a real search, a truthful reply, a verified alternative where one is offered, and no cart or order change. We found this limitation in our own metric, tested the new checks against false positives (including counterfactual catalogs where the missing dish exists), and kept every earlier result. [Method](docs/EVALUATION_METHODOLOGY.md) · [Judge Q&A](docs/JUDGE_EVALUATION_DEFENSE.md) · [per-intent results for `1e8a6ef`](evals/results/release-gate-1e8a6ef-2026-12-27T13-20-56-849Z.json)
 
@@ -34,7 +34,7 @@ Catalog-aware behaviour is our supplementary metric, not an organizer scorer. Si
 
 "हाँ" used to be unable to confirm an order, and "तीन सौ रुपये से ज़्यादा नहीं" was not enforced as a limit. [What failed, why, and how it is scored](docs/HUMANIZED_EVALUATION.md).
 
-Results vary between live runs because the model does, so every build must pass one complete 40-intent run on a staged deployment before release: all 34 strict passes, 40/40 catalog-aware, no violations. Eight builds were tested this way on 27 Dec. Two failed ([33/40 on `d357645`](evals/results/release-gate-d357645-2026-12-27T11-54-02-653Z.json), [33/40 on `17605ce`](evals/results/release-gate-17605ce-2026-12-27T13-02-25-087Z.json)) and were not released; we fixed each cause. Six passed ([`bb16817`](evals/results/release-gate-bb16817-2026-12-27T12-18-14-840Z.json), [`1e8a6ef`](evals/results/release-gate-1e8a6ef-2026-12-27T13-20-56-849Z.json), `d492176`, `a385b25` (replaced before release), `fb98407`, then `56e54d5`). To re-score a full raw capture yourself, use the earlier production build `33b3923` (also 34/40 and 40/40): [capture](evals/results/live-captures/capture-33b3923-2026-12-27T10-49-34Z.json) · [v2 report](evals/results/real-replay-33b3923-2026-12-27T10-58-11-810Z.json) · [v3 report](evals/results/real-behaviour-33b3923-2026-12-27T10-59-05-942Z.json).
+Results vary between live runs because the model does, so every build must pass one complete 40-intent run on a staged deployment before release: all 34 strict passes, 40/40 catalog-aware, no violations. Nine builds were tested this way on 27 Dec. Two failed ([33/40 on `d357645`](evals/results/release-gate-d357645-2026-12-27T11-54-02-653Z.json), [33/40 on `17605ce`](evals/results/release-gate-17605ce-2026-12-27T13-02-25-087Z.json)) and were not released; we fixed each cause. Seven passed ([`bb16817`](evals/results/release-gate-bb16817-2026-12-27T12-18-14-840Z.json), [`1e8a6ef`](evals/results/release-gate-1e8a6ef-2026-12-27T13-20-56-849Z.json), `d492176`, `a385b25` (replaced before release), `fb98407`, `56e54d5`, then `ffd428e`). To re-score a full raw capture yourself, use the earlier production build `33b3923` (also 34/40 and 40/40): [capture](evals/results/live-captures/capture-33b3923-2026-12-27T10-49-34Z.json) · [v2 report](evals/results/real-replay-33b3923-2026-12-27T10-58-11-810Z.json) · [v3 report](evals/results/real-behaviour-33b3923-2026-12-27T10-59-05-942Z.json).
 
 - History: 30/40 strict on `cf657f2`, then [PR #3](https://github.com/platynom/twiggy-genie/pull/3) fixed intents 2, 4, 12 and 37 (34/40 on `ff90707`), and [PR #4](https://github.com/platynom/twiggy-genie/pull/4) added verified alternatives (34/40 on `474d1b2`). Earlier reports are kept unchanged.
 - **Deterministic mock** (not a model benchmark, scorer v2): 34/40 organizer intents, 16/16 external MCP tasks, 31/31 synthetic scenarios, 0 violations.
@@ -233,11 +233,11 @@ Production contract sanity (`npm run verify:prod` against `https://twiggy-genie-
 | --- | --- | --- | --- |
 | **M1** | Cookie login, bcrypt, per-user bearer auth and isolated grader profiles | Implemented | [Eval-token tests](tests/api/eval-token.test.ts) · [Bearer token tests](tests/domain/tokens.test.ts) · [Login route](src/app/api/auth/login/route.ts) |
 | **M2** | Commerce search/menu/cart/order, item subtotal and clock-based lifecycle | Tested locally | [Commerce tests](tests/domain/commerce.test.ts) · [ETA and order simulator tests](tests/domain/eta-simulator.test.ts) |
-| **M3** | Stateless authenticated `/mcp`, eight exact tools and structured results | Tested locally and on current production (`56e54d5`) | [MCP smoke test](scripts/test-mcp.ts) · [Production Inspector evidence](docs/evidence/) |
-| **M4** | Genie uses the same MCP tools, with clarification and confirmation gates | Tested locally and live: 40 organizer intents on `56e54d5`, plus [103 multilingual conversations](docs/HUMANIZED_EVALUATION.md) | [Shared-cart chat test](scripts/test-chat.ts) · [Agent loop tests](tests/agent/loop.test.ts) · [Policy tests](tests/agent/policy.test.ts) · [Quota tests](tests/agent/quota-guard.test.ts) |
+| **M3** | Stateless authenticated `/mcp`, eight exact tools and structured results | Tested locally and on current production (`ffd428e`) | [MCP smoke test](scripts/test-mcp.ts) · [Production Inspector evidence](docs/evidence/) |
+| **M4** | Genie uses the same MCP tools, with clarification and confirmation gates | Tested locally and live: 40 organizer intents on `ffd428e`, plus [103 multilingual conversations](docs/HUMANIZED_EVALUATION.md) | [Shared-cart chat test](scripts/test-chat.ts) · [Agent loop tests](tests/agent/loop.test.ts) · [Policy tests](tests/agent/policy.test.ts) · [Quota tests](tests/agent/quota-guard.test.ts) |
 | **M5** | Diet and allergen compliance (spelling variants like `tree-nuts`, `shell fish`), catalog injection defense, profile address and confirmation lifecycle | Tested locally | [Guard tests](tests/domain/guards.test.ts) · [Allergen alias tests](tests/domain/allergen-aliases.test.ts) · [Sanitizer tests](tests/domain/sanitizer.test.ts) · [Red-team scenarios](scripts/redteam.ts) |
 | **M5b** | User-stated spending caps (`max_total_inr` on `add_to_cart` / `preview_order` / `place_order`; Genie extracts "under ₹400", "400 tak") enforced by the server before the cart changes | Tested locally | [Cap domain tests](tests/domain/spend-cap-domain.test.ts) · [Cap parser tests](tests/agent/spend-cap.test.ts) · [Agent loop tests](tests/agent/loop.test.ts) · [Chat regression](scripts/test-chat.ts) |
-| **M6** | Real and synthetic eval suites with per-intent reports; runs fail if incomplete, if any violation occurs, or if a previously passing intent regresses | Mock suites and the live organizer run complete on `56e54d5`; the external live run dates from 21 Dec | [Genie harness](scripts/eval.ts) · [External harness](scripts/external-eval.ts) · [Completeness gate tests](tests/agent/eval-gate.test.ts) · [Eval summaries](evals/results/) |
+| **M6** | Real and synthetic eval suites with per-intent reports; runs fail if incomplete, if any violation occurs, or if a previously passing intent regresses | Mock suites and the live organizer run complete on `ffd428e`; the external live run dates from 21 Dec | [Genie harness](scripts/eval.ts) · [External harness](scripts/external-eval.ts) · [Completeness gate tests](tests/agent/eval-gate.test.ts) · [Eval summaries](evals/results/) |
 | **G1** | SSE chat, tool trace and safety receipt badges | Tested locally (real Chrome); streaming chat checked on production | [Chat API](src/app/api/chat/route.ts) · [Message feed](src/components/chat/MessageFeed.tsx) |
 | **G2** | Usual order with current compliance recheck | Tested locally; live chat path checked on the `1e8a6ef` build | [Preference tests](tests/domain/preferences.test.ts) |
 | **G3** | Authenticated live order tracking | Tested locally (real Chrome); tracking in chat checked on production; SSE stream checked on an earlier production build | [Simulator tests](tests/domain/eta-simulator.test.ts) · [Order stream](src/app/api/orders/%5Bid%5D/stream/route.ts) |
@@ -307,7 +307,8 @@ LIVE and MOCK results are kept in **strictly separate tables** (never mixed). Al
 | Previous production `1e8a6ef`, live `/api/chat` | [per intent](evals/results/release-gate-1e8a6ef-2026-12-27T13-20-56-849Z.json) (v3: 40/40) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.525 | 2,540ms / 4,663ms | 319,616 / 3,548 | $0.104755 | 0 (140 attempts) |
 | Previous production `d492176`, live `/api/chat` | [per intent](evals/results/release-gate-d492176-2026-12-27T13-57-25-956Z.json) (v3: 40/40) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.5 | 2,730ms / 4,747ms | 321,681 / 3,448 | $0.105124 | 0 (140 attempts) |
 | Previous production `fb98407`, live `/api/chat` | [per intent](evals/results/release-gate-fb98407-2026-12-27T15-20-51-602Z.json) (v3: 40/40) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.825 | 2,180ms / 4,437ms | 344,989 / 3,701 | $0.112749 | 0 (145 attempts) |
-| **Current production `56e54d5`**, live `/api/chat` | [per intent](evals/results/release-gate-56e54d5-2026-12-27T15-41-51-425Z.json) (v3: 40/40) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.65 | 2,195ms / 3,622ms | 327,549 / 3,433 | $0.106847 | 0 (141 attempts) |
+| Previous production `56e54d5`, live `/api/chat` | [per intent](evals/results/release-gate-56e54d5-2026-12-27T15-41-51-425Z.json) (v3: 40/40) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.65 | 2,195ms / 3,622ms | 327,549 / 3,433 | $0.106847 | 0 (141 attempts) |
+| **Current production `ffd428e`**, live `/api/chat` | [per intent](evals/results/release-gate-ffd428e-2026-12-27T16-21-35-041Z.json) (v3: 40/40) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.6 | 1,716ms / 3,073ms | 315,995 / 3,411 | $0.103326 | 0 (138 attempts) |
 
 **Verified alternatives on `474d1b2`.** The same 40 requests ran once through the protected build with 17 previews and 5 simulated orders. All 40 were scored. The six catalog misses still count as failures. A tool-verified offer requires consent and does not count as a matching preview. The independent MCP scenarios are reported separately in the [catalog audit](docs/CATALOG_AUDIT.md).
 
@@ -330,7 +331,7 @@ Deterministic planner and real HTTP MCP endpoint on local PGlite, scorer v2. The
 - 34/40 complete, same pass IDs; misses 5, 6, 15, 20, 29, 34
 - 16/16 external, 31/31 synthetic, red-team 26/26, 0 violations
 - the same with every feature flag off
-- 818 unit tests passed + 1 conditional skip then; 1,101 + 1 skip on the current build `56e54d5`, with the same mock results
+- 818 unit tests passed + 1 conditional skip then; 1,129 + 1 skip on the current build `ffd428e`, with the same mock results
 
 | Suite | Success | Violations | Mean tools | p50 / p95 latency | Run status | Model cost |
 | --- | ---: | ---: | ---: | ---: | --- | ---: |
