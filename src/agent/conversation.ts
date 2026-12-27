@@ -14,7 +14,7 @@ interface Venue { name?: string; is_open?: boolean; sample_dishes?: Dish[] }
 export interface Option { dish: string; venue: string; price: number; eta?: number }
 
 const LEAD = /^(?:(?:okay|ok|hi|hello|hey|so|and|but|no|yes|yeah|well|alright|genie|please|pls|can you|could you|will you|just)\b[\s,.!]*)*/i;
-const ASKS = /^(?:what(?!\s+about)|what['’]?s|which|how|who|why|when|where|do you|does|did|is|are|was|have you|any(?:thing)? (?:else|other|more|good)|tell me|explain|describe|compare|list|suggest|recommend)\b/i;
+const ASKS = /^(?:what|whats|which|how|who|why|when|where|do you|does|did|is|are|was|have you|any(?:thing)? (?:else|other|more|good)|tell me|explain|describe|compare|list|suggest|recommend)\b/i;
 const WANTS_INFORMATION = /\b(?:pric(?:e|es|ing)|costs?|how much|menus?|list(?: of)?|(?:my|the|what|more|other|all|some|your) (?:options|choices)|details?|what (?:do|did|can|all|else) (?:we|you|i)|do you have|is there|are there|available|difference between)\b/i;
 const ACTS = /\b(?:order|add|buy|book|get me|i(?:['’]ll| will)? (?:want|have|take|need)|place|checkout|preview|remove|swap|replace|change|cancel|clear|confirm|make it|repeat|usual)\b/i;
 const SMALL_TALK = /^(?:thanks?|thank you|thx|cool|nice|great|awesome|lol|haha|bye|good (?:morning|afternoon|evening|night)|hi|hello|hey|namaste|how are you|can you hear me|are you there|i(?:['’]m| am) (?:bored|back|tired))\b(?:[\s,!.?]+(?:so much|a lot|there|genie|you|doing|today|again|very much|that helps|bro|yaar))*[\s!.?]*$/i;
@@ -92,6 +92,7 @@ export const CONVERSATION_RULES = [
   'THIS TURN IS A QUESTION OR SMALL TALK, NOT AN ORDER. For this turn, rule 7 does not apply. Talk like a friendly, knowledgeable person who read the whole conversation, not like a form.',
   '- Answer exactly what was asked, first. Vary your wording and never repeat an earlier reply.',
   '- For prices, lists, menus or comparisons, look them up with search_restaurants or get_menu, then give up to 8 lines, each "• **Dish** from Restaurant: ₹price, about N min". "Each item", "those" or "them" means the dishes named earlier in this conversation: look those up again by name.',
+  '- "Which one", "the cheapest" or "the fastest" compares only the dishes in your previous message, unless the user asks about everything.',
   '- Every dish, restaurant, price and time must come from a tool result in this turn. If something is not in the catalog, say so plainly and mention real options that are.',
   '- Do not change the cart, preview or order in this turn.',
   '- For greetings or small talk, reply in one or two natural sentences without a lookup.',
