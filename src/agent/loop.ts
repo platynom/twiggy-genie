@@ -5,7 +5,7 @@
  */
 
 import {
-  ALLERGEN_LOOKUP_FALLBACK, alternativeOffer, CAPABILITIES_REPLY, cartItems, cartReply, type CartSummary, checkRequestedTarget, dietConflict, findObservedDish, isAllergenAnswer, isCapabilityQuestion,
+  ALLERGEN_LOOKUP_FALLBACK, ALLERGEN_NOT_FOUND, alternativeOffer, CAPABILITIES_REPLY, cartItems, cartReply, type CartSummary, checkRequestedTarget, dietConflict, findObservedDish, isAllergenAnswer, isAllergenQuestion, isCapabilityQuestion,
   isGenericReask, isVagueFoodRequest, orderStatusReply, VAGUE_REQUEST_QUESTION,
 } from './request-guards';
 import { TwiggyMcpClient } from './mcp-client';
@@ -162,6 +162,9 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   let llmCalls = 0;
   let sentBackReask = false;
   let sentBackAllergenAnswer = false;
+  let previewNext = false;
+  const addedThisTurn = () => traces.some((t) => t.tool === 'add_to_cart' && !t.isError && Number(t.args.quantity ?? 1) > 0) &&
+    Boolean((lastCart as CartSummary | undefined)?.items?.length) && !lastPreview;
   let finalReply = '';
   let lastCart: unknown;
   let lastPreview: unknown;
@@ -217,7 +220,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       let modelReplied = false;
 
       const edit = decideCartEdit(opts.userMessage, stepResults);
-      if (confirming && step === 1) {
+      if (previewNext) {
+        previewNext = false;
+        decisionTool = 'preview_order';
+      } else if (confirming && step === 1) {
         decisionTool = 'place_order';
         decisionArgs = { confirmation_id: confirming };
         if (state.previewRequiresHighValueAck) decisionArgs.high_value_ack = true;
@@ -331,6 +337,12 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
 
       if (modelReplied && decisionReply !== undefined && await finishUnavailable(step)) break;
 
+      // The dish is in the cart but the model stopped talking instead of previewing: show the preview.
+      if (modelReplied && decisionReply !== undefined && step < MAX_TOOL_STEPS && addedThisTurn()) {
+        previewNext = true;
+        continue;
+      }
+
       // An allergen answer must come from the catalog. Without any lookup this turn it is general
       // knowledge ("medu vada does not contain peanuts", seen live): look it up, or say so.
       if (modelReplied && decisionReply !== undefined && isAllergenAnswer(plannerMessage, decisionReply) &&
@@ -389,6 +401,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           // The model repeated a call it already made this turn (seen live: six identical searches).
           if (++repeatedCalls >= 2) {
             if (await finishUnavailable(step)) break;
+            if (step < MAX_TOOL_STEPS && addedThisTurn()) {
+              previewNext = true;
+              continue;
+            }
             const changed = traces.some((t) => t.tool === 'add_to_cart' && !t.isError) ? cartReply(lastCart) : null;
             if (changed) {
               finalReply = changed;
@@ -397,6 +413,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             }
             finalReply = !traces.some((t) => t.tool === 'search_restaurants' || t.tool === 'get_menu')
               ? "I couldn't complete that. Could you tell me in a few words what you'd like me to do?"
+              : isAllergenQuestion(plannerMessage) ? ALLERGEN_NOT_FOUND
               : `I couldn't find a match for that within your profile's restrictions in ${opts.profile.city}. Would you like to try a different dish, cuisine or budget?`;
             state.awaitingClarification = true;
             clarifyingQuestions = 1;
@@ -517,6 +534,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       // Code-level spending cap: the server rejects any edit, preview or order above it.
       if (state.spendCapInr && CAP_AWARE_TOOLS.has(decisionTool)) {
         decisionArgs = { ...decisionArgs, max_total_inr: state.spendCapInr };
+      } else if (fromModel && 'max_total_inr' in decisionArgs) {
+        // Only the user sets a limit. The model once sent the saved ₹500 budget as one, and the user
+        // was told an order "exceeds your limit". Limits stored on the server still apply.
+        decisionArgs = Object.fromEntries(Object.entries(decisionArgs).filter(([k]) => k !== 'max_total_inr'));
       }
 
       opts.onEvent?.({ type: 'tool_start', step, tool: decisionTool, args: decisionArgs });
@@ -542,7 +563,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         const error = res.data as { message?: string };
         finalReply =
           `${error.message ?? 'That would go over your spending limit.'} ` +
-          `Should I keep the cart as it is, look for a cheaper option, or raise your ₹${state.spendCapInr ?? ''} limit?`;
+          `Should I keep the cart as it is, look for a cheaper option, or raise your ${state.spendCapInr ? `₹${state.spendCapInr} ` : ''}limit?`;
         state.previewConfirmationId = null;
         state.previewShownInPriorTurn = false;
         state.highValueAskedInPriorTurn = false;

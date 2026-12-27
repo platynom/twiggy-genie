@@ -256,8 +256,9 @@ const ALLERGEN_QUESTION = new RegExp(`\\b(?:contain|contains|have|has|with|in|in
 const ASKING = /^\s*(?:does|do|is|are|has|have|can i|will|what|which|any)\b|\?\s*$/i;
 const ALLERGEN_CLAIM = new RegExp(`\\b(?:contain|contains|containing|free|safe|made (?:from|with|of)|without|include|includes|no)\\b`, 'i');
 /** The user asks whether food contains an allergen and the reply makes a statement about it. */
-export const isAllergenAnswer = (message: string, reply: string): boolean =>
-  ASKING.test(message) && ALLERGEN_QUESTION.test(message) && ALLERGEN_CLAIM.test(reply);
+export const isAllergenQuestion = (message: string): boolean => ASKING.test(message) && ALLERGEN_QUESTION.test(message);
+export const isAllergenAnswer = (message: string, reply: string): boolean => isAllergenQuestion(message) && ALLERGEN_CLAIM.test(reply);
+export const ALLERGEN_NOT_FOUND = "I couldn't confirm that from the catalog. Search shows only dishes that fit your saved diet and allergies, so a dish that lists one of your allergens won't appear. Name the restaurant and I'll check its menu.";
 export const ALLERGEN_LOOKUP_FALLBACK = 'I can answer that only from the allergens recorded in the catalog, and I have not looked that dish up. ' +
   'Tell me the dish and the restaurant and I will check what is listed. Allergies saved in your profile are checked on every order.';
 
