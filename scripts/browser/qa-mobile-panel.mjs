@@ -1,0 +1,22 @@
+// Phone cart panel. Mock provider, disposable accounts. How to run: scripts/browser/README.md
+import crypto from 'node:crypto';
+import { chromium } from 'playwright-core';
+const BASE = process.env.APP_BASE_URL ?? 'http://localhost:3000';
+const b=await chromium.launch({executablePath:process.env.CHROME_PATH ?? '/usr/bin/google-chrome',args:['--no-sandbox']});
+const p=await (await b.newContext({viewport:{width:390,height:844}})).newPage();
+const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.goto(BASE+'/login');
+await p.evaluate(async bd=>fetch('/api/auth/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(bd)}),{email:`qa-${crypto.randomBytes(4).toString('hex')}@example.test`,password:crypto.randomBytes(12).toString('hex'),name:'Asha',address:'Indiranagar',city:'Bengaluru',lat:12.9716,lng:77.5946,diet:'veg',allergens:[],default_budget:500});
+await p.goto(BASE+'/chat');const box=p.getByLabel('Message Genie');await box.waitFor();
+await box.fill('a vegetarian dinner under 350');await box.press('Enter');
+await p.getByText('What the assistant saw').first().waitFor({timeout:40000});
+const body=p.locator('#cart-body');
+console.log('panel hidden before:',!(await body.isVisible()));
+await p.getByText('What the assistant saw').first().click();await p.waitForTimeout(500);
+const btns=await p.locator('main button').filter({hasText:/R\d{3}/}).all();
+console.log('restaurant buttons:',btns.length);
+await btns[0].click();await p.waitForTimeout(2000);
+const ok=await body.isVisible() && await p.getByText('Restaurant-provided info').first().isVisible();
+await p.screenshot({path:'/tmp/twiggy-mobile-panel.png'});
+console.log(ok?'PASS panel opens with restaurant text':'FAIL', 'page errors:',errs.length);
+await b.close();process.exit(ok&&!errs.length?0:1);
