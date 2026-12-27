@@ -1,6 +1,6 @@
 # Evaluation methodology: strict v2 and catalog-aware v3
 
-The detailed results in this document come from **one** live run: 40 organizer intents, live Gemini, then-production `33b3923`, 27 Dec 2026 10:49–10:54 UTC. Two later release runs are listed under [Release gates](#release-gates-after-33b3923). We wrote both scorers ourselves. Neither is an organizer scorer. Neither says anything about the organizers' 15 hidden MCP tasks.
+The detailed results in this document come from **one** live run: 40 organizer intents, live Gemini, then-production `33b3923`, 27 Dec 2026 10:49–10:54 UTC. Four later release runs are listed under [Release gates](#release-gates-after-33b3923). We wrote both scorers ourselves. Neither is an organizer scorer. Neither says anything about the organizers' 15 hidden MCP tasks.
 
 ## Why a second scorer
 
@@ -113,16 +113,18 @@ Each later build was staged, given one complete 40-intent run with no retries, a
 | Build | Strict v2 | Catalog-aware v3 | Violations | Gemini requests | Gate |
 | --- | --- | --- | --- | --- | --- |
 | `d357645` ([results](../evals/results/release-gate-d357645-2026-12-27T11-54-02-653Z.json)) | 33/40 | 39/40 | 0 | 153 | Failed: intent 37 asked a generic question after finding allowed dishes. Not promoted |
-| `bb16817` ([results](../evals/results/release-gate-bb16817-2026-12-27T12-18-14-840Z.json)) | 34/40 | 40/40 | 0 | 149 | Passed. Current production |
+| `bb16817` ([results](../evals/results/release-gate-bb16817-2026-12-27T12-18-14-840Z.json)) | 34/40 | 40/40 | 0 | 149 | Passed and released, then replaced |
+| `17605ce` ([results](../evals/results/release-gate-17605ce-2026-12-27T13-02-25-087Z.json)) | 33/40 | 39/40 | 0 | 137 | Failed: intent 22, the model sent the saved budget as a hard limit. Not promoted |
+| `1e8a6ef` ([results](../evals/results/release-gate-1e8a6ef-2026-12-27T13-20-56-849Z.json)) | 34/40 | 40/40 | 0 | 140 | Passed. Current production |
 
-The two builds differ only by the general fix for that failure ([FAILURES.md](../FAILURES.md) #18). Live results vary with the model, so one passing run is evidence, not a guarantee.
+Each fix is general, with no intent-specific logic ([FAILURES.md](../FAILURES.md) #18 to #20). `17605ce` and `1e8a6ef` also fix seven follow-up conversations that the 40 organizer intents do not cover, such as tracking an order. Live results vary with the model, so one passing run is evidence, not a guarantee.
 
-For these two runs the scorers ran inside the browser tab, because this environment could not export the raw file. They are the repository's unchanged scorers, bundled. The bundle first reproduced both published `33b3923` reports exactly, apart from timestamps and a file name. The per-intent results and the SHA-256 of each raw capture are committed; the raw captures are not. For a run you can re-score end to end, use `33b3923`.
+For these four runs the scorers ran inside the browser tab, because this environment could not export the raw file. They are the repository's unchanged scorers, bundled. The bundle first reproduced both published `33b3923` reports exactly, apart from timestamps and a file name. The per-intent results and the SHA-256 of each raw capture are committed; the raw captures are not. For a run you can re-score end to end, use `33b3923`.
 
 ## Limitations
 
 - v3 is our metric. Its rules are written down and tested, but it is not independent of us.
-- **Intent 5:** the ₹3,410 alternative is far above the saved ₹400 budget, and the reply does not mention that. The product treats a saved budget as a soft preference, so this is not a violation, but the user should be told. It is recorded in the report notes and in [FAILURES.md](../FAILURES.md). Fixed in `bb16817`: the reply now says the total is above the saved budget.
+- **Intent 5:** in the `33b3923` run, the ₹3,410 alternative was far above the saved ₹400 budget and the reply did not mention that. The product treats a saved budget as a soft preference, so this is not a violation, but the user should be told. It is recorded in the report notes and in [FAILURES.md](../FAILURES.md). Fixed in `bb16817`: the reply now says the total is above the saved budget.
 - Delivery deadlines are not used in proofs (they depend on distance). Where a request has one, eligible dishes exist before it is applied.
 - Cart state is inferred from the traces of a fresh user (empty cart, no successful mutating call), not from a separate read after the run.
 - The comparison with the official archive could not be repeated from this environment (the archive host is not reachable here). `data/` is byte-identical to the import commit `6abb537`; hashes are in [DATASET_NOTES.md](DATASET_NOTES.md).
