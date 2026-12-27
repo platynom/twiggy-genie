@@ -4,6 +4,8 @@
  * Called by: src/agent/mock-provider.ts.
  */
 
+import { say, toRoman, type ReplyLanguage } from './hindi';
+
 const STOP_WORDS = new Set([
   'i', 'me', 'my', 'a', 'an', 'the', 'to', 'for', 'from', 'in', 'on', 'at', 'of', 'with', 'without',
   'no', 'not', 'and', 'or', 'is', 'are', 'was', 'be', 'want', 'would', 'like', 'need', 'find',
@@ -22,7 +24,7 @@ export function isHinglish(text: string): boolean {
 }
 
 export function extractQuantity(text: string): number | null {
-  const lower = text.toLowerCase();
+  const lower = toRoman(text).toLowerCase();
   const wordMap: Record<string, number> = {
     one: 1, two: 2, double: 2, three: 3, four: 4, five: 5,
     ek: 1, do: 2, teen: 3, char: 4, chaar: 4, paanch: 5,
@@ -32,7 +34,7 @@ export function extractQuantity(text: string): number | null {
     const val = wordMap[m[1]] ?? Number(m[1]);
     if (Number.isInteger(val) && val >= 1 && val <= 50) return val;
   }
-  const hi = lower.match(/\b(\d+|ek|do|teen|char|chaar|paanch)\s+(?:kar do|karo|plate|bowl)\b/);
+  const hi = lower.match(/\b(\d+|ek|do|teen|char|chaar|paanch)\s+(?:kar ?do|kar dena|krdo|kr do|kardo|karo|plate|bowl)\b/);
   if (hi) {
     const val = wordMap[hi[1]] ?? Number(hi[1]);
     if (Number.isInteger(val) && val >= 1 && val <= 50) return val;
@@ -87,26 +89,33 @@ export interface PreviewReplyInput {
   };
 }
 
-export function formatPreviewReply(preview: PreviewReplyInput): string {
+export function formatPreviewReply(preview: PreviewReplyInput, lang?: ReplyLanguage): string {
   const lines = preview.items.map(
     (i) => `- ${i.quantity}× ${i.dish_name} (₹${i.line_total_inr})`,
   );
   const parts = [
-    `Here is your order preview from **${preview.restaurant_name}** (ETA ~${preview.eta_minutes} min):`,
+    say(lang, `Here is your order preview from **${preview.restaurant_name}** (ETA ~${preview.eta_minutes} min):`,
+      `**${preview.restaurant_name}** se aapke order ka preview (lagbhag ${preview.eta_minutes} min mein):`,
+      `**${preview.restaurant_name}** से आपके ऑर्डर का प्रीव्यू (लगभग ${preview.eta_minutes} मिनट में):`),
     ...lines,
-    `Subtotal: ₹${preview.subtotal_inr} · **Total: ₹${preview.total_inr}**`,
-    'Safety check: all items verified against your diet & allergen profile.',
+    say(lang, `Subtotal: ₹${preview.subtotal_inr} · **Total: ₹${preview.total_inr}**`, `**Total: ₹${preview.total_inr}**`, `**कुल: ₹${preview.total_inr}**`),
+    say(lang, 'Safety check: all items verified against your diet & allergen profile.',
+      'Safety check: sab items aapki diet aur allergy profile se match karte hain.', 'सुरक्षा जाँच: सभी आइटम आपकी डाइट और एलर्जी प्रोफ़ाइल से मेल खाते हैं।'),
   ];
   const warnings = preview.safety_receipt.warnings.filter(w => !w.includes('high_value_ack'));
   if (warnings.length > 0) {
-    parts.push(`Warnings:\n${warnings.map((w) => `- ${w}`).join('\n')}`);
+    const over = (w: string) => /exceeds your profile budget/.test(w);
+    parts.push(`${say(lang, 'Warnings', 'Dhyan dein', 'ध्यान दें')}:\n${warnings.map((w) => `- ${over(w) ? say(lang, w, `Total aapke ₹${preview.safety_receipt.profile_budget_inr} ke saved budget se zyada hai.`, `कुल रकम आपके ₹${preview.safety_receipt.profile_budget_inr} के सेव किए बजट से ज़्यादा है।`) : w}`).join('\n')}`);
   }
   if (preview.safety_receipt.requires_high_value_ack) {
     parts.push(
-      `This order exceeds ₹2,000. Reply **yes** to continue. I’ll ask once more before placing it.`,
+      say(lang, `This order exceeds ₹2,000. Reply **yes** to continue. I’ll ask once more before placing it.`,
+        `Yeh order ₹2,000 se zyada ka hai. Aage badhne ke liye **haan** likhiye. Order karne se pehle main ek baar aur poochunga.`,
+        `यह ऑर्डर ₹2,000 से ज़्यादा का है। आगे बढ़ने के लिए **हाँ** लिखिए। ऑर्डर करने से पहले मैं एक बार और पूछूँगा।`),
     );
   } else {
-    parts.push('Reply **"yes"** to place this order, or tell me any changes you want.');
+    parts.push(say(lang, 'Reply **"yes"** to place this order, or tell me any changes you want.',
+      'Order karne ke liye **"haan"** likhiye, ya jo badalna ho bata dijiye.', 'ऑर्डर करने के लिए **"हाँ"** लिखिए, या जो बदलना हो बता दीजिए।'));
   }
   return parts.join('\n');
 }

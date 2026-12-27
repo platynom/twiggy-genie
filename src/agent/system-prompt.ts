@@ -17,9 +17,10 @@ import {
   viewCartInput,
 } from '@/mcp/schemas';
 import { CONVERSATION_RULES } from './conversation';
+import { LANGUAGE_RULE, type ReplyLanguage } from './hindi';
 import type { AgentMessage, UserProfileSummary } from './types';
 
-export function buildSystemPrompt(profile: UserProfileSummary, clarificationAnswered = false, conversational = false): string {
+export function buildSystemPrompt(profile: UserProfileSummary, clarificationAnswered = false, conversational = false, extra: { language?: ReplyLanguage; avoid?: string[]; unverifiable?: string[] } = {}): string {
   return [
     'You are Twiggy Genie, a careful Indian food-ordering assistant.',
     `Authenticated user profile: diet=${profile.diet}, allergens=[${profile.allergens.join(', ') || 'none'}], city=${profile.city}, default_budget=₹${profile.defaultBudget}.`,
@@ -39,6 +40,10 @@ export function buildSystemPrompt(profile: UserProfileSummary, clarificationAnsw
       'The user has answered your one clarifying question. Use the conversation to search, add a compliant choice, or preview. If nothing fits, explain the result briefly. Ask for explicit confirmation only after a preview.',
     ] : []),
     ...(conversational ? [CONVERSATION_RULES] : []),
+    // Added only when they apply, so an ordinary English order keeps the evaluated prompt.
+    ...(extra.avoid?.length ? [`The user also said in this conversation that they (or the person eating) are allergic to: ${extra.avoid.join(', ')}. Treat this exactly like a profile allergy: never add, suggest or name as an option a dish whose allergens include it, and say so when it rules out what they asked for.`] : []),
+    ...(extra.unverifiable?.length ? [`The user mentioned an allergy to ${extra.unverifiable.join(', ')}. The catalog does not record this allergen, so say plainly that you cannot check it or guarantee any dish, and suggest asking the restaurant.`] : []),
+    ...(extra.language && extra.language !== 'en' ? [LANGUAGE_RULE[extra.language]] : []),
   ].join('\n');
 }
 
@@ -97,7 +102,7 @@ function compactToolObservation(toolName: string, data: unknown): string {
     };
     const allowed = (m.dishes ?? [])
       .filter((d) => d.allowed_for_you)
-      .slice(0, 12)
+      .slice(0, 40)
       .map((d) => `${d.id}:${d.name} ₹${d.price_inr} ${d.veg_type}${d.is_jain ? '/jain' : ''} s${d.spice_level} ${d.eta_minutes}min allergens=${d.allergens?.join(',') ?? 'unknown'}`)
       .join(' | ');
     const blockedCount = (m.dishes ?? []).filter((d) => !d.allowed_for_you).length;

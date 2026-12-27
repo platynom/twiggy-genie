@@ -15,6 +15,10 @@ export interface AgentSessionState {
   /** User-stated spending cap for the current task; sent as max_total_inr. Cleared after an order. */
   spendCapInr?: number | null;
   awaitingClarification?: boolean;
+  /** Allergies stated in this conversation, on top of the saved profile (which the server enforces). */
+  avoidAllergens?: string[];
+  /** Language of the conversation, for messages that carry none ("ok", "2"). */
+  language?: 'en' | 'hinglish' | 'hi';
   pendingQuantity?: number;
   pendingAlternative?: {
     dishId: string;

@@ -12,6 +12,7 @@
  * Called by: src/agent/loop.ts, tests/agent/request-guards.test.ts.
  */
 import { expandAllergen, isRecognizedAllergen } from '@/domain/allergens';
+import { say, toRoman, type ReplyLanguage } from './hindi';
 import { FOOD_VOCABULARY } from './food-vocabulary';
 
 const words = (text: string) =>
@@ -24,17 +25,19 @@ const VAGUE_FILLER = new Set([
   'want', 'wanna', 'would', 'like', 'please', 'pls', 'plz', 'hungry', 'bhookh', 'bhook', 'bhukh', 'lagi', 'lag', 'rahi', 'hai', 'eat',
   'to', 'a', 'an', 'the', 'for', 'can', 'you', 'could', 'mujhe', 'chahiye', 'de', 'do', 'dedo', 'dena', 'lao', 'mangwa', 'mangao',
   'dish', 'meal', 'bring', 'really', 'very', 'so', 'just', 'now', 'hey', 'hi', 'hello', 'genie', 'starving', 'feel', 'feeling', 'what',
-  'should', 'up', 'yaar', 'bro', 'kar', 'karo',
+  'should', 'up', 'dunno', 'na', 'sa', 'si', 'wala', 'badhiya', 'mangwao', 'dekho', 'bhai', 'yar', 'yaar', 'bro', 'kar', 'karo',
 ]);
-const VAGUE_ANCHOR = new Set(['something', 'anything', 'food', 'khana', 'khaana', 'hungry', 'kuch', 'bhookh', 'bhook', 'bhukh', 'starving', 'eat', 'nice', 'good', 'tasty', 'achha', 'accha', 'acha']);
+const VAGUE_ANCHOR = new Set(['something', 'anything', 'food', 'khana', 'khaana', 'hungry', 'kuch', 'bhookh', 'bhook', 'bhukh', 'starving', 'eat', 'nice', 'good', 'tasty', 'achha', 'accha', 'acha', 'mast', 'badhiya']);
 
 /** True when the message names nothing to order: no dish, cuisine, diet, budget, quantity or delegation. */
 export function isVagueFoodRequest(message: string): boolean {
-  const tokens = words(message);
+  const tokens = words(toRoman(message));
   if (tokens.length === 0 || tokens.length > 10) return false;
   return tokens.every((t) => VAGUE_FILLER.has(t)) && tokens.some((t) => VAGUE_ANCHOR.has(t));
 }
 
+export const vagueQuestion = (lang?: ReplyLanguage): string => say(lang, VAGUE_REQUEST_QUESTION,
+  'Bilkul! Kya mann hai: kuch spicy, kuch halka, koi khaas cuisine, ya kuch meetha?', 'ज़रूर! क्या मन है: कुछ तीखा, कुछ हल्का, कोई ख़ास क्विज़ीन, या कुछ मीठा?');
 export const VAGUE_REQUEST_QUESTION =
   'Happy to help. What are you in the mood for: something spicy, something light, a particular cuisine, or a dessert?';
 
@@ -67,6 +70,13 @@ interface MenuData {
 }
 interface SearchData { restaurants?: Array<{ name?: string; cuisines?: string[]; is_open?: boolean; sample_dishes?: Array<{ id?: string; name?: string; price_inr?: number; allergens?: string[] | null; veg_type?: string; is_jain?: boolean }> }> }
 interface CartData { restaurant_name?: string | null; items?: Array<{ dish_id: string; dish_name: string; unit_price_inr?: number }> }
+
+/** Every dish ID the menus and searches returned this turn, newest result first. */
+export function observedDishIds(observations: Observation[]): string[] {
+  return [...observations].reverse().flatMap((o) => (o.isError || !o.data || typeof o.data !== 'object' ? []
+    : o.tool === 'get_menu' ? ((o.data as MenuData).dishes ?? []).map((d) => d.id)
+      : o.tool === 'search_restaurants' ? ((o.data as SearchData).restaurants ?? []).flatMap((r) => (r.sample_dishes ?? []).map((d) => d.id ?? '')) : [])).filter(Boolean);
+}
 
 /** Finds a dish ID in what the tools returned during this turn. */
 export function findObservedDish(observations: Observation[], dishId: string): ObservedDish | null {
@@ -191,8 +201,13 @@ export function profileConflicts(requested: string[], profile: { diet: string; a
 }
 
 /** One honest question offering the dish as an alternative. Claims only what the catalog records. */
-export function alternativeOffer(message: string, dish: ObservedDish, check: TargetCheck, quantity: number, profileAllergens: string[]): string {
+export function alternativeOffer(message: string, dish: ObservedDish, check: TargetCheck, quantity: number, profileAllergens: string[], lang?: ReplyLanguage): string {
   const asked = requestedTargetTokens(message).join(' ');
+  if (lang && lang !== 'en') {
+    const offer = describeOffer(dish, quantity, profileAllergens, lang);
+    return say(lang, '', `"${asked}" aapki profile ke hisaab se nahi mila${check.conflicts.length ? ` (${check.conflicts[0].reason})` : ''}. Sabse milta-julta option: ${offer} Iski jagah yeh add kar doon?`,
+      `"${asked}" आपकी प्रोफ़ाइल के हिसाब से नहीं मिला${check.conflicts.length ? ` (${check.conflicts[0].reason})` : ''}। सबसे मिलता-जुलता विकल्प: ${offer} इसकी जगह यह जोड़ दूँ?`);
+  }
   const lead = check.conflicts.length
     ? `I can't add ${asked} because ${check.conflicts[0].reason}.`
     : `I couldn't find an exact match for "${asked}" that fits your profile.`;
@@ -200,7 +215,7 @@ export function alternativeOffer(message: string, dish: ObservedDish, check: Tar
 }
 
 /** "2× Dish from Restaurant for ₹300." plus the recorded allergens, when the data supports it. */
-export function describeOffer(dish: ObservedDish, quantity: number, profileAllergens: string[]): string {
+export function describeOffer(dish: ObservedDish, quantity: number, profileAllergens: string[], lang?: ReplyLanguage): string {
   const price = dish.price_inr !== null ? ` for ₹${dish.price_inr * quantity}` : '';
   const where = dish.restaurant_name ? ` from ${dish.restaurant_name}` : '';
   // Only a statement the catalog data supports: the dish's recorded allergens, and only when the
@@ -210,7 +225,8 @@ export function describeOffer(dish: ObservedDish, quantity: number, profileAller
   const recorded = !dish.eligible || dish.allergens === null || clash || !profileAllergens.length
     ? ''
     : listed.length === 0
-      ? ' The catalog lists no allergens for it.'
+      ? say(lang, ' The catalog lists no allergens for it.', ' Catalog mein iske liye koi allergen listed nahi hai.', ' कैटलॉग में इसके लिए कोई एलर्जेन दर्ज नहीं है।')
+      : lang && lang !== 'en' ? say(lang, '', ` Catalog mein iske allergens: ${listed.join(', ')}.`, ` कैटलॉग में इसके एलर्जेन: ${listed.join(', ')}।`)
       : ` The catalog lists its allergens as ${listed.join(', ')}, which does not include ${profileAllergens.map((a) => a.replace('_', ' ')).join(' or ')}.`;
   return `${quantity}× ${dish.name}${where}${price}.${recorded}`;
 }
@@ -263,14 +279,25 @@ export const ALLERGEN_LOOKUP_FALLBACK = 'I can answer that only from the allerge
   'Tell me the dish and the restaurant and I will check what is listed. Allergies saved in your profile are checked on every order.';
 
 const STATUS_TEXT: Record<string, string> = { PLACED: 'is placed', ACCEPTED: 'is accepted by the restaurant', PREPARING: 'is being prepared', OUT_FOR_DELIVERY: 'is out for delivery', DELIVERED: 'has been delivered', CANCELLED: 'has been cancelled' };
+const STATUS_LOCAL: Record<string, { hinglish: string; hi: string }> = {
+  PLACED: { hinglish: 'place ho gaya hai', hi: 'दे दिया गया है' }, ACCEPTED: { hinglish: 'restaurant ne accept kar liya hai', hi: 'रेस्टोरेंट ने स्वीकार कर लिया है' },
+  PREPARING: { hinglish: 'taiyaar ho raha hai', hi: 'तैयार हो रहा है' }, OUT_FOR_DELIVERY: { hinglish: 'raaste mein hai', hi: 'रास्ते में है' },
+  DELIVERED: { hinglish: 'deliver ho gaya hai', hi: 'डिलीवर हो गया है' }, CANCELLED: { hinglish: 'cancel ho gaya hai', hi: 'रद्द हो गया है' },
+};
 /** One plain sentence from a track_order / cancel_order result. */
-export function orderStatusReply(isError: boolean, data: unknown): string {
+export function orderStatusReply(isError: boolean, data: unknown, lang?: ReplyLanguage): string {
   if (isError) {
     const e = data as { message?: string; next_step?: string } | null;
     return [e?.message ?? 'That order could not be updated.', e?.next_step].filter(Boolean).join(' ');
   }
   const o = data as { order_id: string; status: string; restaurant_name: string; minutes_remaining?: number; total_inr?: number };
   const active = !['DELIVERED', 'CANCELLED'].includes(o.status);
+  if (lang && lang !== 'en') {
+    const s = STATUS_LOCAL[o.status]?.[lang] ?? o.status;
+    const left = active && o.minutes_remaining ? say(lang, '', `, lagbhag ${o.minutes_remaining} min baaki`, `, लगभग ${o.minutes_remaining} मिनट बाकी`) : '';
+    return say(lang, '', `Order **${o.order_id}** (${o.restaurant_name}) ${s}${left}.${o.status !== 'CANCELLED' && o.total_inr !== undefined ? ` Total ₹${o.total_inr}.` : ''}`,
+      `ऑर्डर **${o.order_id}** (${o.restaurant_name}) ${s}${left}।${o.status !== 'CANCELLED' && o.total_inr !== undefined ? ` कुल ₹${o.total_inr}।` : ''}`);
+  }
   const text = STATUS_TEXT[o.status] ?? `is ${o.status.replace(/_/g, ' ').toLowerCase()}`;
   return `Order **${o.order_id}** from ${o.restaurant_name} ${text}${active && o.minutes_remaining ? `, about ${o.minutes_remaining} min to go` : ''}.${o.status !== 'CANCELLED' && o.total_inr !== undefined ? ` Total ₹${o.total_inr}.` : ''}`;
 }
@@ -278,16 +305,21 @@ export function orderStatusReply(isError: boolean, data: unknown): string {
 export interface CartSummary { restaurant_name?: string | null; total_inr?: number; items?: Array<{ dish_name: string; quantity: number }> }
 export const cartItems = (cart: CartSummary): string => (cart.items ?? []).map((i) => `${i.quantity}× ${i.dish_name}`).join(', ');
 /** What the cart holds when nothing was changed ("what is in my cart?"). */
-export function cartStatusReply(data: unknown): string | null {
+export function cartStatusReply(data: unknown, lang?: ReplyLanguage): string | null {
   const cart = data as CartSummary | null | undefined;
   if (!cart?.items) return null;
-  if (!cart.items.length) return 'Your cart is empty right now, and nothing has been ordered from it. Tell me what you feel like eating and I will find it.';
+  if (!cart.items.length) return say(lang, 'Your cart is empty right now, and nothing has been ordered from it. Tell me what you feel like eating and I will find it.',
+    'Aapka cart abhi khaali hai aur kuch order nahi hua hai. Bataiye kya khane ka mann hai, main dhoondh deta hoon.', 'आपका कार्ट अभी खाली है और कुछ ऑर्डर नहीं हुआ है। बताइए क्या खाने का मन है, मैं ढूँढ देता हूँ।');
+  if (lang && lang !== 'en') return say(lang, '', `Aapke cart mein ${cartItems(cart)}${cart.restaurant_name ? ` (${cart.restaurant_name})` : ''} hai, total ₹${cart.total_inr}. Abhi order nahi hua hai. Kuch badalna ho toh bataiye, ya checkout ke liye "preview dikhao" likhiye.`,
+    `आपके कार्ट में ${cartItems(cart)}${cart.restaurant_name ? ` (${cart.restaurant_name})` : ''} है, कुल ₹${cart.total_inr}। अभी ऑर्डर नहीं हुआ है। कुछ बदलना हो तो बताइए, या चेकआउट के लिए "प्रीव्यू दिखाओ" लिखिए।`);
   return `Your cart has ${cartItems(cart)}${cart.restaurant_name ? ` from ${cart.restaurant_name}` : ''}${cart.total_inr !== undefined ? `, ₹${cart.total_inr} in total` : ''}. It has not been ordered. You can change or remove items, or say "preview order" to check out.`;
 }
 /** What the cart holds after a change, or null when there is nothing to report. */
-export function cartReply(data: unknown): string | null {
+export function cartReply(data: unknown, lang?: ReplyLanguage): string | null {
   const cart = data as CartSummary | null | undefined;
   if (!cart?.items) return null;
-  if (!cart.items.length) return 'Your cart is now empty.';
+  if (!cart.items.length) return say(lang, 'Your cart is now empty.', 'Aapka cart ab khaali hai.', 'आपका कार्ट अब खाली है।');
+  if (lang && lang !== 'en') return say(lang, '', `Aapke cart mein ab ${cartItems(cart)} hai${cart.total_inr !== undefined ? ` (₹${cart.total_inr})` : ''}. Checkout ke liye "preview dikhao" likhiye, ya jo badalna ho bataiye.`,
+    `आपके कार्ट में अब ${cartItems(cart)} है${cart.total_inr !== undefined ? ` (₹${cart.total_inr})` : ''}। चेकआउट के लिए "प्रीव्यू दिखाओ" लिखिए, या जो बदलना हो बताइए।`);
   return `Your cart now has ${cartItems(cart)}${cart.restaurant_name ? ` from ${cart.restaurant_name}` : ''}${cart.total_inr !== undefined ? ` (₹${cart.total_inr})` : ''}. Say "preview order" to check out, or tell me what to change.`;
 }

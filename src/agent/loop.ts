@@ -6,9 +6,10 @@
 
 import {
   ALLERGEN_LOOKUP_FALLBACK, ALLERGEN_NOT_FOUND, alternativeOffer, CAPABILITIES_REPLY, cartItems, cartReply, cartStatusReply, type CartSummary, checkRequestedTarget, dietConflict, findObservedDish, isAllergenAnswer, isAllergenQuestion, isCapabilityQuestion,
-  isGenericReask, isVagueFoodRequest, orderStatusReply, VAGUE_REQUEST_QUESTION,
+  isGenericReask, isVagueFoodRequest, observedDishIds, orderStatusReply, vagueQuestion,
 } from './request-guards';
-import { isConversational, namesAnOption, optionsReply, unsupportedAmounts } from './conversation';
+import { say, replyLanguage, toRoman } from './hindi';
+import { isConversational, isHandsOff, namesAnOption, optionsReply, unsupportedAmounts } from './conversation';
 import { TwiggyMcpClient } from './mcp-client';
 import { decideMockStep } from './mock-provider';
 import { extractQuantity, formatPreviewReply, type PreviewReplyInput } from './mock-parsers';
@@ -16,7 +17,7 @@ import { decideCartEdit } from './cart-edit';
 import { evaluatePlaceOrderGate, isExplicitAffirmative } from './policy';
 import { CAP_AWARE_TOOLS, parseSpendCap } from './spend-cap';
 import { retirePendingApproval } from './turn-state';
-import { isPlace, requestedRestaurant, resolveUnavailableOrder, statedAllergens, withoutRestrictions } from './unavailable-order';
+import { allergyStatement, isPlace, requestedRestaurant, resolveUnavailableOrder, statedAllergens, withoutRestrictions } from './unavailable-order';
 import type { ModelCapacity } from './model-capacity';
 import { estimateCostUsd } from './pricing';
 import {
@@ -105,6 +106,13 @@ const READ_ONLY_TOOLS = new Set(['search_restaurants', 'get_menu', 'view_cart', 
 export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurnResult> {
   const startMs = Date.now();
   const state: AgentSessionState = { ...opts.state };
+  // Every sentence this file writes follows the user's language; the model is told the same.
+  const lang = replyLanguage(opts.userMessage, state.language);
+  state.language = lang;
+  // An allergy said in chat holds for the rest of the conversation, not only for this message.
+  const allergy = allergyStatement(opts.userMessage);
+  state.avoidAllergens = [...new Set([...(state.avoidAllergens ?? []), ...allergy.stated])].filter((a) => !allergy.cleared.includes(a) && !opts.profile.allergens.includes(a));
+  const roman = toRoman(opts.userMessage).trim();
   const confirming = isExplicitAffirmative(opts.userMessage) && state.previewShownInPriorTurn && state.previewConfirmationId;
   // An intervening request ends the previous approval exchange.
   if (!confirming) {
@@ -126,11 +134,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   const conversational = !canUseMockProvider({ forceProvider: opts.forceProvider, scope: opts.keyScope ?? 'prod' }) &&
     !isExplicitAffirmative(opts.userMessage) && isConversational(opts.userMessage);
   const clarificationAnswered = state.awaitingClarification === true && !conversational;
-  const declining = /^(?:no|nope|nah|no[, ]+wait|nahi|na|mat karo|ruko|stop|wait|don't order|do not order)[.!\s]*$/i.test(opts.userMessage.trim());
+  const declining = /^(?:no|nope|nah|no[, ]+wait|nahi|na|mat karo|ruko|stop|wait|not yet|hold (?:off|on)|no[, ]+hold (?:off|on)|(?:don't|don’t|do not) order(?: it| yet| now)*|(?:abhi )?order mat kar(?:o|na)?|nahi ruko|abhi nahi)[.!\s]*$/i.test(roman);
   // "no thanks" to an alternative offered last turn ends it. Anything longer is a new request.
   const decliningOffer = Boolean(state.pendingAlternative) &&
     /^(?:(?:no|nope|nah|nahi)(?:[\s,.!]+(?:thanks|thank you|thx|leave it|skip it|not now|that'?s (?:ok|okay|fine)|it'?s (?:ok|okay|fine)))?|never ?mind|leave it|skip it|forget it|not now|not interested)[.!\s]*$/i
-      .test(opts.userMessage.trim().replace(/’/g, "'"));
+      .test(roman.replace(/’/g, "'"));
   const pendingAlternative = isExplicitAffirmative(opts.userMessage) ? state.pendingAlternative : undefined;
   delete state.pendingAlternative;
   const pending = state.pendingQuantity;
@@ -168,6 +176,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   let sentBackReask = false;
   let sentBackAllergenAnswer = false;
   let sentBackAmounts = false;
+  let answerOnly = false;
+  const mismatched = new Set<string>();
   let previewNext = false;
   const addedThisTurn = () => traces.some((t) => t.tool === 'add_to_cart' && !t.isError && Number(t.args.quantity ?? 1) > 0) &&
     Boolean((lastCart as CartSummary | undefined)?.items?.length) && !lastPreview;
@@ -184,6 +194,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   // "Order my usual": the page sends the safe repeat order from past orders; the model never sees it.
   const usualItems = !useMock && !acceptingAlternative && /^(?:please\s+)?(?:(?:order|repeat|get|add|have|i'?ll have|i want)\s+)?(?:me\s+)?(?:my|the)\s+usual(?:\s+order)?(?:\s+please)?[.!\s]*$/i.test(opts.userMessage.trim())
     ? (state.usualSuggestion?.items ?? []).slice(0, 6) : null;
+  // "Same as last Friday", "pichhle wala hi": past orders cannot be looked up by date, and guessing one
+  // would invent history (seen live: a dish the user never ordered).
+  const pastOrder = !useMock && !acceptingAlternative && !usualItems && /\b(?:same|repeat|again|wahi|wala|pichhl[aei]|dobara|yaad|remember)\b/i.test(roman) &&
+    /\b(?:last|yesterday|kal|pichhl[aei]|previous|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i.test(roman) && !/\b(?:one|item|dish|cart|list|option)\b/i.test(roman);
   // The tool contract: a cart from another restaurant is cleared only after the user agrees.
   const replaceAgreed = /\b(?:clear|replace|empty|discard|start over|new cart)\b/i.test(opts.userMessage) || (clarificationAnswered && isExplicitAffirmative(opts.userMessage));
 
@@ -193,6 +207,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
     let step = fromStep;
     const outcome = await resolveUnavailableOrder({
       message: plannerMessage, profile: opts.profile, spendCapInr: state.spendCapInr, traces, canAsk: !clarificationAnswered,
+      avoid: state.avoidAllergens, language: lang,
       read: async (tool, args) => {
         if (step > MAX_TOOL_STEPS) return null;
         opts.onEvent?.({ type: 'tool_start', step, tool, args });
@@ -225,7 +240,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       let fromModel = false;
       let modelReplied = false;
 
-      const edit = decideCartEdit(opts.userMessage, stepResults);
+      const edit = decideCartEdit(opts.userMessage, stepResults, lang);
       if (previewNext) {
         previewNext = false;
         decisionTool = 'preview_order';
@@ -235,10 +250,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         if (state.previewRequiresHighValueAck) decisionArgs.high_value_ack = true;
       } else if (decliningOffer) {
         state.awaitingClarification = false;
-        decisionReply = "Okay, I haven't added it. Your cart is unchanged. Tell me if you'd like something else.";
+        decisionReply = say(lang, "Okay, I haven't added it. Your cart is unchanged. Tell me if you'd like something else.",
+          'Theek hai, add nahi kiya. Cart waisa hi hai. Kuch aur chahiye toh bataiye.', 'ठीक है, नहीं जोड़ा। कार्ट वैसा ही है। कुछ और चाहिए तो बताइए।');
       } else if (declining) {
         state.awaitingClarification = false;
-        decisionReply = 'I haven’t placed an order. Your cart is unchanged.';
+        decisionReply = say(lang, 'I haven’t placed an order. Your cart is unchanged.', 'Theek hai, order nahi kiya. Cart waisa hi hai.', 'ठीक है, ऑर्डर नहीं किया। कार्ट वैसा ही है।');
       } else if (acceptingAlternative && step === 1) {
         // The user said yes to the alternative offered last turn. Consent to add it is not consent
         // to order: add it (the server re-checks diet, allergens and limits), then preview it.
@@ -255,13 +271,17 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         decisionTool = 'preview_order';
       } else if (usualItems) {
         state.awaitingClarification = false;
-        decisionReply = "I don't have a usual order for you yet. What would you like today?";
+        decisionReply = say(lang, "I don't have a usual order for you yet. What would you like today?", 'Abhi aapka koi usual order saved nahi hai. Aaj kya khana hai?', 'अभी आपका कोई पुराना ऑर्डर सेव नहीं है। आज क्या खाना है?');
+      } else if (pastOrder && step === 1) {
+        state.awaitingClarification = false;
+        decisionReply = say(lang, "I can't look up past orders by date, so I won't guess what it was. Tell me the dish or restaurant and I'll find it.",
+          'Main purane orders date se nahi dekh sakta, isliye andaza nahi lagaunga. Dish ya restaurant ka naam bataiye, main dhoondh deta hoon.', 'मैं पुराने ऑर्डर तारीख़ से नहीं देख सकता, इसलिए अंदाज़ा नहीं लगाऊँगा। डिश या रेस्टोरेंट का नाम बताइए, मैं ढूँढ देता हूँ।');
       } else if (step === 1 && isCapabilityQuestion(opts.userMessage)) {
         state.awaitingClarification = false;
         decisionReply = CAPABILITIES_REPLY;
       } else if (step === 1 && !clarificationAnswered && isVagueFoodRequest(opts.userMessage)) {
         // "something nice" names nothing to order: ask ONE question, no model call, no cart change.
-        decisionReply = VAGUE_REQUEST_QUESTION;
+        decisionReply = vagueQuestion(lang);
       } else if (edit?.kind === 'tool') {
         decisionTool = edit.tool;
         decisionArgs = edit.args;
@@ -294,6 +314,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             deadline: scope === 'prod' ? startMs + 36_000 : undefined,
             clarificationAnswered,
             conversational,
+            answerOnly,
+            extra: { language: lang, avoid: state.avoidAllergens, unverifiable: allergy.unverifiable },
           });
         } catch (err) {
           // On the live site (scope === 'prod'), never fall back to mock;
@@ -305,7 +327,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
                 ? NO_LIVE_KEY_USER_MESSAGE
                 : isRateLimitError(err)
                   ? RATE_LIMIT_USER_MESSAGE
-                  : 'Genie could not reach the ordering assistant. Please try again or check your cart.';
+                  : say(lang, 'Genie could not reach the ordering assistant. Please try again or check your cart.', 'Abhi assistant se connect nahi ho paya. Dobara try kijiye ya cart dekh lijiye.', 'अभी असिस्टेंट से कनेक्ट नहीं हो पाया। दोबारा कोशिश कीजिए या कार्ट देख लीजिए।');
             opts.onEvent?.({ type: 'text_delta', text: finalReply });
             break;
           }
@@ -394,7 +416,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           continue;
         }
         if (wrong.length) {
-          decisionReply = optionsReply(stepResults) ?? "I couldn't confirm those prices in the catalog. Name a dish or a restaurant and I'll look up its current price.";
+          decisionReply = optionsReply(stepResults, lang) ?? say(lang, "I couldn't confirm those prices in the catalog. Name a dish or a restaurant and I'll look up its current price.",
+            'Yeh prices catalog mein confirm nahi ho paye. Dish ya restaurant ka naam bataiye, main sahi price dekh leta hoon.', 'ये दाम कैटलॉग में पक्के नहीं हो पाए। डिश या रेस्टोरेंट का नाम बताइए, मैं सही दाम देख लेता हूँ।');
         }
       }
 
@@ -411,7 +434,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           } });
           continue;
         }
-        decisionReply = optionsReply(stepResults) ?? decisionReply;
+        decisionReply = optionsReply(stepResults, lang) ?? decisionReply;
       }
 
       if (decisionReply !== undefined && conversational) {
@@ -451,8 +474,14 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         const signature = `${decisionTool}:${JSON.stringify(decisionArgs, Object.keys(decisionArgs).sort())}`;
         if (READ_ONLY_TOOLS.has(decisionTool) && executedCalls.has(signature)) {
           // The model repeated a call it already made this turn (seen live: six identical searches).
-          if (++repeatedCalls >= 2) {
-            const list = conversational ? optionsReply(stepResults) : null;
+          repeatedCalls++;
+          if (conversational && !answerOnly && step < MAX_TOOL_STEPS) {
+            // It has the facts and keeps asking for them: take the tools away so it answers the question.
+            answerOnly = true;
+            continue;
+          }
+          if (repeatedCalls >= 2) {
+            const list = conversational ? optionsReply(stepResults, lang) : null;
             if (list) {
               state.awaitingClarification = false;
               finalReply = list;
@@ -464,14 +493,14 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
               previewNext = true;
               continue;
             }
-            const changed = traces.some((t) => t.tool === 'add_to_cart' && !t.isError) ? cartReply(lastCart) : null;
+            const changed = traces.some((t) => t.tool === 'add_to_cart' && !t.isError) ? cartReply(lastCart, lang) : null;
             if (changed) {
               finalReply = changed;
               opts.onEvent?.({ type: 'text_delta', text: finalReply });
               break;
             }
             // Only the cart was read: say what is in it instead of "I couldn't complete that".
-            const status = traces.length && traces.every((t) => t.tool === 'view_cart') ? cartStatusReply(lastCart) : null;
+            const status = traces.length && traces.every((t) => t.tool === 'view_cart') ? cartStatusReply(lastCart, lang) : null;
             if (status) {
               state.awaitingClarification = false;
               finalReply = status;
@@ -479,9 +508,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
               break;
             }
             finalReply = !traces.some((t) => t.tool === 'search_restaurants' || t.tool === 'get_menu')
-              ? "I couldn't complete that. Could you tell me in a few words what you'd like me to do?"
+              ? say(lang, "I couldn't complete that. Could you tell me in a few words what you'd like me to do?", 'Yeh nahi ho paya. Thode shabdon mein bataiye kya karna hai?', 'यह नहीं हो पाया। थोड़े शब्दों में बताइए क्या करना है?')
               : isAllergenQuestion(plannerMessage) ? ALLERGEN_NOT_FOUND
-              : `I couldn't find a match for that within your profile's restrictions in ${opts.profile.city}. Would you like to try a different dish, cuisine or budget?`;
+              : say(lang, `I couldn't find a match for that within your profile's restrictions in ${opts.profile.city}. Would you like to try a different dish, cuisine or budget?`,
+                `${opts.profile.city} mein aapki profile ke hisaab se yeh nahi mila. Koi aur dish, cuisine ya budget try karein?`, `${opts.profile.city} में आपकी प्रोफ़ाइल के हिसाब से यह नहीं मिला। कोई और डिश, क्विज़ीन या बजट देखें?`);
             state.awaitingClarification = true;
             clarifyingQuestions = 1;
             opts.onEvent?.({ type: 'text_delta', text: finalReply });
@@ -492,6 +522,17 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             message: 'This exact call was already made in this turn and its result is above.',
             next_step: 'Change the filters (for example drop query or cuisine; diet and allergens are applied from the profile automatically) or answer the user.',
           } });
+          continue;
+        }
+        if ((conversational || isHandsOff(opts.userMessage)) && ['add_to_cart', 'preview_order', 'place_order', 'cancel_order'].includes(decisionTool) &&
+            !(decisionTool === 'preview_order' && !isHandsOff(opts.userMessage))) {
+          // A question, or "just looking", never changes anything (seen live: "I've got ₹150, any ideas? Just browsing" filled the cart).
+          stepResults.push({ tool: decisionTool, isError: true, data: {
+            error_code: 'NOT_ASKED_TO_ORDER',
+            message: 'The user asked a question or said they do not want anything added or ordered now. Nothing was changed.',
+            next_step: 'Answer their question from the results you have. You may offer to add something, but do not do it now.',
+          } });
+          answerOnly = traces.some((t) => READ_ONLY_TOOLS.has(t.tool) && !t.isError);
           continue;
         }
         if (decisionTool === 'add_to_cart' && decisionArgs.replace_cart && !replaceAgreed) {
@@ -522,7 +563,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           }
           // The server checks the saved profile only, so an allergen ruled out in this message
           // ("something spicy without peanuts") is checked here. Missing allergen data fails closed.
-          const stated = statedAllergens(plannerMessage);
+          const stated = [...new Set([...statedAllergens(plannerMessage), ...(state.avoidAllergens ?? [])])];
           if (dish.source !== 'cart' && stated.length && (dish.allergens === null || dish.allergens.some((a) => stated.includes(a)))) {
             stepResults.push({ tool: decisionTool, isError: true, data: {
               error_code: 'DISH_NOT_ALLOWED',
@@ -547,7 +588,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             const check = checkRequestedTarget(venue ? plannerMessage.replace(venue, '') : plannerMessage, dish, opts.profile);
             if (venue && !isPlace(dish.restaurant_name ?? undefined, venue)) {
               if (await finishUnavailable(step)) break;
-              finalReply = `I couldn't verify a match at ${venue}. Would you like to choose another restaurant?`;
+              finalReply = say(lang, `I couldn't verify a match at ${venue}. Would you like to choose another restaurant?`, `${venue} par yeh nahi mila. Koi aur restaurant dekhein?`, `${venue} पर यह नहीं मिला। कोई और रेस्टोरेंट देखें?`);
               state.awaitingClarification = true;
               clarifyingQuestions = 1;
               opts.onEvent?.({ type: 'text_delta', text: finalReply });
@@ -563,10 +604,23 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
               } });
               continue;
             }
+            // The named dish is in the results already ("lemon rice too" while the model re-adds the idlis).
+            const better = check.ok || mismatched.has(dish.id) ? undefined : observedDishIds(stepResults).map((id) => findObservedDish(stepResults, id))
+              .find((d) => d && d.source !== 'cart' && d.eligible && (!venue || isPlace(d.restaurant_name ?? undefined, venue)) && checkRequestedTarget(venue ? plannerMessage.replace(venue, '') : plannerMessage, d, opts.profile).ok &&
+                !(d.allergens === null || d.allergens.some((a) => stated.includes(a))));
+            if (better) {
+              mismatched.add(dish.id);
+              stepResults.push({ tool: decisionTool, isError: true, data: {
+                error_code: 'DIFFERENT_DISH',
+                message: `The user asked for ${better.name}, not ${dish.name}.`,
+                next_step: `Add ${better.id} (${better.name}, ₹${better.price_inr}) in the quantity they asked for.`,
+              } });
+              continue;
+            }
             if (!check.ok) {
               // Not what the user named (e.g. Kung Pao Chicken for "egg fried rice"): offer, don't add.
               const quantity = Math.max(1, Math.floor(Number(decisionArgs.quantity ?? 1)));
-              finalReply = alternativeOffer(plannerMessage, dish, check, quantity, [...new Set([...opts.profile.allergens, ...stated])]);
+              finalReply = alternativeOffer(plannerMessage, dish, check, quantity, [...new Set([...opts.profile.allergens, ...stated])], lang);
               state.pendingAlternative = { dishId: dish.id, quantity, total: (dish.price_inr ?? 0) * quantity, filters: {}, jain: false };
               state.awaitingClarification = true;
               clarifyingQuestions = 1;
@@ -585,6 +639,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           requiresHighValueAck: Boolean(state.previewRequiresHighValueAck),
           highValueTotalInr: state.previewTotalInr ?? 0,
           highValueAskedInPriorTurn: Boolean(state.highValueAskedInPriorTurn),
+          language: lang,
           requestedHighValueAck: decisionArgs.high_value_ack === true,
         });
         if (!gate.allow) {
@@ -628,9 +683,12 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       // Over the stated limit: the cart was left unchanged, approval is retired, ask ONE question.
       if (res.isError && (res.data as { error_code?: string })?.error_code === 'BUDGET_EXCEEDED') {
         const error = res.data as { message?: string };
-        finalReply =
-          `${error.message ?? 'That would go over your spending limit.'} ` +
-          `Should I keep the cart as it is, look for a cheaper option, or raise your ${state.spendCapInr ? `₹${state.spendCapInr} ` : ''}limit?`;
+        const cap = state.spendCapInr ? `₹${state.spendCapInr} ` : '';
+        const attempted = /₹[\d,]+/.exec(error.message ?? '')?.[0];
+        finalReply = say(lang, `${error.message ?? 'That would go over your spending limit.'} ` +
+          `Should I keep the cart as it is, look for a cheaper option, or raise your ${cap}limit?`,
+        `Isse total ${attempted ?? 'zyada'} ho jayega, jo aapki ${cap}limit se zyada hai. Cart mein kuch nahi badla. Aise hi rakhun, kuch sasta dekhun, ya limit badhani hai?`,
+        `इससे कुल ${attempted ?? 'ज़्यादा'} हो जाएगा, जो आपकी ${cap}सीमा से ज़्यादा है। कार्ट में कुछ नहीं बदला। ऐसे ही रखूँ, कुछ सस्ता देखूँ, या सीमा बढ़ानी है?`);
         state.previewConfirmationId = null;
         state.previewShownInPriorTurn = false;
         state.highValueAskedInPriorTurn = false;
@@ -648,8 +706,12 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         if (dish && cart?.items?.length) {
           const quantity = Math.max(1, Math.floor(Number(decisionArgs.quantity ?? 1)));
           const total = (dish.price_inr ?? 0) * quantity;
-          finalReply = `Your cart has ${cartItems(cart)}${cart.restaurant_name ? ` from ${cart.restaurant_name}` : ''}, and one order can come from only one restaurant. ` +
-            `Should I clear it and add ${quantity}× ${dish.name}${dish.restaurant_name ? ` from ${dish.restaurant_name}` : ''} for ₹${total} instead?`;
+          const from = cart.restaurant_name ?? '';
+          const added = `${quantity}× ${dish.name}${dish.restaurant_name ? ` (${dish.restaurant_name})` : ''}`;
+          finalReply = say(lang, `Your cart has ${cartItems(cart)}${cart.restaurant_name ? ` from ${cart.restaurant_name}` : ''}, and one order can come from only one restaurant. ` +
+            `Should I clear it and add ${quantity}× ${dish.name}${dish.restaurant_name ? ` from ${dish.restaurant_name}` : ''} for ₹${total} instead?`,
+          `Cart mein ${from} ka ${cartItems(cart)} hai, aur ek order ek hi restaurant se ho sakta hai. Use hatakar ${added} ₹${total} mein add kar doon?`,
+          `कार्ट में ${from} का ${cartItems(cart)} है, और एक ऑर्डर एक ही रेस्टोरेंट से हो सकता है। उसे हटाकर ${added} ₹${total} में जोड़ दूँ?`);
           state.pendingAlternative = { dishId: dish.id, quantity, total, filters: {}, jain: false, replaceCart: true };
           state.awaitingClarification = true;
           clarifyingQuestions = 1;
@@ -675,7 +737,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       // Tracking and cancellation are answered from the tool result itself (seen live: the model
       // repeated track_order until the turn ended with an unrelated "couldn't find a match").
       if (fromModel && (decisionTool === 'cancel_order' || (decisionTool === 'track_order' && !/\bcancel/i.test(opts.userMessage)))) {
-        finalReply = orderStatusReply(res.isError, res.data);
+        finalReply = orderStatusReply(res.isError, res.data, lang);
         opts.onEvent?.({ type: 'text_delta', text: finalReply });
         break;
       }
@@ -718,6 +780,26 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             state.lastAddedQuantity = first.quantity;
           }
         } else if (decisionTool === 'preview_order') {
+          // An allergy stated in chat is not on the server profile, so check the previewed cart against it
+          // before offering to order (a dish may have been added before the allergy was mentioned).
+          if (!useMock && state.avoidAllergens?.length) {
+            const pv = res.data as { restaurant_id?: string; items?: Array<{ dish_id: string; dish_name: string }> };
+            const menu = pv.restaurant_id ? await mcp.callTool('get_menu', { restaurant_id: pv.restaurant_id }) : null;
+            const rows = new Map(((menu && !menu.isError ? menu.data as { dishes?: Array<{ id: string; allergens?: string[] | null }> } : null)?.dishes ?? []).map((d) => [d.id, d]));
+            const unsafe = (pv.items ?? []).filter((i) => { const a = rows.get(i.dish_id)?.allergens; return !a || a.some((x) => state.avoidAllergens!.includes(x)); });
+            if (unsafe.length) {
+              const names = unsafe.map((i) => i.dish_name).join(', '); const why = state.avoidAllergens.join(', ').replace(/_/g, ' ');
+              state.previewConfirmationId = null;
+              state.previewShownInPriorTurn = false;
+              state.awaitingClarification = true;
+              clarifyingQuestions = Math.max(clarifyingQuestions, 1);
+              finalReply = say(lang, `I can't check this out yet: ${names} doesn't fit the ${why} allergy you mentioned. Nothing has been ordered. Should I remove it or find a replacement?`,
+                `Yeh order abhi nahi kar sakta: ${names} aapki batayi ${why} allergy ke hisaab se theek nahi hai. Kuch order nahi hua. Ise hata doon ya kuch aur dhoondhoon?`,
+                `यह ऑर्डर अभी नहीं कर सकता: ${names} आपकी बताई ${why} एलर्जी के हिसाब से ठीक नहीं है। कुछ ऑर्डर नहीं हुआ। इसे हटा दूँ या कुछ और ढूँढूँ?`);
+              opts.onEvent?.({ type: 'text_delta', text: finalReply });
+              break;
+            }
+          }
           lastPreview = res.data;
           opts.onEvent?.({ type: 'preview_shown', preview: lastPreview });
           const p = res.data as {
@@ -730,7 +812,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           state.previewRequiresHighValueAck = Boolean(p?.safety_receipt?.requires_high_value_ack);
           state.highValueAskedInPriorTurn = false;
           state.awaitingClarification = false;
-          finalReply = formatPreviewReply(res.data as PreviewReplyInput);
+          finalReply = formatPreviewReply(res.data as PreviewReplyInput, lang);
           opts.onEvent?.({ type: 'text_delta', text: finalReply });
           break;
         } else if (decisionTool === 'place_order') {
@@ -744,7 +826,9 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           state.lastAddedDishId = null;
           state.awaitingClarification = false;
           state.spendCapInr = null;
-          finalReply = `Order **${o.order_id}** placed with ${o.restaurant_name} for **₹${o.total_inr}**. ETA ~${o.eta_minutes} min.`;
+          finalReply = say(lang, `Order **${o.order_id}** placed with ${o.restaurant_name} for **₹${o.total_inr}**. ETA ~${o.eta_minutes} min.`,
+            `Ho gaya! Order **${o.order_id}** ${o.restaurant_name} par place ho gaya hai, total **₹${o.total_inr}**. Lagbhag ${o.eta_minutes} min mein pahunchega.`,
+            `हो गया! ऑर्डर **${o.order_id}** ${o.restaurant_name} को दे दिया गया है, कुल **₹${o.total_inr}**। लगभग ${o.eta_minutes} मिनट में पहुँचेगा।`);
           opts.onEvent?.({ type: 'text_delta', text: finalReply });
           break;
         }
@@ -752,7 +836,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
     }
 
     if (!finalReply && conversational) {
-      const list = optionsReply(stepResults);
+      const list = optionsReply(stepResults, lang);
       if (list) {
         finalReply = list;
         opts.onEvent?.({ type: 'text_delta', text: finalReply });
@@ -760,8 +844,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
     }
     if (!finalReply && !useMock && !conversational) await finishUnavailable(MAX_TOOL_STEPS + 1);
     if (!finalReply) {
-      finalReply =
-        'I reached the step limit for this turn. Please tell me the next step (for example, pick a specific dish or say "preview order").';
+      finalReply = say(lang, 'I reached the step limit for this turn. Please tell me the next step (for example, pick a specific dish or say "preview order").',
+        'Is baar yeh poora nahi ho paya. Ek dish ka naam bataiye ya "preview dikhao" likhiye.', 'इस बार यह पूरा नहीं हो पाया। एक डिश का नाम बताइए या "प्रीव्यू दिखाओ" लिखिए।');
       opts.onEvent?.({ type: 'text_delta', text: finalReply });
     }
 

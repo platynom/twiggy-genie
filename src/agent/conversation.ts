@@ -6,6 +6,7 @@
  *      real user asking "tell me the pricing of each item" never saw Gemini's answer (27 Dec).
  * Called by: src/agent/loop.ts, tests/agent/conversation.test.ts.
  */
+import { asciiDigits, say, toRoman, type ReplyLanguage } from './hindi';
 import type { AgentMessage } from './types';
 
 type Observation = { tool: string; isError: boolean; data: unknown };
@@ -13,17 +14,34 @@ interface Dish { id?: string; name?: string; price_inr?: number; eta_minutes?: n
 interface Venue { name?: string; is_open?: boolean; sample_dishes?: Dish[] }
 export interface Option { dish: string; venue: string; price: number; eta?: number }
 
+const SMALL_TALK_HINDI = /^(?:aur |arre |hello |hi |hey )?(?:bhai |yaar )?(?:namaste|kya haal(?: hai)?|kaise ho|kaisi ho|shukriya|dhanyavaad|dhanyawad|thanks|theek hai bhai)\b[^?]{0,20}\??[^\p{L}]*$/iu;
 const LEAD = /^(?:(?:okay|ok|hi|hello|hey|so|and|but|no|yes|yeah|well|alright|genie|please|pls|can you|could you|will you|just)\b[\s,.!]*)*/i;
 const ASKS = /^(?:what|whats|which|how|who|why|when|where|do you|does|did|is|are|was|have you|any(?:thing)? (?:else|other|more|good)|tell me|explain|describe|compare|list|suggest|recommend)\b/i;
 const WANTS_INFORMATION = /\b(?:pric(?:e|es|ing)|costs?|how much|menus?|list(?: of)?|(?:my|the|what|more|other|all|some|your) (?:options|choices)|details?|what (?:do|did|can|all|else) (?:we|you|i)|do you have|is there|are there|available|difference between)\b/i;
 const ACTS = /\b(?:order|add|buy|book|get me|i(?:['’]ll| will)? (?:want|have|take|need)|place|checkout|preview|remove|swap|replace|change|cancel|clear|confirm|make it|repeat|usual)\b/i;
 const SMALL_TALK = /^(?:thanks?|thank you|thx|cool|nice|great|awesome|lol|haha|bye|good (?:morning|afternoon|evening|night)|hi|hello|hey|namaste|how are you|can you hear me|are you there|i(?:['’]m| am) (?:bored|back|tired))\b(?:[\s,!.?]+(?:so much|a lot|there|genie|you|doing|today|again|very much|that helps|bro|yaar))*[\s!.?]*$/i;
 
+// Hindi/Hinglish questions can carry the question word anywhere ("dosa kitne ka hai", "milega kya").
+const ASKS_HINDI = /\b(?:kya|kitn[aei]|kaun(?:sa|si|se)?|konsa|kab|kahan|kaha|kaise|kyun|kyu|batao|bata|btao|btana|batana|batana|suggest|dikhao|rate|daam|sawaal|milega|milegi|haal)\b/i;
+const ACTS_HINDI = /\b(?:daal(?:o|na|do)?|dal(?:o|do|na)?|daldo|add|jod(?:o|na)?|mangwa(?:o|na)?|hata(?:o|na|do)?|kar ?do|krdo|kardo|cancel|rakho|bill|preview|checkout|cart|order (?:karo|kar|kr))\b/i;
+/** The user said, in any of the three languages, that nothing should be added or ordered. */
+const HANDS_OFF = /\b(?:just|only) (?:looking|browsing|checking|asking|curious|wondering|translate)\b|\b(?:don['’]?t|do not|dont|not) (?:add|order|place|buy) (?:it|anything|yet|now|this)?|\b(?:abhi|bas|sirf)\b[^.!?]{0,20}\b(?:dekh|pooch|puch)\b|\b(?:order|add) (?:mat|nahi|nahin|na)\b|\b(?:mat|nahi) (?:order|add)\b|\bbas naam\b|\bsirf naam\b/i;
+const STILL_ACTS = /\b(?:add|order|get me|give me|buy|daal|dalo|daalo|mangwa|kar ?do|krdo|instead)\b/i;
+/** "Don't order the spicy one, add the mild one" still asks for something, so it is not hands-off. */
+export function isHandsOff(message: string): boolean {
+  const roman = toRoman(message);
+  return HANDS_OFF.test(roman) && !STILL_ACTS.test(roman.replace(new RegExp(HANDS_OFF.source, 'gi'), ' '));
+}
+const DELEGATES = /\b(?:whatever|jo bhi|you (?:choose|pick|decide))\b/i;
+
 /** True for a question, a request for a list or prices, or small talk: nothing in it asks for a cart change. */
 export function isConversational(message: string): boolean {
-  const text = message.trim();
-  if (SMALL_TALK.test(text)) return true;
+  const roman = toRoman(message).trim();
+  const text = roman;
+  if (SMALL_TALK.test(text) || SMALL_TALK_HINDI.test(text) || isHandsOff(message)) return true;
+  if (ASKS_HINDI.test(text) && !ACTS_HINDI.test(text) && !DELEGATES.test(text)) return true;
   const asked = text.replace(LEAD, '');
+  if (/^(?:is|are|does|did|do you|when)\b/i.test(asked) && ACTS.test(asked) && !/\?/.test(asked)) return false;
   return ASKS.test(asked) || (WANTS_INFORMATION.test(asked) && !ACTS.test(asked));
 }
 
@@ -56,21 +74,23 @@ export function namesAnOption(reply: string, observations: Observation[]): boole
 }
 
 /** A plain list built only from tool results, or null when nothing suitable was returned. */
-export function optionsReply(observations: Observation[], lead = 'Here is what is open now and fits your profile:'): string | null {
+export function optionsReply(observations: Observation[], lang?: ReplyLanguage): string | null {
+  const lead = say(lang, 'Here is what is open now and fits your profile:', 'Abhi yeh khula hai aur aapki profile ke hisaab se sahi hai:', 'अभी यह खुला है और आपकी प्रोफ़ाइल के हिसाब से सही है:');
   // One dish per restaurant first, so the list is not six dishes from one kitchen.
   const all = foundOptions(observations);
   const seen = new Set<string>();
   const first = all.filter((o) => !seen.has(o.venue) && seen.add(o.venue));
   const rows = [...first, ...all.filter((o) => !first.includes(o))].slice(0, 6);
   if (!rows.length) return null;
-  return `${lead}\n${rows.map((o) => `• **${o.dish}** from ${o.venue}: ₹${o.price}${o.eta ? `, about ${o.eta} min` : ''}`).join('\n')}\nTell me which one you'd like, or ask for something different.`;
+  return `${lead}\n${rows.map((o) => `• **${o.dish}** from ${o.venue}: ₹${o.price}${o.eta ? say(lang, `, about ${o.eta} min`, `, lagbhag ${o.eta} min`, `, लगभग ${o.eta} मिनट`) : ''}`).join('\n')}\n${say(lang, "Tell me which one you'd like, or ask for something different.", 'Kaunsa pasand hai bataiye, ya kuch aur poochiye.', 'कौन-सा पसंद है बताइए, या कुछ और पूछिए।')}`;
 }
 
-const amounts = (text: string) => [...text.matchAll(/(?:₹|\brs\.?|\binr)\s*(\d[\d,]*)/gi)].map((m) => Number(m[1].replace(/,/g, '')));
+const amounts = (text: string) => [...asciiDigits(text).matchAll(/(?:₹|\brs\.?|\binr)\s*(\d[\d,]*)/gi)].map((m) => Number(m[1].replace(/,/g, '')));
 
 /**
  * Rupee amounts in the reply that no tool result, user message or earlier turn supports. When the
  * same line names a dish found this turn, the amount must be the price of a dish named on that line.
+ * Arithmetic on supported prices is fine: a small multiple ("two for ₹544") or a difference.
  */
 export function unsupportedAmounts(reply: string, ctx: { observations: Observation[]; history: AgentMessage[]; message: string; known: Array<number | null | undefined> }): number[] {
   const options = foundOptions(ctx.observations);
@@ -83,7 +103,12 @@ export function unsupportedAmounts(reply: string, ctx: { observations: Observati
   return reply.split('\n').flatMap((line) => {
     const text = line.toLowerCase();
     const named = options.filter((o) => text.includes(baseName(o.dish)));
-    return amounts(line).filter((n) => !said.has(n) && (named.length ? !named.some((o) => o.price === n) : !inTools.has(n)));
+    const base = [...new Set([...(named.length ? named.map((o) => o.price) : inTools), ...said])].filter((p) => p >= 20);
+    const derived = (n: number) => base.some((p) => n > p && n % p === 0 && n / p <= 50) ||
+      [...inTools, ...said].some((p) => p > n && ([...inTools].includes(p - n) || said.has(p - n)));
+    // A bulleted price list states unit prices, so arithmetic does not apply there.
+    const listed = /^\s*(?:[•*-]|\d+[.)])\s/.test(line);
+    return amounts(line).filter((n) => !said.has(n) && (named.length ? !named.some((o) => o.price === n) : !inTools.has(n)) && (listed || !derived(n)));
   });
 }
 
@@ -94,7 +119,7 @@ export const CONVERSATION_RULES = [
   '- For prices, lists, menus or comparisons, look them up with search_restaurants or get_menu, then give up to 8 lines, each "• **Dish** from Restaurant: ₹price, about N min". "Each item", "those" or "them" means the dishes named earlier in this conversation: look those up again by name.',
   '- "Which one", "the cheapest" or "the fastest" compares only the dishes in your previous message, unless the user asks about everything.',
   '- Every dish, restaurant, price and time must come from a tool result in this turn. If something is not in the catalog, say so plainly and mention real options that are.',
-  '- Do not change the cart, preview or order in this turn.',
+  '- Do not change the cart, preview or order in this turn. If they asked for a total or a difference, work it out from the prices ("two would be ₹272 × 2 = ₹544").',
   '- For greetings or small talk, reply in one or two natural sentences without a lookup.',
   '- You may end with one short, specific follow-up question or suggestion. Do not answer a question only with another question.',
 ].join('\n');

@@ -84,6 +84,9 @@ export async function runLiveLlmStep(opts: {
   keyScope?: LlmKeyScope;
   clarificationAnswered?: boolean;
   conversational?: boolean;
+  extra?: Parameters<typeof buildSystemPrompt>[3];
+  /** Withhold the tools so the model has to answer from the results it already has. */
+  answerOnly?: boolean;
   capacity?: ModelCapacity;
   deadline?: number;
 }): Promise<ProviderStepDecision> {
@@ -93,9 +96,9 @@ export async function runLiveLlmStep(opts: {
   const start = capacity.attempts;
   const { route, result } = await generateLive({
     capacity, scope, deadline: opts.deadline,
-    system: buildSystemPrompt(opts.profile, opts.clarificationAnswered, opts.conversational),
+    system: buildSystemPrompt(opts.profile, opts.clarificationAnswered, opts.conversational, opts.extra),
     prompt: formatConversationPrompt(opts.history, opts.userMessage, opts.toolObservations),
-    tools: buildAiSdkTools(),
+    tools: opts.answerOnly ? {} : buildAiSdkTools(),
   });
   const first = result.toolCalls?.[0];
   return {
