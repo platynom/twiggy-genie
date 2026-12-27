@@ -60,7 +60,7 @@ Audited `src/` for any commerce rules not specified in the contest brief or `dat
 - **Confirmed absent**: Zero taxes, surge pricing, minimum order values, or hard-coded discounts exist anywhere in `src/`.
 - **Retained operational safety caps (safe for grader tests)**:
   - Cart item quantity cap `1..50` (`src/domain/cart.ts`, `src/mcp/schemas.ts`): prevents integer/DB abuse; 5× higher than the largest contest intent (`10 paneer biryanis`).
-  - Per-IP / per-user rate limits (`eval/token` 60/min, `/mcp` 300/min, `/api/chat` 20/min; configurable via env): protects the live deployment and LLM quota without blocking normal test runs.
+  - Per-IP / per-user rate limits (`eval/token` 60/min, `/mcp` 300/min per user (per IP without a valid token), `/api/chat` 20/min; configurable via env): protects the live deployment and LLM quota without blocking normal test runs.
 
 ## 7. Spending caps are inclusive
 

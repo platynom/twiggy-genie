@@ -1,13 +1,13 @@
 /**
  * What: Remote stateless Streamable HTTP MCP endpoint at exact path /mcp.
- * Why: Enforces Bearer auth (401), per-IP rate limiting, CORS headers, and delegates to createMcpServer.
+ * Why: Enforces Bearer auth (401), rate limiting (per user, or per IP without a valid token), CORS headers, and delegates to createMcpServer.
  * Called by: External MCP clients, Genie internal MCP client, Inspector CLI, red-team suite.
  */
 
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { getDb } from '@/db/client';
 import { requireBearerAuth } from '@/lib/auth';
-import { checkRateLimit, getClientIp, rateLimitResponse } from '@/lib/rate-limit';
+import { checkRateLimit, getClientIp, isRateLimited, rateLimitResponse } from '@/lib/rate-limit';
 import { createMcpServer } from '@/mcp/server';
 
 export const runtime = 'nodejs';
@@ -39,13 +39,16 @@ export async function OPTIONS() {
 
 export async function POST(req: Request) {
   const limit = Number(process.env.RATE_LIMIT_MCP_PER_MIN ?? 300);
-  const rl = checkRateLimit('mcp', getClientIp(req), limit);
-  if (!rl.allowed) {
-    return rateLimitResponse(rl, CORS_HEADERS);
-  }
+  // Signed-in callers are limited per user, not per address: Genie calls /mcp for every web user from one
+  // server address, so a shared per-IP limit made busy periods fail for everyone (load run, 27 Dec).
+  // Requests without a valid token are limited per address, before the token is looked up.
+  const ip = getClientIp(req);
+  const blocked = isRateLimited('mcp', ip, limit);
+  if (blocked) return rateLimitResponse(blocked, CORS_HEADERS);
 
   const auth = await requireBearerAuth(req);
   if (!auth) {
+    checkRateLimit('mcp', ip, limit);
     return new Response(
       JSON.stringify({
         error_code: 'UNAUTHORIZED',
@@ -62,6 +65,9 @@ export async function POST(req: Request) {
       },
     );
   }
+
+  const rl = checkRateLimit('mcp_user', auth.user.id, limit);
+  if (!rl.allowed) return rateLimitResponse(rl, CORS_HEADERS);
 
   const allowTtlOverride =
     process.env.NODE_ENV !== 'production' && process.env.ALLOW_TEST_TTL_OVERRIDE === 'true';

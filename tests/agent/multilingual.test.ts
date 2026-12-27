@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decideCartEdit } from '@/agent/cart-edit';
-import { claimsAnOrder, isConversational, isHandsOff, isPreviewRequest, isWithdrawal, unsupportedAmounts } from '@/agent/conversation';
+import { claimsAnOrder, isConversational, isHandsOff, isPreviewRequest, isWithdrawal, optionsReply, unsupportedAmounts } from '@/agent/conversation';
 import { replyLanguage, toRoman } from '@/agent/hindi';
 import { runAgentTurn } from '@/agent/loop';
 import { TwiggyMcpClient } from '@/agent/mcp-client';
@@ -187,7 +187,7 @@ describe('second round (staged 5817498)', () => {
     expect(requestedRestaurant('एक Sweet Corner 85 वाला मसाला डोसा जोड़ो।', 'Bengaluru')).toBe('Sweet Corner 85');
     expect(requestedRestaurant('teen Desi Cafe 55 wale fruit custard add karo', 'Bengaluru')).toBe('Desi Cafe 55');
   });
-  it.each([['8 Urban Point 115 wala chilli paneer add krdo', 8], ['तीन Desi Cafe 55 वाले फ्रूट कस्टर्ड जोड़ दो। कुल तीन सौ रुपये तक चलेगा।', 3], ['2 Sweet Corner 85 wala idli daalo', 2], ['ek idli cart me daalo', 1], ['masala dosa daal do', null], ['Add three idlis… sorry, I mean two.', null], ['order something spicy under 300 that arrives in 30 minutes', null]] as const)('portions in "%s"', (m, n) => {
+  it.each([['8 Urban Point 115 wala chilli paneer add krdo', 8], ['तीन Desi Cafe 55 वाले फ्रूट कस्टर्ड जोड़ दो। कुल तीन सौ रुपये तक चलेगा।', 3], ['2 Sweet Corner 85 wala idli daalo', 2], ['ek idli cart me daalo', 1], ['masala dosa daal do', null], ['Add three idlis… sorry, I mean two.', 2], ['तीन इडली डालना… अरे नहीं, कुल दो ही चाहिए।', 2], ['order something spicy under 300 that arrives in 30 minutes', null]] as const)('portions in "%s"', (m, n) => {
     expect(statedPortions(m, 'Bengaluru')).toBe(n);
   });
   it.each(['Show me the bill', 'Can I see a preview?', 'can i see the bill b4 i pay', 'Let me review the order.', 'order se pehle bill dikha', 'पहले ऑर्डर दिखाओ।', 'bill kitna hua, preview dikhao', 'अंतिम बिल दिखाओ।'])('is a preview request: %s', (m) => expect(isPreviewRequest(m)).toBe(true));
@@ -272,5 +272,32 @@ describe('found by the blind holdout set', () => {
     expect(looksLikePlanRequest('aur agar 3 log ho toh?')).toBe(false);
     expect(looksLikePlanRequest('plan dinner for four under ₹1600')).toBe(true);
     expect(isConversational('Can you order for me without asking?')).toBe(true);
+  });
+});
+
+describe('fourth round (live on fb98407)', () => {
+  it('lists only the dish that was asked about', () => {
+    const obs = [{ tool: 'get_menu', isError: false, data: menu }];
+    const list = optionsReply(obs, 'en', 'Tell me the prices of the lemon rice you have')!;
+    expect(list).toContain('Lemon Rice');
+    expect(list).not.toContain('Pani Puri');
+    expect(optionsReply(obs, 'en', 'what do you have?')).toContain('Pani Puri');
+  });
+  it('a cancelled order is not claimed after "koi baat nahi"', () => {
+    expect(claimsAnOrder('Koi baat nahi bhai, order cancel kar diya hai.')).toBe(true);
+    expect(claimsAnOrder('Order nahi kiya hai, cart waisa hi hai.')).toBe(false);
+  });
+  it('"rehne do" and a wrong amount never reach the model', async () => {
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool');
+    expect((await runAgentTurn({ ...base, userMessage: 'rehne do bhai, mood nahi hai', state: {} })).reply).toContain('order nahi kiya');
+    const r = await runAgentTurn({ ...base, userMessage: 'sirf 1200 ka confirm kar raha hu', state: { previewConfirmationId: 'cid', previewShownInPriorTurn: true, previewRequiresHighValueAck: true, highValueAskedInPriorTurn: true, previewTotalInr: 2176 } });
+    expect(r.reply).toContain('₹2176');
+    expect(r.order).toBeUndefined();
+    expect(call).not.toHaveBeenCalled();
+    expect(runLiveLlmStep).not.toHaveBeenCalled();
+  });
+  it('a what-if is a question; an "if" with a request is not', () => {
+    expect(isConversational('aur agar 3 log ho toh?')).toBe(true);
+    expect(isConversational('if you have dosa, add one')).toBe(false);
   });
 });

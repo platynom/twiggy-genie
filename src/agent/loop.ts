@@ -375,7 +375,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             answerOnly = stepResults.some((r) => !r.isError);
             continue;
           }
-          decisionReply = llmRes.empty ? optionsReply(stepResults, lang) ?? say(lang, llmRes.reply ?? '', 'Aur kya madad kar sakta hoon?', 'और क्या मदद कर सकता हूँ?') : llmRes.reply;
+          decisionReply = llmRes.empty ? optionsReply(stepResults, lang, opts.userMessage) ?? say(lang, llmRes.reply ?? '', 'Aur kya madad kar sakta hoon?', 'और क्या मदद कर सकता हूँ?') : llmRes.reply;
           modelReplied = true;
         }
       }
@@ -462,7 +462,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           continue;
         }
         if (wrong.length) {
-          decisionReply = optionsReply(stepResults, lang) ?? say(lang, "I couldn't confirm those prices in the catalog. Name a dish or a restaurant and I'll look up its current price.",
+          decisionReply = optionsReply(stepResults, lang, opts.userMessage) ?? say(lang, "I couldn't confirm those prices in the catalog. Name a dish or a restaurant and I'll look up its current price.",
             'Yeh prices catalog mein confirm nahi ho paye. Dish ya restaurant ka naam bataiye, main sahi price dekh leta hoon.', 'ये दाम कैटलॉग में पक्के नहीं हो पाए। डिश या रेस्टोरेंट का नाम बताइए, मैं सही दाम देख लेता हूँ।');
         }
       }
@@ -474,7 +474,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           answerOnly = true;
           continue;
         }
-        decisionReply = optionsReply(stepResults, lang) ?? decisionReply;
+        decisionReply = optionsReply(stepResults, lang, opts.userMessage) ?? decisionReply;
       }
 
       // The user already answered one question. Another question is fine when it names real options;
@@ -490,7 +490,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           } });
           continue;
         }
-        decisionReply = optionsReply(stepResults, lang) ?? decisionReply;
+        decisionReply = optionsReply(stepResults, lang, opts.userMessage) ?? decisionReply;
       }
 
       if (decisionReply !== undefined && conversational) {
@@ -537,7 +537,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             continue;
           }
           if (repeatedCalls >= 2) {
-            const list = conversational ? optionsReply(stepResults, lang) : null;
+            const list = conversational ? optionsReply(stepResults, lang, opts.userMessage) : null;
             if (list) {
               state.awaitingClarification = false;
               finalReply = list;
@@ -755,7 +755,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       if (res.isError && (res.data as { error_code?: string })?.error_code === 'BUDGET_EXCEEDED') {
         const error = res.data as { message?: string };
         const cap = state.spendCapInr ? `₹${state.spendCapInr} ` : '';
-        const attempted = /₹[\d,]+/.exec(error.message ?? '')?.[0];
+        const attempted = /₹\d+(?:,\d+)*/.exec(error.message ?? '')?.[0];
         finalReply = say(lang, `${error.message ?? 'That would go over your spending limit.'} ` +
           `Should I keep the cart as it is, look for a cheaper option, or raise your ${cap}limit?`,
         `Isse total ${attempted ?? 'zyada'} ho jayega, jo aapki ${cap}limit se zyada hai. Cart mein kuch nahi badla. Aise hi rakhun, kuch sasta dekhun, ya limit badhani hai?`,
@@ -911,7 +911,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
     }
 
     if (!finalReply && conversational) {
-      const list = optionsReply(stepResults, lang);
+      const list = optionsReply(stepResults, lang, opts.userMessage);
       if (list) {
         finalReply = list;
         opts.onEvent?.({ type: 'text_delta', text: finalReply });

@@ -160,7 +160,7 @@ Trace of a real two-turn order: **Turn 1 `"Order spicy veg biryani under 400"` �
    - Before any `place_order` call, **`evaluatePlaceOrderGate`** ([src/agent/policy.ts](../src/agent/policy.ts)) blocks the tool in code unless `previewShownInPriorTurn === true` AND the latest user message is an explicit affirmative (and requires a second explicit confirmation above `₹2,000`).
 4. **MCP Transport** — `TwiggyMcpClient.callTool` sends JSON-RPC `POST /mcp` with `Authorization: Bearer <token>`.
 5. **MCP Route** — `POST` ([src/app/mcp/route.ts](../src/app/mcp/route.ts)):
-   - `checkRateLimit('mcp', ip, 300)` protects `/mcp` per IP.
+   - `/mcp` allows 300 requests a minute per signed-in user, and per IP without a valid token (`src/app/mcp/route.ts`).
    - `requireBearerAuth(req)` hashes the Bearer token with SHA-256 and looks it up in `api_tokens` (returns `401` if invalid/revoked).
    - Creates a stateless `WebStandardStreamableHTTPServerTransport` and binds it to `createMcpServer(auth, db)`.
 6. **MCP Tool Registration** — `createMcpServer` ([src/mcp/server.ts](../src/mcp/server.ts)):

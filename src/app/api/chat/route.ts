@@ -210,9 +210,12 @@ export async function POST(req: NextRequest) {
           onEvent: (ev) => send(ev),
         });
       } catch (err) {
+        console.error('chat turn failed:', err instanceof Error ? err.message.slice(0, 200) : 'unknown');
         send({
           type: 'error',
-          message: err instanceof Error ? err.message : 'Agent turn failed',
+          // The technical reason is for the log, never for the chat window.
+          message: say(replyLanguage(input.message, enrichedState.language), 'Genie is busy right now. Please check your cart and try again in a few seconds.',
+            'Genie abhi busy hai. Cart dekh lijiye aur kuch second baad dobara try kijiye.', 'Genie अभी व्यस्त है। कार्ट देख लीजिए और कुछ सेकंड बाद दोबारा कोशिश कीजिए।'),
         });
       } finally {
         await queue.catch(() => undefined);
