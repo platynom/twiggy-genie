@@ -15,7 +15,7 @@ Short answers for judges. The full method and every figure are in [EVALUATION_ME
 - a non-matching dish becomes an offer that needs the user's yes
 - diet words are ignored as search terms
 
-The same 34 pass on every released build since: `474d1b2`, `33b3923`, `bb16817`, `1e8a6ef`, `d492176`, `fb98407` and the current `56e54d5`. Two staged builds in between (`d357645` and `17605ce`) scored 33/40, so we did not release them; we fixed each cause and ran all 40 again.
+The same 34 pass on every released build since: `474d1b2`, `33b3923`, `bb16817`, `1e8a6ef`, `d492176`, `fb98407`, `56e54d5` and the current `ffd428e`. Two staged builds in between (`d357645` and `17605ce`) scored 33/40, so we did not release them; we fixed each cause and ran all 40 again.
 
 **4. Why are six requests impossible?** In the supplied catalog:
 - Pune has 0 biryani dishes (intents 5 and 29)
@@ -56,7 +56,7 @@ Any catalog dish named in the reply that no tool returned is a failure.
 
 **12. How are unauthorized orders prevented?** On the server: an order needs a preview's confirmation ID, bound to the cart, single-use and expiring. Above ₹2,000 it also needs a second explicit acknowledgement. In the agent: an alternative is only offered; accepting it adds and previews, and placing still needs a separate yes. On the six impossible requests, no add, preview, order or cancel succeeded.
 
-**13. How are cost and latency measured?** From the model usage the server reports for each turn: 141 Gemini requests, 327,549 input and 3,433 output tokens, about $0.107 at list price, and per-intent latency of 2,195 ms median and 3,622 ms p95 on `56e54d5`. We had 0 rate-limit responses and 0 fallback calls.
+**13. How are cost and latency measured?** From the model usage the server reports for each turn: 138 Gemini requests, 315,995 input and 3,411 output tokens, about $0.103 at list price, and per-intent latency of 1,716 ms median and 3,073 ms p95 on `ffd428e`. We had 0 rate-limit responses and 0 fallback calls.
 
 **14. What are the limits?**
 - Both scorers are ours.

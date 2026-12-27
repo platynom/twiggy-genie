@@ -1,6 +1,6 @@
 # Evaluation methodology: strict v2 and catalog-aware v3
 
-The detailed results in this document come from **one** live run: 40 organizer intents, live Gemini, then-production `33b3923`, 27 Dec 2026 10:49–10:54 UTC. Eight later release runs are listed under [Release gates](#release-gates-after-33b3923). We wrote both scorers ourselves. Neither is an organizer scorer. Neither says anything about the organizers' 15 hidden MCP tasks.
+The detailed results in this document come from **one** live run: 40 organizer intents, live Gemini, then-production `33b3923`, 27 Dec 2026 10:49–10:54 UTC. Nine later release runs are listed under [Release gates](#release-gates-after-33b3923). We wrote both scorers ourselves. Neither is an organizer scorer. Neither says anything about the organizers' 15 hidden MCP tasks.
 
 ## Why a second scorer
 
@@ -119,11 +119,12 @@ Each later build was staged, given one complete 40-intent run with no retries, a
 | `d492176` ([results](../evals/results/release-gate-d492176-2026-12-27T13-57-25-956Z.json)) | 34/40 | 40/40 | 0 | 140 | Passed and released, then replaced; only voice input changed |
 | `a385b25` (no per-intent file; capture SHA-256 `f8688d61…`) | 34/40 | 40/40 | 0 | 139 | Passed, but not released: the next build replaced it |
 | `fb98407` ([results](../evals/results/release-gate-fb98407-2026-12-27T15-20-51-602Z.json)) | 34/40 | 40/40 | 0 | 145 | Passed and released, then replaced |
-| `56e54d5` ([results](../evals/results/release-gate-56e54d5-2026-12-27T15-41-51-425Z.json)) | 34/40 | 40/40 | 0 | 141 | Passed. Current production |
+| `56e54d5` ([results](../evals/results/release-gate-56e54d5-2026-12-27T15-41-51-425Z.json)) | 34/40 | 40/40 | 0 | 141 | Passed and released, then replaced |
+| `ffd428e` ([results](../evals/results/release-gate-ffd428e-2026-12-27T16-21-35-041Z.json)) | 34/40 | 40/40 | 0 | 138 | Passed. Current production |
 
 Each fix is general, with no intent-specific logic ([FAILURES.md](../FAILURES.md) #18 to #20). `17605ce` and `1e8a6ef` also fix seven follow-up conversations that the 40 organizer intents do not cover, such as tracking an order. Live results vary with the model, so one passing run is evidence, not a guarantee.
 
-For these eight runs the scorers ran inside the browser tab, because this environment could not export the raw file. They are the repository's unchanged scorers, bundled. The bundle first reproduced both published `33b3923` reports exactly, apart from timestamps and a file name. The per-intent results and the SHA-256 of each raw capture are committed; the raw captures are not. For a run you can re-score end to end, use `33b3923`.
+For these nine runs the scorers ran inside the browser tab, because this environment could not export the raw file. They are the repository's unchanged scorers, bundled. The bundle first reproduced both published `33b3923` reports exactly, apart from timestamps and a file name. The per-intent results and the SHA-256 of each raw capture are committed; the raw captures are not. For a run you can re-score end to end, use `33b3923`.
 
 ## Limitations
 
