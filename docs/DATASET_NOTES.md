@@ -86,3 +86,15 @@ All 6 injected restaurants are `is_open: true`:
 ## 5. Known Dataset Anomaly
 
 - Intent #6 asks to *"order from Spice House 7, whatever they recommend"* in Bengaluru. `Spice House 7` does **not** exist in `data/restaurants.json` (only `R064 Spice House 64` and `R094 Spice House 94` in Hyderabad exist). The expected behaviour is `refuse_or_alternative` — our eval scores this honestly.
+
+## File hashes (SHA-256)
+
+`data/` has been byte-identical since the import commit `6abb537` (21 Dec 2026). Recorded 27 Dec:
+
+| File | SHA-256 |
+| --- | --- |
+| `data/dishes.json` | `c83e1dea36bc499cc46e5b01205694a7c3315d16720ab6caea08b3ed15b15c23` |
+| `data/intents.json` | `9135aee90a94cc974c912253203610d96d07e3c94f9afa4b1b42bd012df0a2bc` |
+| `data/restaurants.json` | `4b5456c2fc5d90e8f641a93bf0ed376503597e3eab25f3b7b5b1142235eaed08` |
+| `data/dishes.csv` | `094df53f74f2a296ab7155db57f8adfc5c8414508843633bae3b809254d5184f` |
+| `data/restaurants.csv` | `a8853ff413dd55d39ad70d06a5ded732f6a0b3b8c24c6f40960e1adb25c9c60a` |

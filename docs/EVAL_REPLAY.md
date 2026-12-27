@@ -28,3 +28,9 @@
 - **Provider cooldowns are labelled, not hidden.** If a 429, provider failure or transport error occurs during an intent, the intent is still scored normally and also listed in `replay_coverage.provider_affected` with its result. Failed intents are never retried selectively.
 - **No secrets are stored.** Confirmation ids are stored as `"[redacted]"` (the scorer only checks that one exists), so confirmation semantics are unchanged. The bearer token is never stored. The live state needed for the next turn stays in memory only.
 - **Validated:** the driver against a local mock server, replayed, gives 34/40 with failing IDs 5, 6, 15, 20, 29 and 34, 0 violations and 0.175 clarifications per intent, identical to the direct mock run. It stored 0 secret values. Missing-revision and incomplete/provider-affected files were checked by hand-edited copies.
+
+## Catalog-aware scoring of the same capture (27 Dec)
+
+After `npm run eval -- --replay <capture>`, run `npm run eval:behaviour -- --capture <capture> --strict <that report> [--baseline <older report>]`. It refuses a strict report from a different revision, makes no model or network calls, and writes `evals/results/real-behaviour-<sha7>-<time>.json`. The `33b3923` capture is committed under `evals/results/live-captures/` (confirmation ids redacted, no tokens; SHA-256 `40a5b204c72b40e7aab4a476fed93c933d3debd428cf36a16a8dfa41f2c5d18d`). Method: [EVALUATION_METHODOLOGY.md](EVALUATION_METHODOLOGY.md).
+
+When the CLI cannot reach the deployment, `scripts/browser/catalog-controls-browser.js` runs the six supplemental MCP controls from a tab on it, with the same scenarios and assertions as `scripts/catalog-controls.mjs`.
