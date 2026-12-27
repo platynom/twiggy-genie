@@ -34,8 +34,8 @@ describe('which messages are conversation', () => {
     const intents = JSON.parse(readFileSync('data/intents.json', 'utf8')) as Array<Record<string, string>>;
     expect(intents).toHaveLength(40);
     expect(intents.filter((i) => isConversational(i.prompt ?? i.text))).toEqual([]);
-    expect(buildSystemPrompt(profile)).not.toContain('SMALL TALK');
-    expect(buildSystemPrompt(profile, false, true)).toContain('SMALL TALK');
+    expect(buildSystemPrompt(profile)).not.toContain('THIS TURN IS CONVERSATION');
+    expect(buildSystemPrompt(profile, false, true)).toContain('THIS TURN IS CONVERSATION');
   });
 });
 
@@ -124,4 +124,31 @@ it('a possessive restaurant name is read as a place, ordinary possessives are no
   expect(requestedRestaurant("Okay I'm looking for meghana's Biryani", 'Bengaluru')).toBe("meghana's");
   expect(requestedRestaurant("what's good for today's dinner", 'Bengaluru')).toBeNull();
   expect(requestedRestaurant("my friend's paneer order", 'Bengaluru')).toBeNull();
+});
+
+describe('conversation is the default (owner’s chat, 27 Dec 21:42)', () => {
+  const cold = 'I have cold what is the time of the day and what do you think I should be eating';
+  it.each([cold, 'I have a cold', 'my day was awful', 'it is raining so much here', 'I just finished my exams', 'yaar aaj bahut thak gaya hoon', 'mujhe zukaam hai kya khaun', 'cart mein kuch hai kya abhi?', 'you are very helpful', 'I had a fight with my friend and feel low'])('%s', (m) => {
+    expect(isConversational(m)).toBe(true);
+  });
+  it.each(['paneer butter masala', 'one masala dosa', 'the second one', 'something filling', 'chinese', 'I want prawn curry', "I'll have the dosa", 'get me what you suggested', 'less spicy please', 'no onions', '2', 'spicy', 'for four people', 'the idli, leave the dosa alone', 'ek idli bhi', 'cart mein ek dosa daal do'])('still an order or an answer: %s', (m) => {
+    expect(isConversational(m)).toBe(false);
+  });
+  it('Gemini answers, with the time and without the fixed line', async () => {
+    const answer = 'Sorry to hear that! It is about 9:42 pm, so something warm and light like **Idli Sambar** from Chaat Hub 1 (₹120) would be gentle.';
+    vi.mocked(runLiveLlmStep).mockResolvedValueOnce(search).mockResolvedValue(say(answer));
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok(found));
+    const r = await runAgentTurn({ ...base, userMessage: cold, state: { awaitingClarification: true } });
+    expect(r.reply).toBe(answer);
+    expect(vi.mocked(runLiveLlmStep).mock.calls[0][0].extra?.now).toMatch(/\d{1,2}:\d{2}/);
+    expect(buildSystemPrompt(profile, false, true, { now: 'Sunday 9:42 pm' })).toContain('Current date and time in India: Sunday 9:42 pm');
+    expect(buildSystemPrompt(profile, false, false, { now: 'Sunday 9:42 pm' })).not.toContain('Current date');
+  });
+  it('an order the model keeps searching for is answered in its own words before any fixed sentence', async () => {
+    vi.mocked(runLiveLlmStep).mockResolvedValueOnce(search).mockResolvedValueOnce(search).mockResolvedValueOnce(search).mockResolvedValue(say('Nothing fiery is open near you, but the Paneer Butter Masala has a kick. Shall I add it?'));
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok(found));
+    const r = await runAgentTurn({ ...base, userMessage: 'get me something super fiery', state: {} });
+    expect(r.reply).toContain('has a kick');
+    expect(vi.mocked(runLiveLlmStep).mock.calls.at(-1)?.[0].answerOnly).toBe(true);
+  });
 });
