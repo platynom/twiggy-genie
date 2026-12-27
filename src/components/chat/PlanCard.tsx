@@ -9,6 +9,7 @@
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import type { CartView } from './types';
+import { DishPhoto } from './DishPhoto';
 import { Icon, type IconName } from '../ui/Icon';
 
 type Diet = 'veg' | 'jain' | 'eggetarian' | 'nonveg';
@@ -65,7 +66,7 @@ function ProposalView({ p, label, selected, onSelect }: { p: Proposal; label: st
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <span className="flex items-center gap-1.5">
-            <span className={`flex h-4 w-4 items-center justify-center rounded-full ring-1 ${selected ? 'bg-brand-500 text-[#2a0614] ring-brand-400' : 'ring-white/25'}`} aria-hidden="true">{selected && <Icon name="check" size={10} strokeWidth={3} />}</span>
+            <span className={`flex h-4 w-4 items-center justify-center rounded-full ring-1 ${selected ? 'bg-brand-500 text-(--on-brand) ring-brand-400' : 'ring-white/25'}`} aria-hidden="true">{selected && <Icon name="check" size={10} strokeWidth={3} />}</span>
             <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${badge.cls}`}><Icon name={badge.icon} size={12} />{LABELS[label] ?? label}</span>
           </span>
           <p className="mt-2 truncate font-display text-[15px] font-bold text-fg"><span className="sr-only">{LABELS[label] ?? label}: </span>{p.restaurant_name}</p>
@@ -77,8 +78,9 @@ function ProposalView({ p, label, selected, onSelect }: { p: Proposal; label: st
       </div>
       <ul className="mt-3 space-y-1">
         {p.lines.map((l) => (
-          <li key={l.dish_id} className="flex items-baseline justify-between gap-2 text-[13px]">
-            <span className="min-w-0 text-slate-200"><span className="font-semibold tabular-nums text-brand-300">{l.quantity}×</span> {l.name}{l.dessert_like ? <span className="text-warn"> · dessert-like</span> : null} <span className="text-[11px] text-subtle">({l.dish_id}, ₹{l.unit_price_inr})</span></span>
+          <li key={l.dish_id} className="flex items-center justify-between gap-3 text-[13px]">
+            <DishPhoto name={l.name} className="h-12 w-12 flex-none rounded-xl" />
+            <span className="min-w-0 flex-1 text-slate-200"><span className="font-semibold tabular-nums text-brand-300">{l.quantity}×</span> {l.name}{l.dessert_like ? <span className="text-warn"> · dessert-like</span> : null} <span className="text-[11px] text-subtle">({l.dish_id}, ₹{l.unit_price_inr})</span></span>
             <span className="flex-none tabular-nums text-muted">₹{l.line_total_inr}</span>
           </li>
         ))}

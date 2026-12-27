@@ -37,7 +37,7 @@ export function Wordmark({ className = '' }: { className?: string }) {
 export function GenieAvatar({ size = 32 }: { size?: number }) {
   return (
     <span
-      className="inline-flex flex-none items-center justify-center rounded-xl bg-gradient-to-br from-ink-700 to-ink-800 ring-1 ring-white/10"
+      className="genie-avatar inline-flex flex-none items-center justify-center rounded-xl bg-gradient-to-br from-ink-700 to-ink-800 ring-1 ring-white/10"
       style={{ width: size, height: size }}
       aria-hidden="true"
     >

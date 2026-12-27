@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { transcriptOf, voiceErrorText, withSpeech } from '@/components/chat/voice-text';
+import { endsListening, transcriptOf, voiceErrorText, withSpeech } from '@/components/chat/voice-text';
 
 const heard = (...t: string[]) => t.map((transcript) => [{ transcript }]);
 
@@ -13,6 +13,15 @@ describe('voice input text', () => {
     expect(withSpeech('order ', 'paneer tikka')).toBe('order paneer tikka');
     expect(withSpeech('', 'paneer tikka')).toBe('paneer tikka');
     expect(withSpeech('order', '')).toBe('order');
+  });
+  it('keeps earlier phrases when the browser starts a new session', () => {
+    const kept = withSpeech('', transcriptOf(heard('paneer tikka')));
+    expect(withSpeech(kept, transcriptOf(heard('and two rotis')))).toBe('paneer tikka and two rotis');
+    expect(withSpeech(kept, '')).toBe('paneer tikka');
+  });
+  it('stays on through silence and turns off for real failures', () => {
+    expect(['no-speech', 'aborted'].some(endsListening)).toBe(false);
+    expect(['not-allowed', 'service-not-allowed', 'audio-capture', 'network', undefined].every(endsListening)).toBe(true);
   });
   it('names the cause of each failure and stays silent when the user stopped it', () => {
     expect(voiceErrorText('aborted')).toBeNull();

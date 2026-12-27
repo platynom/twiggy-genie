@@ -6,7 +6,7 @@ const b=await chromium.launch({executablePath:process.env.CHROME_PATH ?? '/usr/b
 const p=await (await b.newContext({viewport:{width:390,height:844}})).newPage();
 const errs=[];p.on('pageerror',e=>errs.push(e.message));
 await p.goto(BASE+'/login');
-await p.evaluate(async bd=>fetch('/api/auth/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(bd)}),{email:`qa-${crypto.randomBytes(4).toString('hex')}@example.test`,password:crypto.randomBytes(12).toString('hex'),name:'Asha',address:'Indiranagar',city:'Bengaluru',lat:12.9716,lng:77.5946,diet:'veg',allergens:[],default_budget:500});
+await p.evaluate(async bd=>fetch('/api/auth/signup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(bd)}),{email:`qa-${crypto.randomBytes(4).toString('hex')}@example.test`,password:crypto.randomBytes(12).toString('hex'),name:'Guest',address:'Indiranagar',city:'Bengaluru',lat:12.9716,lng:77.5946,diet:'veg',allergens:[],default_budget:500});
 await p.goto(BASE+'/chat');const box=p.getByLabel('Message Genie');await box.waitFor();
 await box.fill('a vegetarian dinner under 350');await box.press('Enter');
 await p.getByText('What the assistant saw').first().waitFor({timeout:40000});

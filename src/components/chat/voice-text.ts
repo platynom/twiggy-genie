@@ -15,6 +15,11 @@ export function withSpeech(typed: string, heard: string): string {
   return base && heard ? `${base} ${heard}` : base || heard;
 }
 
+/** Whether an error turns the mic off. Silence and a dropped session do not: listening resumes. */
+export function endsListening(code: string | undefined): boolean {
+  return code !== 'no-speech' && code !== 'aborted';
+}
+
 /** What to tell the user for a SpeechRecognition error code; null when nothing went wrong. */
 export function voiceErrorText(code: string | undefined): string | null {
   switch (code) {
