@@ -5,6 +5,8 @@
  */
 
 import type { AssistantSawStep, PreviewEvidence } from '@/agent/evidence';
+import type { MenuItem } from './DishPhoto';
+import type { Diet } from './diet-switch';
 export type { AssistantSawStep, PreviewEvidence };
 
 export interface TraceEntry {
@@ -36,6 +38,10 @@ export interface ChatMsg {
   assistantSaw?: AssistantSawStep[] | null;
   withheldFlags?: Array<{ id: string; flags: string[] }>;
   meta?: string;
+  /** Offers to change the saved diet; `original` is asked again after a yes. */
+  dietOffer?: { target: Diet; original: string; asked: boolean };
+  /** Dishes the user can order now, shown as tappable tiles. */
+  dishes?: MenuItem[];
 }
 
 import type { BudgetSummary } from '@/domain/spend-limit';

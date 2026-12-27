@@ -79,6 +79,27 @@ export function MovingMenu({ diet, city, menu, onPick }: { diet: string; city: s
   );
 }
 
+/** Dishes the server says can be ordered now; a tap puts that exact dish in the cart and shows a preview. */
+export function DishTiles({ dishes, onDish }: { dishes: MenuItem[]; onDish: (dishId: string, dish: string, restaurant: string) => void }) {
+  return (
+    <ul className="mt-2.5 grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="Dishes you can order now">
+      {dishes.map((d, i) => (
+        <li key={d.dish} className="plate-in" style={{ animationDelay: `${i * 70}ms` }}>
+          <button type="button" onClick={() => onDish(d.dish_id!, d.dish_name!, d.restaurant_name!)}
+            className="group h-full w-full overflow-hidden rounded-2xl bg-ink-900 text-left shadow-[0_10px_20px_-12px_rgba(120,40,0,0.55)] transition hover:-translate-y-0.5">
+            <span className="relative block overflow-hidden">
+              <DishPhoto name={d.dish} className="aspect-[4/3] w-full transition-transform duration-500 group-hover:scale-110" />
+              <span className="absolute bottom-2 right-2 rounded-full bg-marigold px-2.5 py-1 text-sm font-extrabold tabular-nums text-maroon">₹{d.from_inr}</span>
+            </span>
+            <span className="block px-3 pt-2.5 text-sm font-bold leading-snug text-fg">{d.dish_name}</span>
+            <span className="block px-3 pb-2.5 text-xs text-subtle">{d.restaurant_name}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** A pan tossing vegetables: shown only while a request is really in flight. */
 export function Cooking() {
   return (

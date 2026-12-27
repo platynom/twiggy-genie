@@ -26,7 +26,9 @@ import { useCartSync } from '@/components/chat/useCartSync';
 import { useVoice } from '@/components/chat/useVoice';
 import { withSpeech } from '@/components/chat/voice-text';
 import { Composer } from '@/components/chat/Composer';
-import { Confetti } from '@/components/chat/DishPhoto';
+import { Confetti, type MenuItem } from '@/components/chat/DishPhoto';
+import { DIET_NAME, dietAnswer, dietForDish, dietWish, isSpecific, type Diet } from '@/components/chat/diet-switch';
+import { photoFor } from '@/components/chat/dish-photos';
 import { WelcomeState, type ProfileSummary } from '@/components/chat/WelcomeState';
 import { CUISINE_PROMPTS, intentMessage, isCuisine, takePendingIntent, OPEN_PLANNER_EVENT } from '@/lib/pending-intent';
 import { GenieAvatar } from '@/components/brand/Brand';
@@ -232,6 +234,23 @@ export default function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages]);
 
+  // Photos and refreshed suggestions change the feed's height just after a reply. Keep the newest
+  // message in view for a moment, and stop at once when the user scrolls or taps.
+  const followUntil = useRef(0);
+  function follow() { followUntil.current = Date.now() + 2500; }
+  useEffect(() => {
+    const feed = scrollRef.current;
+    if (!feed?.firstElementChild) return;
+    const grown = new ResizeObserver(() => {
+      if (Date.now() < followUntil.current) { feed.scrollTop = feed.scrollHeight; setAtBottom(true); }
+    });
+    grown.observe(feed.firstElementChild);
+    const stop = () => { followUntil.current = 0; };
+    const acts = ['pointerdown', 'wheel', 'touchmove'] as const;
+    acts.forEach((a) => feed.addEventListener(a, stop, { passive: true }));
+    return () => { grown.disconnect(); acts.forEach((a) => feed.removeEventListener(a, stop)); };
+  }, []);
+
   function onFeedScroll() {
     const el = scrollRef.current;
     if (!el) return;
@@ -382,9 +401,79 @@ export default function ChatPage() {
     await refreshSidebars();
   }
 
-  async function sendMessage(text: string) {
+  const pendingDiet = useRef<{ target: Diet; original: string } | null>(null);
+
+  /** Shows the user's words and Genie's reply for a turn the page answers itself. */
+  function localTurn(userText: string, reply: Partial<ChatMsg> & { content: string }) {
+    follow(); setAtBottom(true); setInput(''); voice.cancelVoiceInput(); setAgentState({});
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setMessages((prev) => [...prev, { id: `u-${id}`, role: 'user', content: userText }, { id: `a-${id}`, role: 'assistant', ...reply }]);
+    voice.speakText(reply.content);
+  }
+
+  /** Saves the new diet, says so, then shows dishes that suit it or asks the original request again. */
+  async function changeDiet(target: Diet, userText: string, original: string | null) {
+    const from = profile?.diet as Diet | undefined;
+    pendingDiet.current = null;
+    if (picking.current) return;
+    picking.current = true;
+    let again = false;
+    try {
+      const res = await fetch('/api/profile', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ diet: target }) }).catch(() => null);
+      if (res?.status === 401) { router.push('/login'); return; }
+      if (!res?.ok) { localTurn(userText, { content: `Sorry, I couldn't save that. Your preference is still **${from ? DIET_NAME[from] : 'the same'}**. Please try again.` }); return; }
+      setProfile((p) => (p ? { ...p, diet: target } : p));
+      const saved = `Done! I've changed your preference from **${from ? DIET_NAME[from] : 'your old one'}** to **${DIET_NAME[target]}** and saved it to your profile. Your allergies stay as they were.`;
+      const cartNote = cart?.items.length ? ' Every dish in your cart is checked again before you can order.' : '';
+      again = Boolean(original && isSpecific(original));
+      let dishes: MenuItem[] = [];
+      if (!again) {
+        const menu = await fetch('/api/suggestions').then(async (r) => (r.ok ? ((await r.json()) as { menu?: MenuItem[] }).menu ?? [] : [])).catch(() => [] as MenuItem[]);
+        const open = menu.filter((m) => m.from_inr !== null);
+        const own = open.filter((m) => photoFor(m.dish)?.type === (target === 'nonveg' ? 'nonveg' : target === 'eggetarian' ? 'egg' : 'veg'));
+        dishes = (own.length ? own : open).slice(0, 6);
+      }
+      localTurn(userText, {
+        content: `${saved}${cartNote}${again ? ' Let me look for what you asked.' : dishes.length ? ` Here are some ${DIET_NAME[target].toLowerCase()} dishes you can order now. Tap one to see a preview:` : ' Tell me what you feel like eating.'}`,
+        dishes,
+      });
+    } finally { picking.current = false; }
+    if (again) await sendMessage(original!, true);
+  }
+
+  function answerDiet(offer: { target: Diet; original: string }, yes: boolean, userText?: string) {
+    if (sending) return;
+    if (yes) { void changeDiet(offer.target, userText ?? `Switch to ${DIET_NAME[offer.target]}`, offer.original); return; }
+    pendingDiet.current = null;
+    const now = profile ? DIET_NAME[profile.diet as Diet] : 'the same';
+    localTurn(userText ?? `Stay ${now}`, { content: `No problem, your preference stays **${now}**. What would you like to eat?` });
+  }
+
+  /** True when the message was about the saved diet and has been handled here. */
+  function handledDiet(text: string): boolean {
+    if (!profile) return false;
+    const current = profile.diet as Diet;
+    const pending = pendingDiet.current;
+    pendingDiet.current = null;
+    const answer = pending && dietAnswer(text);
+    if (pending && answer) { answerDiet(pending, answer === 'yes', text); return true; }
+    const wish = dietWish(text, current);
+    if (!wish) return false;
+    if (wish.target === current) { localTurn(text, { content: `Your preference is already **${DIET_NAME[current]}**, so there's nothing to change. What would you like to eat?` }); return true; }
+    if (wish.kind === 'change') { void changeDiet(wish.target, text, null); return true; }
+    pendingDiet.current = { target: wish.target, original: text };
+    localTurn(text, {
+      content: `Your saved preference is **${DIET_NAME[current]}**, so I only show ${DIET_NAME[current].toLowerCase()} food. Would you like me to change it to **${DIET_NAME[wish.target]}**?`,
+      dietOffer: { ...pendingDiet.current, asked: true },
+    });
+    return true;
+  }
+
+  async function sendMessage(text: string, dietSettled = false) {
     const trimmed = text.trim();
     if (!trimmed || sending) return;
+    if (!dietSettled && handledDiet(trimmed)) return;
+    const blockedBy = !dietSettled && profile ? dietForDish(trimmed, profile.diet as Diet) : null;
     voice.cancelVoiceInput();
     lastUserText.current = trimmed;
     setAtBottom(true);
@@ -487,6 +576,7 @@ export default function ChatPage() {
           } else if (payload.type === 'text_delta' && payload.text) {
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: payload.text! } : m)));
           } else if (payload.type === 'done') {
+            if (scrollRef.current && scrollRef.current.scrollHeight - scrollRef.current.scrollTop - scrollRef.current.clientHeight < 160) follow();
             if (payload.state) setAgentState(payload.state);
             if (payload.reply) voice.speakText(payload.reply);
             setMessages((prev) =>
@@ -495,6 +585,7 @@ export default function ChatPage() {
                   ? {
                       ...m,
                       content: payload.reply ?? m.content,
+                      dietOffer: blockedBy ? { target: blockedBy, original: trimmed, asked: false } : undefined,
                       traces: [...collectedTraces],
                       meta: `${payload.provider ?? 'mock'} · ${payload.toolCalls ?? 0} tool(s) · ${payload.latencyMs ?? 0}ms`,
                     }
@@ -607,8 +698,12 @@ export default function ChatPage() {
             onShowRestaurantText={(id) => void loadUntrustedDescription(id)}
             endRef={endRef}
             onRetry={lastUserText.current ? () => void sendMessage(lastUserText.current) : undefined}
+            onDish={(id, dish, restaurant) => void previewDish(id, dish, restaurant)}
+            onDiet={(offer, yes) => answerDiet(offer, yes)}
+            dietName={profile ? DIET_NAME[profile.diet as Diet] ?? '' : ''}
             welcome={
               <WelcomeState
+                key={profile?.diet ?? 'loading'}
                 profile={profile}
                 onPrompt={(t) => void sendMessage(t)}
                 onDish={(id, dish, restaurant) => void previewDish(id, dish, restaurant)}

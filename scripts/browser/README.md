@@ -22,6 +22,7 @@ Set `CHROME_PATH` if Chrome is not at `/usr/bin/google-chrome`, and `APP_BASE_UR
 | `panels.mjs` | "Why this?" and "What the assistant saw" |
 | `planner.mjs` | Meal planner to cart |
 | `moving-menu.mjs` | The chat's moving dishes: an orderable one previews that exact dish, others say why not; three diets and cities |
+| `diet-switch.mjs` | Changing the saved diet from the chat: commands, questions, refusals, and a cart that no longer fits |
 | `home-thali.mjs` | Each of the eight home-page bowls starts its own cuisine request; four screen sizes |
 | `planner-buttons.mjs` | Every planner button puts the planner on screen; laptop and phone |
 | `qa-handoff.mjs` | Core order journey |
