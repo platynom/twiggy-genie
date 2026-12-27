@@ -296,6 +296,21 @@ export default function ChatPage() {
     return error;
   }
 
+  // A tapped dish is an exact choice, so the model is not asked to find it again: the guarded cart
+  // route adds it, and Genie shows the usual preview. Nothing is ordered without a confirmation.
+  const picking = useRef(false);
+  async function previewDish(dishId: string, dish: string, restaurant: string) {
+    if (sending || picking.current) return;
+    picking.current = true;
+    try {
+      const inCart = cart?.items.find((i) => i.dish_id === dishId)?.quantity;
+      const error = inCart ? null : await setCartQuantity(dishId, 1);
+      if (error) { addStatus(`Could not add ${dish}. ${error}`); return; }
+      addStatus(`${dish} from ${restaurant} is in your cart.`);
+      await sendMessage('Preview my order');
+    } finally { picking.current = false; }
+  }
+
   // Removes only the stated order limit; a meal-plan or group budget keeps applying.
   async function removeOrderLimit() {
     const res = await fetch('/api/cart/limit', { method: 'DELETE' }).catch(() => null);
@@ -596,6 +611,7 @@ export default function ChatPage() {
               <WelcomeState
                 profile={profile}
                 onPrompt={(t) => void sendMessage(t)}
+                onDish={(id, dish, restaurant) => void previewDish(id, dish, restaurant)}
                 usualLabel={usual && usual.is_open ? `Order my usual from ${usual.restaurant_name}` : null}
                 onUsual={() => void sendMessage('Order my usual')}
               />

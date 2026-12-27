@@ -1,4 +1,4 @@
-// The chat's moving dishes: available ones open in the chat without touching the cart; others say why not.
+// The chat's moving dishes: an available one opens in the chat as a preview of that exact dish; others say why not.
 // How to run: scripts/browser/README.md
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -13,17 +13,17 @@ for (const [diet, city, viewport] of [['veg', 'Pune', { width: 1366, height: 768
   await page.goto(`${BASE}/login`);
   await page.evaluate(async ({ tag, pw, diet, city }) => {
     const s = await fetch('/api/auth/signup', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: `mm-${tag}@example.test`, password: pw, name: 'Priyanka', address: city, city, lat: null, lng: null, diet, allergens: ['peanut'] }) });
+      body: JSON.stringify({ email: `mm-${tag}@example.test`, password: pw, name: 'Priyanka', address: city, city, lat: 18.52, lng: 73.86, diet, allergens: ['peanut'] }) });
     if (!s.ok) throw new Error(`signup ${s.status} ${await s.text()}`);
   }, { tag: crypto.randomBytes(4).toString('hex'), pw: crypto.randomBytes(12).toString('hex'), diet, city });
   await page.goto(`${BASE}/chat`);
   const menu = page.getByRole('group', { name: 'Pick a dish to ask about' });
   await menu.waitFor({ timeout: 20000 });
-  assert.match(await page.getByRole('heading', { level: 2 }).first().innerText(), /Priyanka/, 'greets the account name');
+  await page.getByRole('heading', { name: /^Hi Priyanka,/ }).waitFor(); // the signed-in account's own name
   const { menu: api } = await page.evaluate(async () => (await fetch('/api/suggestions')).json());
   const tiles = await menu.getByRole('button').evaluateAll((all) => all.map((b) => ({ label: b.getAttribute('aria-label'), off: b.getAttribute('aria-disabled') === 'true' })));
   for (const t of tiles) {
-    const name = t.label.split(/, from|: /)[0]; const m = api.find((x) => x.dish === name);
+    const name = t.label.split(/, ₹|: /)[0]; const m = api.find((x) => x.dish === name);
     assert.equal(!t.off, Boolean(m && m.from_inr !== null), `${city}: ${t.label}`);
     if (diet !== 'nonveg') assert.ok(!/Chicken|Prawn|Fish|Crab|Egg|Mutton|Rogan/.test(name), `${diet} user sees ${name}`);
   }
@@ -34,18 +34,21 @@ for (const [diet, city, viewport] of [['veg', 'Pune', { width: 1366, height: 768
     await b.focus(); await page.waitForTimeout(500);
     assert.equal(await b.locator('span').last().evaluate((s) => getComputedStyle(s).opacity), '1', 'the reason is shown');
     await b.evaluate((x) => x.click()); await page.waitForTimeout(400);
-    assert.equal(await page.getByText(/^Show me .* options$/).count(), 0, 'an unavailable dish sends nothing');
+    assert.equal(await page.getByText('Preview my order').count(), 0, 'an unavailable dish sends nothing');
   }
-  const on = tiles.find((t) => !t.off); const name = on.label.split(', from')[0];
+  const on = tiles.find((t) => !t.off); const name = on.label.split(', ₹')[0]; const want = api.find((x) => x.dish === name);
   await menu.getByRole('button', { name: on.label, exact: true }).evaluate((x) => x.click());
-  await page.getByText(`Show me ${name} options`).waitFor();
+  await page.getByText(`${want.dish_name} from ${want.restaurant_name} is in your cart.`).waitFor();
+  await page.getByRole('button', { name: `Confirm order · ₹${want.from_inr}` }).waitFor({ timeout: 30000 });
   await page.waitForFunction(() => !document.querySelector('.cooking'), null, { timeout: 30000 });
   await page.waitForTimeout(500);
-  assert.equal((await page.evaluate(async () => (await fetch('/api/cart')).json())).items.length, 0, 'asking to see a dish leaves the cart alone');
+  const cart = await page.evaluate(async () => (await fetch('/api/cart')).json());
+  assert.deepEqual(cart.items.map((i) => [i.dish_name, i.quantity, i.unit_price_inr]), [[want.dish_name, 1, want.from_inr]], 'exactly the dish shown, once');
+  assert.equal((await page.evaluate(async () => (await fetch('/api/orders')).json())).orders.length, 0, 'nothing is ordered without a yes');
   if (process.env.SHOT) await page.screenshot({ path: `/tmp/s4-${city}.png` });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
   assert.deepEqual(errors, []);
-  console.log(`[OK] ${diet} in ${city}: ${tiles.filter((t) => !t.off).length} dishes can be ordered, ${tiles.filter((t) => t.off).length} say why not (${off?.label ?? 'none'}); "${name}" opened in the chat`);
+  console.log(`[OK] ${diet} in ${city}: ${tiles.filter((t) => !t.off).length} dishes can be ordered, ${tiles.filter((t) => t.off).length} say why not (${off?.label ?? 'none'}); "${want.dish_name}" previewed at ₹${want.from_inr}`);
 }
 await browser.close();
 console.log('Browser moving menu: PASS');

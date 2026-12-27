@@ -42,6 +42,10 @@ export interface MenuAvailability {
   dish: string;
   /** Lowest price among dishes this user can order right now; null when there are none. */
   from_inr: number | null;
+  /** The dish and restaurant that price belongs to. */
+  dish_id: string | null;
+  dish_name: string | null;
+  restaurant_name: string | null;
   /** Why it cannot be ordered: closed or sold out everywhere, or blocked by the user's own profile. */
   reason: 'closed_or_sold_out' | 'not_for_profile' | null;
 }
@@ -139,7 +143,7 @@ export async function getTimeOfDaySuggestions(
 
   for (const d of dishRows) {
     const kind = sanitizeDisplayName(d.name).clean_name.replace(/\s*\(.*$/, '');
-    const entry: MenuAvailability = menu.get(kind) ?? { dish: kind, from_inr: null, reason: 'closed_or_sold_out' };
+    const entry: MenuAvailability = menu.get(kind) ?? { dish: kind, from_inr: null, dish_id: null, dish_name: null, restaurant_name: null, reason: 'closed_or_sold_out' };
     menu.set(kind, entry);
     if (!d.isAvailable || !restMap.has(d.restaurantId)) continue;
     const compliance = checkDishCompliance(
@@ -156,11 +160,12 @@ export async function getTimeOfDaySuggestions(
       if (entry.from_inr === null) entry.reason = 'not_for_profile';
       continue;
     }
-    entry.from_inr = Math.min(entry.from_inr ?? d.priceInr, d.priceInr);
-    entry.reason = null;
 
     const r = restMap.get(d.restaurantId);
     if (!r) continue;
+    if (entry.from_inr === null || d.priceInr < entry.from_inr) {
+      Object.assign(entry, { from_inr: d.priceInr, dish_id: d.id, dish_name: sanitizeDisplayName(d.name).clean_name, restaurant_name: sanitizeDisplayName(r.name).clean_name, reason: null });
+    }
 
     const haystack = `${d.name} ${d.category} ${d.tags.join(' ')}`.toLowerCase();
     let score = r.rating;

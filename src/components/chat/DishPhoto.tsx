@@ -34,14 +34,14 @@ export function ReplyDishes({ text }: { text: string }) {
   );
 }
 
-export interface MenuItem { dish: string; from_inr: number | null; reason: 'closed_or_sold_out' | 'not_for_profile' | null }
+export interface MenuItem { dish: string; from_inr: number | null; dish_id: string | null; dish_name: string | null; restaurant_name: string | null; reason: 'closed_or_sold_out' | 'not_for_profile' | null }
 
 /**
  * Two rows of dishes sliding past, checked by the server against this user's city, diet and allergies.
  * A dish that can be ordered now shows its lowest price and opens in the chat; any other is dimmed and
  * says why. Dishes outside the profile's diet are left out.
  */
-export function MovingMenu({ diet, city, menu, onPick }: { diet: string; city: string; menu: MenuItem[]; onPick: (dish: string) => void }) {
+export function MovingMenu({ diet, city, menu, onPick }: { diet: string; city: string; menu: MenuItem[]; onPick: (item: MenuItem) => void }) {
   const status = new Map(menu.map((m) => [m.dish.toLowerCase(), m]));
   const note = (dish: string) => {
     const s = status.get(dish.toLowerCase());
@@ -59,14 +59,15 @@ export function MovingMenu({ diet, city, menu, onPick }: { diet: string; city: s
         <div key={r} className="flex w-max gap-3" style={{ animationDuration: `${row.length * 5}s`, animationDirection: r ? 'reverse' : 'normal' }}>
           {[...row, ...row].map((p, i) => {
             const why = note(p.dish);
-            const price = status.get(p.dish.toLowerCase())?.from_inr;
+            const item = status.get(p.dish.toLowerCase());
+            const price = item?.from_inr;
             return (
-              <button key={i} type="button" onClick={() => { if (!why) onPick(p.dish); }} aria-disabled={why ? true : undefined}
-                aria-label={why ? `${p.dish}: ${why}` : `${p.dish}, from ₹${price}`} title={why ? `${p.dish}: ${why}` : `See ${p.dish} options`}
+              <button key={i} type="button" onClick={() => { if (!why && item) onPick(item); }} aria-disabled={why ? true : undefined}
+                aria-label={why ? `${p.dish}: ${why}` : `${p.dish}, ₹${price} at ${item?.restaurant_name}`} title={why ? `${p.dish}: ${why}` : `${item?.dish_name} at ${item?.restaurant_name}, ₹${price}`}
                 aria-hidden={i >= row.length || undefined} tabIndex={i >= row.length ? -1 : 0}
                 className={`group relative h-28 w-28 flex-none overflow-hidden rounded-3xl sm:h-32 sm:w-32 ${why ? 'cursor-not-allowed' : ''}`}>
                 <DishPhoto name={p.dish} className={`h-full w-full transition duration-500 ${why ? 'opacity-55 grayscale' : 'group-hover:scale-110'}`} />
-                {price ? <span className="absolute right-2 top-2 rounded-full bg-marigold px-2 py-0.5 text-xs font-extrabold tabular-nums text-maroon">₹{price}+</span> : null}
+                {price ? <span className="absolute right-2 top-2 rounded-full bg-marigold px-2 py-0.5 text-xs font-extrabold tabular-nums text-maroon">₹{price}</span> : null}
                 <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-maroon/95 to-transparent px-2.5 pb-2 pt-7 text-left text-[13px] font-bold leading-tight text-[#fff8f1]">{p.dish}</span>
                 {why && <span className="absolute inset-0 flex items-center justify-center bg-maroon/90 p-3 text-center text-[13px] font-semibold leading-snug text-[#fff8f1] opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100">{why}</span>}
               </button>

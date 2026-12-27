@@ -15,9 +15,11 @@ import { Icon } from '../ui/Icon';
 export interface ProfileSummary { name: string; diet: string; city: string; default_budget: number; allergens: string[] }
 interface Suggestion { dish_id: string; dish_name: string; restaurant_name: string; price_inr: number; eta_minutes: number }
 
-export function WelcomeState({ profile, onPrompt, usualLabel, onUsual }: {
+export function WelcomeState({ profile, onPrompt, onDish, usualLabel, onUsual }: {
   profile: ProfileSummary | null;
   onPrompt: (text: string) => void;
+  /** Puts exactly this dish in the cart and asks Genie for the preview. */
+  onDish: (dishId: string, dish: string, restaurant: string) => void;
   usualLabel: string | null;
   onUsual: () => void;
 }) {
@@ -51,7 +53,7 @@ export function WelcomeState({ profile, onPrompt, usualLabel, onUsual }: {
 
       {/* The height is held while the server checks what can be ordered, so nothing jumps. */}
       <div className="mt-6 min-h-[15.5rem] sm:min-h-[17.5rem]">
-        {profile && slot && slot.menu.length > 0 && <MovingMenu diet={profile.diet} city={profile.city} menu={slot.menu} onPick={(d) => onPrompt(`Show me ${d} options`)} />}
+        {profile && slot && slot.menu.length > 0 && <MovingMenu diet={profile.diet} city={profile.city} menu={slot.menu} onPick={(d) => onDish(d.dish_id!, d.dish_name!, d.restaurant_name!)} />}
       </div>
 
       {slot && slot.items.length > 0 && (
@@ -59,7 +61,7 @@ export function WelcomeState({ profile, onPrompt, usualLabel, onUsual }: {
           <h3 className="show text-2xl text-ok sm:text-3xl">{slot.label} picks for you</h3>
           <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 max-sm:[&>:nth-child(3)]:col-span-2">
             {slot.items.map((s) => (
-              <button key={s.dish_id} type="button" onClick={() => onPrompt(`I'd like ${s.dish_name} from ${s.restaurant_name}`)}
+              <button key={s.dish_id} type="button" onClick={() => onDish(s.dish_id, s.dish_name, s.restaurant_name)}
                 className="surface group overflow-hidden text-left transition duration-300 hover:-translate-y-1 hover:shadow-lift">
                 <span className="relative block overflow-hidden">
                   <DishPhoto name={s.dish_name} className="aspect-[5/4] w-full transition-transform duration-700 group-hover:scale-110" />
