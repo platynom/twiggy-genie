@@ -5,7 +5,7 @@
  */
 
 import {
-  ALLERGEN_LOOKUP_FALLBACK, ALLERGEN_NOT_FOUND, alternativeOffer, CAPABILITIES_REPLY, cartItems, cartReply, type CartSummary, checkRequestedTarget, dietConflict, findObservedDish, isAllergenAnswer, isAllergenQuestion, isCapabilityQuestion,
+  ALLERGEN_LOOKUP_FALLBACK, ALLERGEN_NOT_FOUND, alternativeOffer, CAPABILITIES_REPLY, cartItems, cartReply, cartStatusReply, type CartSummary, checkRequestedTarget, dietConflict, findObservedDish, isAllergenAnswer, isAllergenQuestion, isCapabilityQuestion,
   isGenericReask, isVagueFoodRequest, orderStatusReply, VAGUE_REQUEST_QUESTION,
 } from './request-guards';
 import { isConversational, namesAnOption, optionsReply, unsupportedAmounts } from './conversation';
@@ -467,6 +467,14 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             const changed = traces.some((t) => t.tool === 'add_to_cart' && !t.isError) ? cartReply(lastCart) : null;
             if (changed) {
               finalReply = changed;
+              opts.onEvent?.({ type: 'text_delta', text: finalReply });
+              break;
+            }
+            // Only the cart was read: say what is in it instead of "I couldn't complete that".
+            const status = traces.length && traces.every((t) => t.tool === 'view_cart') ? cartStatusReply(lastCart) : null;
+            if (status) {
+              state.awaitingClarification = false;
+              finalReply = status;
               opts.onEvent?.({ type: 'text_delta', text: finalReply });
               break;
             }

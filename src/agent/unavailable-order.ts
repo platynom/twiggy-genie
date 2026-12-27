@@ -3,7 +3,7 @@
  *       the user tried to order, and picks at most one verified alternative to offer.
  * Why: The model's own end-of-search text named dishes no tool had returned. Here every dish, price
  *      and restaurant comes from a tool result, and eligibility is the server's verdict.
- * Limits: at most one extra search plus one view_cart, both read-only and traced by the caller.
+ * Limits: at most two extra searches plus one view_cart, all read-only and traced by the caller.
  *         Returns null (the model's reply stands) for browsing, edits, and any request it did match.
  * Called by: src/agent/loop.ts, tests/agent/unavailable-order.test.ts.
  */
@@ -189,13 +189,13 @@ export async function resolveUnavailableOrder(input: UnavailableOrderInput): Pro
     : undefined;
   const score = (e: Entry) => wanted.reduce((sum, t) =>
     sum + (hasFoodWord(e.words, t) ? (t === head ? 3 : 2) : hasFoodWord(e.cuisine, t) ? 1 : 0), 0);
-  const rankCandidates = () => {
+  const rankCandidates = (anyDish = false) => {
     return entries.filter((e) => e.dish.eligible && e.dish.price_inr !== null && Boolean(e.venue.id) && avoided(e) &&
       e.venue.is_open === true && inCity(e) && e.dish.price_inr > 0 &&
       (cap === null || cost(e) <= cap) &&
       (maxEta === undefined || (e.row.eta_minutes !== undefined && e.row.eta_minutes <= maxEta)) &&
-      spiceOk(e.row.spice_level) && (!vegOnly || e.row.veg_type === 'veg') && (!jain || e.row.is_jain === true) &&
-      (!head || hasFoodWord(e.words, head) || hasFoodWord(e.cuisine, head) || (ingredient && hasFoodWord(e.words, ingredient))))
+      (anyDish || spiceOk(e.row.spice_level)) && (!vegOnly || e.row.veg_type === 'veg') && (!jain || e.row.is_jain === true) &&
+      (anyDish || !head || hasFoodWord(e.words, head) || hasFoodWord(e.cuisine, head) || (ingredient && hasFoodWord(e.words, ingredient))))
       .sort((a, b) => Number(isRequested(b)) - Number(isRequested(a)) || score(b) - score(a) ||
         Number(cost(b) <= profile.defaultBudget) - Number(cost(a) <= profile.defaultBudget) ||
         (b.row.rating ?? 0) - (a.row.rating ?? 0) || cost(a) - cost(b) || a.dish.id.localeCompare(b.dish.id));
@@ -263,6 +263,25 @@ export async function resolveUnavailableOrder(input: UnavailableOrderInput): Pro
       reply, asks: true,
       pendingAlternative: { dishId: choice.dish.id, quantity, total: cost(choice), filters: {}, jain },
     };
+  }
+  // Nothing close exists: name what IS open within the same limits, so the reply is not a dead end.
+  if (canOffer && !cityIsEmpty && !cartNote) {
+    const found = await read('search_restaurants', {
+      ...(cap !== null ? { max_price: Math.floor(cap / quantity) } : {}),
+      ...(maxEta !== undefined ? { max_eta_minutes: maxEta } : {}),
+      ...(vegOnly ? { veg_only: true } : {}),
+    });
+    if (found && !found.isError) entries = observedEntries(traces, conflictWords);
+    const venues = new Set<string>();
+    const open = rankCandidates(true).filter((e) => e.venue.name && !venues.has(e.venue.name) && venues.add(e.venue.name)).slice(0, 3);
+    if (open.length) {
+      const noDish = place && !placeSeen && asked ? ` I couldn't find any ${asked} there that fits your profile either.` : '';
+      const list = open.map((e) => `• **${e.dish.name}** from ${e.venue.name}: ₹${e.dish.price_inr}${e.row.eta_minutes ? `, about ${e.row.eta_minutes} min` : ''}`).join('\n');
+      return {
+        reply: `${lead}${noDish} Your cart is unchanged. These are open now and fit your limits:\n${list}${input.canAsk ? '\nWhich of these sounds good, or what else should I look for?' : ''}`,
+        asks: input.canAsk,
+      };
+    }
   }
   const statement = `${lead}${cartNote || ` I don't have a verified alternative to suggest in ${profile.city}.`} Your cart is unchanged.`;
   return input.canAsk

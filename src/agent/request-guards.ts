@@ -114,7 +114,7 @@ const NOT_A_TARGET = new Set([
   'filling', 'per', 'total', 'each', 'ke', 'andar', 'tak', 'wala', 'wali', 'chalega', 'dikhao', 'sirf', 'nahi', 'mat',
   'plan', 'menu', 'preview', 'checkout', 'confirm', 'surprise', 'choose', 'pick', 'decide', 'fine', 'okay', 'ok', 'whatever', 'they',
   'them', 'recommend', 'recommended', 'recommendation', 'suggest', 'suggestion', 'office', 'party', 'team', 'family', 'friends', 'home',
-  'work', 'kids', 'guests', 'everyone', 'us', 'we', 'our', 'option', 'options', 'kind', 'type', 'style', 'version', 'please', 'thanks',
+  'work', 'sweet', 'sweets', 'kids', 'guests', 'everyone', 'us', 'we', 'our', 'option', 'options', 'kind', 'type', 'style', 'version', 'please', 'thanks',
 ]);
 const NEGATORS = new Set(['no', 'without', 'avoid', 'except', 'nahi', 'not']);
 const singular = (t: string) => (t.length > 4 && t.endsWith('es') && /(?:ches|shes|xes)$/.test(t) ? t.slice(0, -2) : t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t);
@@ -277,6 +277,13 @@ export function orderStatusReply(isError: boolean, data: unknown): string {
 
 export interface CartSummary { restaurant_name?: string | null; total_inr?: number; items?: Array<{ dish_name: string; quantity: number }> }
 export const cartItems = (cart: CartSummary): string => (cart.items ?? []).map((i) => `${i.quantity}× ${i.dish_name}`).join(', ');
+/** What the cart holds when nothing was changed ("what is in my cart?"). */
+export function cartStatusReply(data: unknown): string | null {
+  const cart = data as CartSummary | null | undefined;
+  if (!cart?.items) return null;
+  if (!cart.items.length) return 'Your cart is empty right now, and nothing has been ordered from it. Tell me what you feel like eating and I will find it.';
+  return `Your cart has ${cartItems(cart)}${cart.restaurant_name ? ` from ${cart.restaurant_name}` : ''}${cart.total_inr !== undefined ? `, ₹${cart.total_inr} in total` : ''}. It has not been ordered. You can change or remove items, or say "preview order" to check out.`;
+}
 /** What the cart holds after a change, or null when there is nothing to report. */
 export function cartReply(data: unknown): string | null {
   const cart = data as CartSummary | null | undefined;

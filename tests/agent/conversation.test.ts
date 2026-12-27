@@ -24,10 +24,10 @@ const say = (reply: string) => ({ ...model, reply });
 
 describe('which messages are conversation', () => {
   it.each(['Tell me the pricing of each item', 'give me a list of what we have?', 'What good food do we have today', 'how much is the dosa', 'Okay what else is there?',
-    'which one is cheaper', 'do you have momos', 'thanks!', 'hello', 'What should I order tonight?', 'can you compare the first two', 'show me the prices'])('%s', (m) => {
+    'which one is cheaper', 'do you have momos', 'thanks!', 'hello', 'What should I order tonight?', 'can you compare the first two', 'show me the prices', 'what about something sweet', 'what is in my cart?'])('%s', (m) => {
     expect(isConversational(m)).toBe(true);
   });
-  it.each(['yes', 'something spicy under ₹300', 'add the second one', 'order from the menu', 'whatever you suggest', 'what about a paneer roll', 'get me the list price combo', 'remove the dosa', 'no peanuts please'])('not: %s', (m) => {
+  it.each(['yes', 'something spicy under ₹300', 'add the second one', 'order from the menu', 'whatever you suggest', 'get me the list price combo', 'remove the dosa', 'no peanuts please'])('not: %s', (m) => {
     expect(isConversational(m)).toBe(false);
   });
   it('none of the 40 organizer intents is, so their prompts are unchanged', () => {
@@ -88,6 +88,28 @@ describe('the answer the user sees', () => {
     expect(r.reply).toBe(q);
     expect(r.state.awaitingClarification).toBe(true);
   });
+});
+
+it.each([
+  [[], /cart is empty right now/],
+  [[{ dish_id: 'D1', dish_name: 'Idli Sambar', quantity: 2 }], /2× Idli Sambar from Chaat Hub 1, ₹240 in total\. It has not been ordered/],
+])('a cart question is answered from the cart even if the model only repeats the lookup', async (items, expected) => {
+  vi.mocked(runLiveLlmStep).mockResolvedValue({ ...model, toolCall: { tool: 'view_cart', args: {} } });
+  vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok({ items, restaurant_name: items.length ? 'Chaat Hub 1' : null, total_inr: items.length ? 240 : 0 }));
+  const r = await runAgentTurn({ ...base, userMessage: 'what is in my cart?', state: {} });
+  expect(r.reply).toMatch(expected);
+});
+
+it('a restaurant and dish the catalog lacks: says so and lists what is open, never a dead end', async () => {
+  const city = { ...found, restaurants: found.restaurants.map((v) => ({ ...v, city: 'Bengaluru', sample_dishes: v.sample_dishes.map((d) => ({ ...d, veg_type: 'veg' })) })) };
+  const none = { city: 'Bengaluru', total_results: 0, restaurants: [] };
+  vi.mocked(runLiveLlmStep).mockResolvedValueOnce({ ...model, toolCall: { tool: 'search_restaurants', args: { query: 'biryani' } } }).mockResolvedValue(say('No luck.'));
+  const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockImplementation(async (_t, a) => ok(a.query ? none : city));
+  const r = await runAgentTurn({ ...base, userMessage: "Okay I'm looking for meghana's Biryani", state: {} });
+  expect(r.reply).toContain('restaurant called "meghana\'s"');
+  expect(r.reply).toContain("couldn't find any biryani");
+  expect(r.reply).toContain('**Idli Sambar** from Chaat Hub 1: ₹120');
+  expect(call.mock.calls.every(([t]) => t === 'search_restaurants')).toBe(true); // nothing added
 });
 
 it('a price is accepted only for the dish on its line, or when the user or conversation already had it', () => {

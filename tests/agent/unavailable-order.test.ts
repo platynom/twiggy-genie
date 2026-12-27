@@ -93,7 +93,9 @@ describe('an order that cannot be matched ends with verified facts only', () => 
     const hub = search('Pune', venue('R070', 'Biryani Hub 70', 'Pune', ['Street Food'], [sample('D0080', 'Pav Bhaji', 120)]));
     const { r } = await turn({ message: 'biryani please', profile: veg, first: hub, extra: hub, args: { query: 'biryani' }, reply: 'Biryani Hub 70 has great biryani!' });
     expect(r.reply).toMatch(/^I couldn't find "biryani"/);
-    expect(r.reply).not.toContain('Pav Bhaji');
+    // It may appear only in the plain list of what is open, never as a match, alternative or offer.
+    expect(r.reply.split('These are open now and fit your limits:')[0]).not.toContain('Pav Bhaji');
+    expect(r.reply).not.toMatch(/closest|instead|great biryani/i);
     expect(r.state.pendingAlternative).toBeUndefined();
   });
 
@@ -112,7 +114,8 @@ describe('an order that cannot be matched ends with verified facts only', () => 
       venue('R3', 'C 3', 'Pune', ['Biryani'], [sample('D3', 'Veg Biryani', 200)]));
     const { r, tools } = await turn({ message: 'paneer biryani under 150', profile: veg, first: search('Pune'), extra, reply: 'Nope.' });
     expect(r.state.pendingAlternative).toBeUndefined();
-    expect(tools).toEqual(['search_restaurants', 'search_restaurants']);
+    expect(tools).toEqual(['search_restaurants', 'search_restaurants', 'search_restaurants']);
+    expect(r.reply).not.toContain('Veg Biryani'); // not in the list of open dishes either
   });
 
   it('an allergy stated only in the message is respected; an unreadable restriction stops any offer', async () => {
