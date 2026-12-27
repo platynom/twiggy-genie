@@ -80,7 +80,8 @@ const hasDairy = (d) => !Array.isArray(d.allergens) || d.allergens.includes('dai
   const r = await a.say('Plan dinner for 4 people, no seafood');
   check(!r.proposal, '"no seafood": no actionable plan offered');
   check(/can't check "seafood"/.test(r.reply) && /\?/.test(r.reply), '"no seafood": explains the limit and asks', r.reply.slice(0, 120));
-  check(!(await a.page.getByText(/Crab Masala/).count()), '"no seafood": Crab Masala is not shown');
+  // The opening menu above the conversation lists every dish for sale; the reply and plan must not.
+  check(!/Crab Masala/.test(r.reply) && !(await a.page.getByRole('region', { name: 'Plan a meal' }).getByText(/Crab Masala/).count()), '"no seafood": Crab Masala is not in the reply or the plan');
   check(r.form?.prefill?.cuisine !== 'seafood', '"no seafood": not a seafood cuisine request');
   await a.close();
 }
