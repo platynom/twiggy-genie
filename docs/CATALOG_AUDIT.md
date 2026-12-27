@@ -36,3 +36,16 @@ node scripts/catalog-controls.mjs http://localhost:3000
 | Delhi, D2158 | ₹100 gulab jamun for the same restrictions. |
 
 These are separate tool-level examples using available items. They do not establish a Gemini pass on any of the six original requests or predict the hidden tests.
+
+### Live run on 474d1b2
+
+All six missing-preview requests used only search and cart reads. Four offered a verified substitute pending consent. For the two dessert requests, Genie kept the ₹150 limit and tree-nut restriction and asked what to change.
+
+| Intent | Observed offer, before consent |
+| --- | --- |
+| 5 | 10 × Chilli Paneer (Regular), D0869, Pune, ₹3,410. This exceeds the saved ₹400 budget preference. A typed spending cap is a hard limit. |
+| 6 | Fruit Custard, D1354, Bengaluru, ₹100, clearly identified as a different restaurant. |
+| 15 | 2 × Chicken Kathi Roll (Combo), D2314, Delhi, ₹230. |
+| 29 | 2 × Chicken Kathi Roll, D1301, Pune, ₹272. |
+
+In a separate live consent check, an egg-allergic profile received an offer for D2989, Schezwan Fried Rice (Combo), ₹184. The menu listed soy. One acceptance added it and showed the preview. Another confirmation placed the simulated order. In a separate session declining made no cart change. These checks are outside the 40 scored requests.

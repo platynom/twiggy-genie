@@ -15,6 +15,7 @@ Next: OAuth for public connectors, a shared rate limiter across server instances
 | Historical LIVE baseline (21 Dec) | 38/40 | 16/16 | 0 reported; **2 under scorer v2** (intents 1 and 28 over budget) |
 | LIVE on production `cf657f2` (27 Dec, independent run via `/api/chat`, paced retry after 429s) | 30/40 | not re-run | 0 observed |
 | LIVE on `ff90707` (27 Dec, [scored report](evals/results/real-replay-ff90707-2026-12-27T09-39-16-353Z.json)) | 34/40 (85%) | not re-run | 0 observed |
+| LIVE on `474d1b2` (verified alternatives, [scored report](evals/results/real-replay-474d1b2-2026-12-27T10-17-58-097Z.json)) | 34/40 (85%) | [6 supplemental MCP controls](docs/CATALOG_AUDIT.md), separate from the external suite | 0 observed |
 | Current MOCK (27 Dec candidate, scorer v2; not a model benchmark) | 34/40 | 16/16 | 0 in both suites |
 
 The historical scorer could accept missing orders. The stricter run counted six unavailable catalog requests as failures, with 17 previews and five completed orders. The other scenarios include refusals and clarifications. The [README](README.md#eval-results) links the results. The [deployment checklist](DEPLOY_CHECKLIST.md) describes the live refresh.
