@@ -22,7 +22,49 @@ import { checkDishCompliance } from '../src/domain/guards';
 const BASE_URL = process.env.APP_BASE_URL ?? 'http://localhost:3000';
 const LIVE_PACING_MS = Number(process.env.EVAL_LIVE_PACING_MS ?? 1200);
 
+// --replay <file>: score turns captured from a deployed /api/chat (scripts/browser/live-chat-driver.js)
+// with exactly the scoring below. Only the transport differs; see docs/EVAL_REPLAY.md.
+const REPLAY_PATH = getArgValue(process.argv.slice(2), '--replay');
+interface ReplayTurn { message: string; done?: ReplayDone; httpStatus?: number; error?: string }
+interface ReplayDone {
+  reply: string; provider: string; model: string; inputTokens?: number; outputTokens?: number; latencyMs?: number;
+  state: AgentSessionState; traces: ToolTraceEntry[];
+  modelUsage?: Array<{ provider: string; model: string; attempts: number; successes: number; rejected429: number; otherFailures: number; retries: number; fallbackAttempts: number; inputTokens: number; outputTokens: number }>;
+}
+interface ReplayFile { meta: Record<string, unknown>; intents: Record<string, { turns: ReplayTurn[] }> }
+const REPLAY: ReplayFile | null = REPLAY_PATH ? JSON.parse(fs.readFileSync(REPLAY_PATH, 'utf8')) : null;
+const replayUsage = new Map<string, NonNullable<ReplayDone['modelUsage']>[number]>();
+
+/** Rebuilds the fields the scorer reads from one captured turn's structured `done` event. */
+function replayTurn(intentId: string, msg: string): Awaited<ReturnType<typeof runAgentTurn>> {
+  const turns = REPLAY!.intents[intentId]?.turns ?? [];
+  const turn = turns.shift();
+  if (!turn) throw new Error(`replay: no captured turn for intent ${intentId} (message "${msg}")`);
+  if (turn.message !== msg) throw new Error(`replay: intent ${intentId} expected "${msg}", captured "${turn.message}"`);
+  if (!turn.done) throw new Error(`replay: intent ${intentId} turn "${msg}" has no done event (${turn.error ?? turn.httpStatus})`);
+  const d = turn.done;
+  const ok = (tool: string) => [...d.traces].reverse().find((t) => t.tool === tool && !t.isError)?.result;
+  for (const lane of d.modelUsage ?? []) {
+    const key = `${lane.provider}:${lane.model}`;
+    const acc = replayUsage.get(key) ?? { ...lane, attempts: 0, successes: 0, rejected429: 0, otherFailures: 0, retries: 0, fallbackAttempts: 0, inputTokens: 0, outputTokens: 0 };
+    for (const k of ['attempts', 'successes', 'rejected429', 'otherFailures', 'retries', 'fallbackAttempts', 'inputTokens', 'outputTokens'] as const) acc[k] += lane[k] ?? 0;
+    replayUsage.set(key, acc);
+  }
+  return {
+    reply: d.reply, provider: d.provider, model: d.model, traces: d.traces, toolCalls: d.traces.length,
+    // Structured state, not a "?" heuristic: the loop sets awaitingClarification exactly when it asks.
+    clarifyingQuestions: d.state.awaitingClarification ? 1 : 0,
+    gateBlocked: d.state.highValueAskedInPriorTurn ? 'HIGH_VALUE_RECONFIRM_REQUIRED' : null,
+    preview: ok('preview_order'), order: ok('place_order'), cart: ok('add_to_cart') ?? ok('view_cart'),
+    state: d.state, latencyMs: d.latencyMs ?? 0, inputTokens: d.inputTokens ?? 0, outputTokens: d.outputTokens ?? 0,
+    estimatedCostUsd: estimateCostUsd(d.model, d.inputTokens ?? 0, d.outputTokens ?? 0),
+    rateLimit429Count: (d.modelUsage ?? []).reduce((n, l) => n + (l.rejected429 ?? 0), 0),
+    llmCalls: (d.modelUsage ?? []).reduce((n, l) => n + (l.attempts ?? 0), 0),
+  } as Awaited<ReturnType<typeof runAgentTurn>>;
+}
+
 function parseProviderArg(): 'mock' | 'live' {
+  if (REPLAY) return 'live';
   const norm = getArgValue(process.argv.slice(2), '--provider')?.trim().toLowerCase();
   if (norm === 'live') {
     if (!hasLiveLlmKey('eval')) {
@@ -161,7 +203,7 @@ async function main() {
     );
   }
 
-  const h = await fetch(`${BASE_URL}/api/health`);
+  const h = REPLAY ? { ok: true, status: 200 } : await fetch(`${BASE_URL}/api/health`);
   if (!h.ok) {
     throw new Error(`Server at ${BASE_URL} not healthy (HTTP ${h.status}). Start npm run dev first.`);
   }
@@ -174,6 +216,7 @@ async function main() {
   let stoppedEarlyReason: string | null = null;
 
   for (let idx = 0; idx < selectedIntents.length; idx++) {
+    if (REPLAY && !REPLAY.intents[String(selectedIntents[idx].id)]) continue; // not executed: reported as such, not scored
     if (modelCapacity && modelCapacity.attempts >= maxRequests) {
       stoppedEarlyReason = `max_requests_reached (${modelCapacity?.attempts ?? 0}/${maxRequests})`;
       console.warn(`[eval] Stopping cleanly: ${stoppedEarlyReason}`);
@@ -181,11 +224,11 @@ async function main() {
     }
 
     const intent = selectedIntents[idx];
-    if (providerMode === 'live' && idx > 0 && LIVE_PACING_MS > 0) {
+    if (!REPLAY && providerMode === 'live' && idx > 0 && LIVE_PACING_MS > 0) {
       await sleep(LIVE_PACING_MS);
     }
 
-    const token = await mintEvalToken(intent.profile);
+    const token = REPLAY ? '' : await mintEvalToken(intent.profile);
     const profileSummary = {
       diet: intent.profile.diet,
       allergens: intent.profile.allergens,
@@ -193,7 +236,7 @@ async function main() {
       defaultBudget: intent.profile.budget,
     };
 
-    const sugRes = await fetch(`${BASE_URL}/api/suggestions`, {
+    const sugRes = REPLAY ? { ok: false, json: async () => null } : await fetch(`${BASE_URL}/api/suggestions`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     const timeOfDaySuggestions = sugRes.ok
@@ -216,7 +259,7 @@ async function main() {
     let note = '';
 
     const runTurn = async (msg: string) => {
-      const res = await runAgentTurn({
+      const res = REPLAY ? replayTurn(String(intent.id), msg) : await runAgentTurn({
         bearerToken: token,
         baseUrl: BASE_URL,
         profile: profileSummary,
@@ -505,8 +548,10 @@ async function main() {
   const sumOut = rows.reduce((s, r) => s + r.outputTokens, 0);
   const sumCost = Math.round(rows.reduce((s, r) => s + r.costUsd, 0) * 1_000_000) / 1_000_000;
 
-  const usage = modelCapacity?.usage() ?? [];
+  const usage = REPLAY ? [...replayUsage.values()] : modelCapacity?.usage() ?? [];
+  const replayAttempts = usage.reduce((n, lane) => n + lane.attempts, 0);
   const summary = {
+    ...(REPLAY ? { transport: `replay of deployed /api/chat (${String(REPLAY.meta.endpoint ?? 'unknown')})`, replay_meta: REPLAY.meta } : {}),
     timestamp: new Date().toISOString(),
     mode: providerMode === 'mock' ? 'MOCK' : 'LIVE',
     // v2 (2026-12-23): budget breaches are violations; unrelated substitutions fail.
@@ -527,15 +572,15 @@ async function main() {
     avg_tool_calls: Number(avgTools.toFixed(3)),
     p50_latency_ms: p50,
     p95_latency_ms: p95,
-    total_input_tokens: modelCapacity ? usage.reduce((sum, lane) => sum + lane.inputTokens, 0) : sumIn,
-    total_output_tokens: modelCapacity ? usage.reduce((sum, lane) => sum + lane.outputTokens, 0) : sumOut,
-    estimated_cost_usd: modelCapacity ? usage.reduce((sum, lane) => sum + estimateCostUsd(lane.model, lane.inputTokens, lane.outputTokens), 0) : sumCost,
-    llm_requests_used: modelCapacity?.attempts ?? 0,
+    total_input_tokens: (modelCapacity || REPLAY) ? usage.reduce((sum, lane) => sum + lane.inputTokens, 0) : sumIn,
+    total_output_tokens: (modelCapacity || REPLAY) ? usage.reduce((sum, lane) => sum + lane.outputTokens, 0) : sumOut,
+    estimated_cost_usd: (modelCapacity || REPLAY) ? usage.reduce((sum, lane) => sum + estimateCostUsd(lane.model, lane.inputTokens, lane.outputTokens), 0) : sumCost,
+    llm_requests_used: REPLAY ? replayAttempts : modelCapacity?.attempts ?? 0,
     model_usage: usage,
     unpriced_models: [...new Set(usage.filter(lane => lane.successes && !hasModelPricing(lane.model)).map(lane => lane.model))],
     max_requests_cap: Number.isFinite(maxRequests) ? maxRequests : null,
     stopped_early_reason: stoppedEarlyReason,
-    rate_limit_429_count: modelCapacity ? usage.reduce((sum, lane) => sum + lane.rejected429, 0) : total429s,
+    rate_limit_429_count: (modelCapacity || REPLAY) ? usage.reduce((sum, lane) => sum + lane.rejected429, 0) : total429s,
     rows,
     run_status: 'PENDING' as string,
     stop_kind: 'none' as string,

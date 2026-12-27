@@ -16,6 +16,21 @@
 
 [Details and caveats](#eval-results).
 
+### See it in 90 seconds
+
+1. **Plan for a group.** Sign in (test logins below), open **Meal planner**, and ask: *"Plan a vegetarian dinner for four under ₹1,600 total. One person cannot have dairy."* You get four portions, a ₹1,600 cap, no-dairy handling, and cheaper or faster alternatives.
+2. **Apply the plan.** The live cart shows *Meal-plan budget · Hard limit* and the amount remaining.
+3. **Try to break the limit.** In chat, say *"keep the whole order under ₹1,300"*, then press **+** on a dish. The server refuses, the cart is unchanged, and the limit survives a refresh.
+4. **Check out.** Say *"preview order"*. The preview has a safety receipt, **Why this?**, **What the assistant saw**, and the tool trace. Reply *yes* to place a simulated order, then watch live tracking.
+5. **Connect another assistant.** Open [**Connect**](https://twiggy-genie-xi.vercel.app/connect) and plug Claude, Cursor or MCP Inspector into the same eight tools and the same cart.
+
+| | |
+| --- | --- |
+| ![Home](docs/screenshots/home.jpg) | ![Group plan applied, meal-plan budget meter](docs/screenshots/group-plan-budget.jpg) |
+| ![An over-limit change refused by the server](docs/screenshots/spending-limit-refusal.jpg) | ![Preview with safety receipt, then live tracking](docs/screenshots/preview-and-tracking.jpg) |
+
+**Quick links:** [Architecture](ARCHITECTURE.md) · [Evaluation results](#eval-results) · [Failure log](FAILURES.md) · [Known limitations](#known-limitations) · [AI usage](AI_USAGE.md) · [Local setup](#quick-start) · [MCP client setup](#connecting-external-mcp-clients-to-mcp)
+
 ### Test logins
 
 Sign in at [Twiggy Genie](https://twiggy-genie-xi.vercel.app/login) with the shared public password `TwiggyDemo2026!`.
@@ -326,12 +341,13 @@ Read the [judging evidence](docs/FINAL_JUDGING_REPORT.md) and [interview and dem
 See [AI_USAGE.md](AI_USAGE.md) for full disclosure of what was AI-generated, how every layer was verified, and what remains for the human owner (deploying the latest commit and refreshing live evals with eval-only keys; see [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md)).
 
 ## Known Limitations
-- **Free-tier Gemini RPD cap**: Post-FIX-1 live `eval:external` and 40-intent re-runs await a dedicated `GEMINI_API_KEY_EVAL` or `GROQ_API_KEY_EVAL` with available quota.
+- **Gemini rate limits**: one key and one model (`gemini-3.5-flash-lite`), with no fallback configured in production. A fast burst of requests hits the per-minute limit (HTTP 429). Genie then answers with a clear retry message, and ordering through MCP clients is unaffected. Live evaluations must be paced.
+- **Live-agent guards are rules, not understanding**: the substitute check compares the user's dish or cuisine words with the catalog vocabulary. An unusual synonym ("murgh" for chicken) can cause one extra confirmation question. It never causes a silent substitution.
 - **Dataset anomaly (Intent #6)**: Intent #6 asks for `"Spice House 7"` in Bengaluru, which does not exist in `data/restaurants.json` (only `R064` and `R094` in Hyderabad exist). Genie honestly reports it is not found and places no unsafe order.
 - **In-memory rate limiter**: `src/lib/rate-limit.ts` uses a per-process `Map`; swap to Upstash Redis / Vercel KV for global enforcement across multi-instance serverless deployments.
 - **`high_value_ack` trust boundary**: The server can only see a boolean, not how many times a human replied. It guarantees that an order above ₹2,000 is never placed **without the client explicitly asserting** a second confirmation; it cannot prove the human gave it. Genie enforces the two separate replies in code ([policy.ts](src/agent/policy.ts)); external clients are instructed to via the tool descriptions. See [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Planner scope**: one restaurant, one or two different dishes split evenly, one catalog portion per diner (editable). Meal suitability uses a documented dessert name list because the catalog has no dish category, so every plan is labelled a portion plan.
 - **Planner language**: deterministic phrase rules, English and common Hinglish only. The catalog records seven allergens (dairy, gluten, soy, peanut, tree nut, egg, shellfish); any other named allergy (fish, sesame, kiwi) and "vegan" are enforced and asked about, never assumed safe, and fish or meat can be excluded only through a vegetarian meal. "No Chinese"-style cuisine exclusions are asked about, not filtered.
 - **Groups**: one host, no payments or split bills, polling (not push) with up to ~4.5 s delay. Reserved spots without host-stated rules are shown as unknown, not allergy-free. An imported group cart is frozen until the host reopens or abandons the group.
-- **Neon migrations**: production does not migrate at runtime; back up, then run the migration-only `npm run db:migrate -- --apply --confirm <host>` against Neon before deploying; this release needs `0006_spend_limits` (additive; `0003`–`0005` are already on production). The demo reset (`npm run seed:demo`) is optional and separate ([runbook](docs/MIGRATION_RUNBOOK.md)).
+- **Neon migrations**: production does not migrate at runtime; back up, then run the migration-only `npm run db:migrate -- --apply --confirm <host>` against Neon before deploying; production is already at `0006_spend_limits`; PR #3 adds no migration. The demo reset (`npm run seed:demo`) is optional and separate ([runbook](docs/MIGRATION_RUNBOOK.md)).
 - **Spending caps**: a limit stated to Genie is stored on the server and binds every client, including external MCP clients that never pass `max_total_inr`. An external client can still pass `max_total_inr` per call, but it cannot store a limit (no new tool); a limit stated only to Claude or Cursor binds only if that client passes it.
