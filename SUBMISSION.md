@@ -3,9 +3,9 @@
 ## What you built, in 3 lines
 
 ```text
-Twiggy Genie lets Claude, Cursor or any MCP client, plus our own streaming web agent, order from 120 restaurants in 6 cities with a live cart and order tracking.
-One Next.js app on Vercel + Neon serves the Commerce API and 8 bearer-authenticated MCP tools; allergen, diet, spending-cap, ₹2,000 and single-use cart-bound confirmation rules run in server code, and restaurant text never reaches the model.
-Next: OAuth for public connectors, a shared rate limiter, and real courier tracking.
+Twiggy Genie lets you order food by chatting or through any MCP assistant such as Claude or Cursor: it finds safe dishes, plans group meals within a budget and tracks simulated delivery live.
+One Next.js + Neon app serves a commerce API and 8 bearer-authenticated MCP tools shared by our Gemini agent and external clients; diet, allergy, spending-limit and confirmation rules are enforced on the server.
+Next: OAuth for public connectors, a shared rate limiter with a backup model, and real restaurant availability and courier tracking.
 ```
 
 ## Eval figures
