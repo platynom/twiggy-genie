@@ -14,13 +14,14 @@ Set `CHROME_PATH` if Chrome is not at `/usr/bin/google-chrome`, and `APP_BASE_UR
 | Script | Checks |
 | --- | --- |
 | `signup-journey.mjs` | Real sign-up form, wrong password, log in, order once on a double click, Hindi replies, errors; desktop and phone |
-| `voice.mjs` | Mic with simulated speech: live text, every phrase kept, each failure explained |
+| `voice.mjs` | Mic with simulated speech: stays on through pauses until stopped, live text, every phrase kept, each failure explained |
 | `responsive.mjs` | Layout at common screen sizes |
 | `overflow.mjs` | No sideways scrolling |
 | `continuity.mjs` | Cart shared live between the web chat and an MCP client |
 | `groups.mjs` | Shared-link group ordering |
 | `panels.mjs` | "Why this?" and "What the assistant saw" |
 | `planner.mjs` | Meal planner to cart |
+| `moving-menu.mjs` | The chat's moving dishes: an orderable one previews that exact dish, others say why not; three diets and cities |
 | `home-thali.mjs` | Each of the eight home-page bowls starts its own cuisine request; four screen sizes |
 | `planner-buttons.mjs` | Every planner button puts the planner on screen; laptop and phone |
 | `qa-handoff.mjs` | Core order journey |

@@ -14,7 +14,7 @@ async function page(w = 1440, h = 900) {
   await p.goto(`${BASE}/login`);
   return { ctx, p };
 }
-const acct = () => ({ email: `qa-${crypto.randomBytes(4).toString('hex')}@example.test`, password: crypto.randomBytes(12).toString('hex'), name: 'Asha', address: 'Indiranagar, Bengaluru', city: 'Bengaluru', lat: 12.9716, lng: 77.5946, diet: 'veg', allergens: [], default_budget: 500 });
+const acct = () => ({ email: `qa-${crypto.randomBytes(4).toString('hex')}@example.test`, password: crypto.randomBytes(12).toString('hex'), name: 'Guest', address: 'Indiranagar, Bengaluru', city: 'Bengaluru', lat: 12.9716, lng: 77.5946, diet: 'veg', allergens: [], default_budget: 500 });
 const api = (p, url, body, method = 'POST') => p.evaluate(async ([u, bd, m]) => { const r = await fetch(u, { method: m, headers: { 'Content-Type': 'application/json' }, body: bd ? JSON.stringify(bd) : undefined }); return { status: r.status, json: await r.json().catch(() => null) }; }, [url, body, method]);
 
 // A. sign-up lists the six served cities

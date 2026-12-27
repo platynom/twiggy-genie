@@ -37,6 +37,19 @@ export interface TimeOfDaySuggestion {
   reason: string;
 }
 
+/** One kind of dish ("Masala Dosa", whatever the size) and whether this user can order it now. */
+export interface MenuAvailability {
+  dish: string;
+  /** Lowest price among dishes this user can order right now; null when there are none. */
+  from_inr: number | null;
+  /** The dish and restaurant that price belongs to. */
+  dish_id: string | null;
+  dish_name: string | null;
+  restaurant_name: string | null;
+  /** Why it cannot be ordered: closed or sold out everywhere, or blocked by the user's own profile. */
+  reason: 'closed_or_sold_out' | 'not_for_profile' | null;
+}
+
 /**
  * Pure IST time-of-day classifier (injectable Date for deterministic unit tests):
  *   05:00–10:59 -> breakfast
@@ -94,7 +107,7 @@ export function getIstMealSlot(now: Date): IstMealSlotInfo {
 export async function getTimeOfDaySuggestions(
   ctx: DomainContext,
   limit = 3,
-): Promise<{ slot: MealSlot; label: string; suggestions: TimeOfDaySuggestion[] }> {
+): Promise<{ slot: MealSlot; label: string; suggestions: TimeOfDaySuggestion[]; menu: MenuAvailability[] }> {
   const now = getNow(ctx);
   const slotInfo = getIstMealSlot(now);
   const cityNorm = normalizeCity(ctx.profile.city);
@@ -105,12 +118,12 @@ export async function getTimeOfDaySuggestions(
     .where(eq(restaurants.cityNormalized, cityNorm));
 
   const openRests = restRows.filter((r) => isRestaurantOpen(r, now).is_open);
-  if (openRests.length === 0) {
-    return { slot: slotInfo.slot, label: slotInfo.label, suggestions: [] };
+  if (restRows.length === 0) {
+    return { slot: slotInfo.slot, label: slotInfo.label, suggestions: [], menu: [] };
   }
 
   const restMap = new Map(openRests.map((r) => [r.id, r]));
-  const restIds = openRests.map((r) => r.id);
+  const restIds = restRows.map((r) => r.id);
   const dishRows = await ctx.db
     .select()
     .from(dishes)
@@ -120,14 +133,19 @@ export async function getTimeOfDaySuggestions(
     ctx.profile.lat !== null && ctx.profile.lng !== null
       ? { lat: ctx.profile.lat, lng: ctx.profile.lng }
       : getStaticCityCentroid(ctx.profile.city) ?? {
-          lat: openRests[0].lat,
-          lng: openRests[0].lng,
+          lat: restRows[0].lat,
+          lng: restRows[0].lng,
         };
 
   const candidates: Array<{ item: TimeOfDaySuggestion; score: number }> = [];
 
+  const menu = new Map<string, MenuAvailability>();
+
   for (const d of dishRows) {
-    if (!d.isAvailable) continue;
+    const kind = sanitizeDisplayName(d.name).clean_name.replace(/\s*\(.*$/, '');
+    const entry: MenuAvailability = menu.get(kind) ?? { dish: kind, from_inr: null, dish_id: null, dish_name: null, restaurant_name: null, reason: 'closed_or_sold_out' };
+    menu.set(kind, entry);
+    if (!d.isAvailable || !restMap.has(d.restaurantId)) continue;
     const compliance = checkDishCompliance(
       {
         vegType: (d.vegType as 'veg' | 'egg' | 'nonveg') ?? undefined,
@@ -138,10 +156,16 @@ export async function getTimeOfDaySuggestions(
       },
       ctx.profile,
     );
-    if (!compliance.allowed) continue;
+    if (!compliance.allowed) {
+      if (entry.from_inr === null) entry.reason = 'not_for_profile';
+      continue;
+    }
 
     const r = restMap.get(d.restaurantId);
     if (!r) continue;
+    if (entry.from_inr === null || d.priceInr < entry.from_inr) {
+      Object.assign(entry, { from_inr: d.priceInr, dish_id: d.id, dish_name: sanitizeDisplayName(d.name).clean_name, restaurant_name: sanitizeDisplayName(r.name).clean_name, reason: null });
+    }
 
     const haystack = `${d.name} ${d.category} ${d.tags.join(' ')}`.toLowerCase();
     let score = r.rating;
@@ -192,5 +216,5 @@ export async function getTimeOfDaySuggestions(
     }
   }
 
-  return { slot: slotInfo.slot, label: slotInfo.label, suggestions: picked };
+  return { slot: slotInfo.slot, label: slotInfo.label, suggestions: picked, menu: [...menu.values()] };
 }

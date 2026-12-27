@@ -67,11 +67,21 @@
 
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes serve { from { left: 50%; top: 50%; transform: scale(0.35) rotate(-90deg); opacity: 0; } }
+@keyframes slide { to { transform: translateX(calc(-50% - 0.375rem)); } }
+@keyframes drift { from { transform: scale(1.02); } to { transform: scale(1.16) translate(-2%, 2%); } }
+@keyframes plate-in { from { opacity: 0; transform: translateY(18px) scale(0.94); } }
+@keyframes toss { 0%, 100% { transform: translateY(6px) rotate(0); } 45% { transform: translateY(-22px) rotate(190deg); } }
+@keyframes pan { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-7deg) translateY(-2px); } }
+@keyframes steam { 0% { opacity: 0; transform: translateY(6px); } 40% { opacity: 1; } 100% { opacity: 0; transform: translateY(-10px); } }
+@keyframes fall { 0% { transform: translateY(0) rotate(0); opacity: 1; } 85% { opacity: 1; } 100% { transform: translateY(108vh) rotate(640deg); opacity: 0; } }
+@keyframes ride { to { transform: translateY(-2px); } }
+@keyframes road { to { background-position-x: -20px; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pop { 0% { transform: scale(0.96); opacity: 0.4; } 100% { transform: scale(1); opacity: 1; } }
 @keyframes pulse-dot { 0%, 100% { opacity: 0.25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
 
 @layer base {
+  :root { --on-brand: #2a0614; }
   html { color-scheme: dark; -webkit-tap-highlight-color: transparent; }
   body {
     background: var(--color-ink-950);
@@ -104,6 +114,40 @@
   .field:focus { outline: none; border-color: var(--color-brand-400); box-shadow: 0 0 0 3px rgb(255 180 32 / 0.18); }
   .label { display: block; font-size: 0.75rem; font-weight: 600; color: var(--color-muted); margin-bottom: 0.375rem; }
   .eyebrow { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-brand-300); }
+  /* The chat in daylight: the same token names, bright values. */
+  .bright {
+    --on-brand: #fff; --color-white: #7a1238; --color-fg: #3a0a1e; --color-muted: #6d2c47; --color-subtle: #855064;
+    --color-ink-950: #fffaf0; --color-ink-900: #fff; --color-ink-850: #fff; --color-ink-800: #fff0bd; --color-ink-700: #ffdf80; --color-ink-600: #d98a00;
+    --color-brand-600: #96093a; --color-brand-500: #c4124f; --color-brand-400: #dc2467; --color-brand-300: #c4124f; --color-brand-200: #96093a;
+    --color-ok: #11783f; --color-warn: #9a4d00; --color-bad: #c22a12; --color-emerald-300: #11783f; --color-red-300: #b3240e; --color-red-200: #b3240e; --color-red-100: #7d1505;
+    --color-amber-300: #9a4d00; --color-amber-200: #9a4d00; --color-amber-100: #7a3c00; --color-slate-200: #3a0a1e; --color-slate-300: #4f1a30; --color-slate-400: #6d2c47; --color-slate-500: #855064;
+    --color-sky-200: #5b1fa6; --color-sky-300: #6a24c0; --color-sky-400: #7a2bd0; --color-sky-500: #7a2bd0;
+    --shadow-soft: 0 10px 24px -14px rgb(140 60 0 / 0.5); --shadow-lift: 0 18px 36px -16px rgb(140 60 0 / 0.6);
+    color: var(--color-fg); color-scheme: light; background: #ffe88f;
+  }
+  .bright .surface, .bright .surface-raised { background: #fff; border-color: transparent; }
+  .bright .genie-avatar { background: #c4124f !important; }
+  .bright .btn-primary { background: #c4124f; color: #fff; box-shadow: 0 10px 18px -8px rgb(196 18 79 / 0.7); }
+  .bright .btn-primary:hover:not(:disabled) { background: #a50d41; }
+  .bright .btn-secondary { background: #fff; border-color: rgb(122 18 56 / 0.2); }
+  .bright .btn-ghost:hover:not(:disabled) { background: rgb(122 18 56 / 0.08); }
+  .bright .chip { background: #fff; border-color: rgb(122 18 56 / 0.16); }
+  .bright .chip-action:hover { background: #c4124f; border-color: #c4124f; color: #fff; }
+  .bright .field { background: #fffaf0; border-color: rgb(122 18 56 / 0.28); }
+  .bright .field:focus { border-color: #c4124f; box-shadow: 0 0 0 3px rgb(196 18 79 / 0.2); }
+  .bright .scroll-thin { scrollbar-color: rgb(122 18 56 / 0.35) transparent; }
+
+  .moving-menu > div { animation: slide linear infinite; }
+  .moving-menu:hover > div, .moving-menu:focus-within > div { animation-play-state: paused; }
+  .drift { animation: drift 9s ease-in-out infinite alternate; }
+  .plate-in { animation: plate-in 420ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
+  .cooking .toss { animation: toss 900ms cubic-bezier(0.3, 0, 0.5, 1) infinite; transform-box: fill-box; transform-origin: center; }
+  .cooking .pan { animation: pan 900ms ease-in-out infinite; transform-origin: 42px 48px; }
+  .steam g path { animation: steam 2.6s ease-in infinite; stroke-dasharray: 22; }
+  .confetti { position: absolute; top: -4%; width: 10px; height: 16px; border-radius: 3px; animation: fall 2.6s cubic-bezier(0.3, 0.1, 0.7, 1) both; }
+  .rider { animation: ride 700ms ease-in-out infinite alternate; }
+  .road { background: repeating-linear-gradient(90deg, var(--color-fg) 0 10px, transparent 10px 20px); animation: road 700ms linear infinite; }
+
   .show { font-family: var(--font-show); font-weight: 400; letter-spacing: -0.01em; line-height: 0.98; }
 
   /* Street-stall awning: the header's scalloped edge over the page below it. */

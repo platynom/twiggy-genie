@@ -11,6 +11,7 @@
 
 import { useState } from 'react';
 import { Icon, type IconName } from '../ui/Icon';
+import { DishPhoto } from './DishPhoto';
 import type { BudgetSummary, CartView, OrderSummaryView, UntrustedDescriptionView } from './types';
 
 interface ChatSidebarsProps {
@@ -126,16 +127,16 @@ export function ChatSidebars({
   }
 
   return (
-    <aside className="relative z-20 flex min-h-0 flex-col border-b border-white/[0.06] bg-ink-950/70 backdrop-blur lg:border-b-0 lg:border-l lg:bg-transparent lg:backdrop-blur-none" aria-label="Cart and orders">
+    <aside className="relative z-20 flex min-h-0 flex-col border-b border-white/[0.06] bg-marigold lg:min-h-full lg:border-b-0" aria-label="Cart and orders">
       {/* Panel header: always visible. On small screens it toggles the panel body. */}
       <div className="flex items-center gap-3 px-4 py-2.5 lg:pt-5">
         <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-ink-800 text-brand-300 ring-1 ring-white/10">
           <Icon name="cart" size={18} />
-          {count > 0 && <span key={count} className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full bg-brand-500 px-1 text-center text-[11px] font-bold leading-5 text-[#2a0614] animate-pop">{count}</span>}
+          {count > 0 && <span key={count} className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full bg-brand-500 px-1 text-center text-[11px] font-bold leading-5 text-(--on-brand) animate-pop">{count}</span>}
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-bold text-fg">Live Cart</h2>
-          <p className="truncate text-xs text-subtle">{count ? `${cart?.restaurant_name} · ${inr(cart?.total_inr ?? 0)}` : 'Empty'}{active ? ` · order ${active.status.replace(/_/g, ' ').toLowerCase()}` : ''}</p>
+          <h2 className="show text-2xl text-maroon">Live Cart</h2>
+          <p className="truncate text-[13px] font-medium text-maroon">{count ? `${cart?.restaurant_name} · ${inr(cart?.total_inr ?? 0)}` : 'Empty'}{active ? ` · order ${active.status.replace(/_/g, ' ').toLowerCase()}` : ''}</p>
         </div>
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls="cart-body"
           className="flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted hover:bg-white/[0.05] hover:text-fg lg:hidden">
@@ -143,13 +144,16 @@ export function ChatSidebars({
         </button>
       </div>
 
-      <div id="cart-body" className={`${open ? 'block' : 'hidden'} absolute inset-x-0 top-full max-h-[70dvh] overflow-y-auto border-b border-white/[0.08] bg-ink-950/98 px-4 pb-4 shadow-lift scroll-thin lg:static lg:block lg:max-h-none lg:flex-1 lg:border-0 lg:bg-transparent lg:shadow-none`}>
+      <div id="cart-body" className={`${open ? 'block' : 'hidden'} absolute inset-x-0 top-full max-h-[70dvh] overflow-y-auto border-b border-white/[0.08] bg-marigold px-4 pb-4 shadow-lift scroll-thin lg:static lg:block lg:max-h-none lg:flex-1 lg:border-0 lg:bg-transparent lg:shadow-none`}>
         <section className="surface p-4">
           {!cart || cart.items.length === 0 ? (
             <div className="flex flex-col items-center py-5 text-center">
-              <svg viewBox="0 0 64 48" className="h-12 w-16 text-ink-600" aria-hidden="true"><path d="M8 38h48M14 37a18 18 0 0 1 36 0" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" /><circle cx="32" cy="17" r="2.5" fill="currentColor" /><path d="M48 8l1.2 2.8 2.8 1.2-2.8 1.2-1.2 2.8-1.2-2.8-2.8-1.2 2.8-1.2z" fill="#ffa347" /></svg>
-              <p className="mt-2 text-sm font-semibold text-fg">Your cart is empty</p>
-              <p className="mt-0.5 text-xs text-subtle">Ask Genie for a dish, or plan a meal.</p>
+              <svg viewBox="0 0 96 72" className="steam h-24 w-32" aria-hidden="true">
+                <g fill="none" stroke="#7a2bd0" strokeWidth="3.5" strokeLinecap="round"><path d="M34 28q-5-6 0-11t0-11" /><path d="M48 26q-5-6 0-11t0-11" style={{ animationDelay: '-.9s' }} /><path d="M62 28q-5-6 0-11t0-11" style={{ animationDelay: '-1.7s' }} /></g>
+                <ellipse cx="48" cy="38" rx="32" ry="6" fill="#ff7a1f" /><path d="M14 37h68c0 18-13 28-34 28S14 55 14 37z" fill="#c4124f" /><path d="M22 45q3 9 11 13" stroke="#ff9dbb" strokeWidth="4" strokeLinecap="round" fill="none" /><path d="M30 68h36" stroke="#3a0a1e" strokeWidth="5" strokeLinecap="round" />
+              </svg>
+              <p className="mt-2 text-lg font-bold text-brand-300">Your cart is empty</p>
+              <p className="mt-0.5 text-sm text-muted">Ask Genie for a dish, or plan a meal.</p>
               {cart?.budget && cart.budget.hard_limits.length > 0 && (
                 <p className="mt-3 text-[11px] text-subtle" data-testid="empty-cart-limits">
                   Hard limit for this order: {cart.budget.hard_limits.map((l) => `${l.label} ${inr(l.limit_inr)}`).join(' · ')}
@@ -170,11 +174,9 @@ export function ChatSidebars({
               <ul className="mt-3 space-y-2.5">
                 {cart.items.map((item) => (
                   <li key={item.dish_id} className="flex items-center gap-3 animate-fade">
-                    <span className="flex h-10 w-10 flex-none items-center justify-center rounded-lg bg-gradient-to-br from-ink-700 to-ink-800 text-brand-300 ring-1 ring-white/10" aria-hidden="true">
-                      <Icon name="chef" size={18} />
-                    </span>
+                    <DishPhoto name={item.dish_name} className="h-14 w-14 flex-none rounded-xl" />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm text-fg">{item.dish_name}</p>
+                      <p className="line-clamp-2 text-sm font-semibold leading-tight text-fg">{item.dish_name}</p>
                       <p className="text-[11px] text-subtle">{inr(item.unit_price_inr)} each</p>
                     </div>
                     {onSetQuantity ? (
@@ -190,7 +192,7 @@ export function ChatSidebars({
                         </button>
                       </div>
                     ) : <span className="text-sm text-muted">{item.quantity}×</span>}
-                    <span className="w-16 text-right text-sm font-medium tabular-nums text-fg">{inr(item.line_total_inr)}</span>
+                    <span className="w-12 text-right text-sm font-medium tabular-nums text-fg">{inr(item.line_total_inr)}</span>
                   </li>
                 ))}
               </ul>
@@ -221,7 +223,7 @@ export function ChatSidebars({
         </section>
 
         <section className="surface mt-3 p-4" aria-labelledby="orders-h">
-          <h2 id="orders-h" className="flex items-center gap-2 text-sm font-bold text-fg"><Icon name="bike" size={16} className="text-brand-300" />Order Tracker</h2>
+          <h2 id="orders-h" className="flex items-center gap-2 text-base font-bold text-ok"><Icon name="bike" size={18} />Order Tracker</h2>
           {orders.length === 0 ? (
             <p className="mt-2 text-xs text-subtle">No orders yet. Orders and delivery are simulated.</p>
           ) : (
@@ -233,6 +235,9 @@ export function ChatSidebars({
                     <span className="text-sm font-semibold tabular-nums text-fg">{inr(o.total_inr)}</span>
                   </div>
                   <p className="text-[11px] text-subtle"><code>{o.order_id}</code>{!['DELIVERED', 'CANCELLED'].includes(o.status) ? ` · about ${o.minutes_remaining} min left` : ''}</p>
+                  {o.status === 'OUT_FOR_DELIVERY' && (
+                    <div className="mt-3" aria-hidden="true"><Icon name="bike" size={34} className="rider mx-auto text-brand-300" /><div className="road h-[3px] w-full" /></div>
+                  )}
                   <Timeline o={o} />
                   {!['DELIVERED', 'CANCELLED'].includes(o.status) && (
                     <div className="mt-2.5 flex items-center justify-between text-[11px]">

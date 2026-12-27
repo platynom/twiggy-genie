@@ -26,6 +26,7 @@ import { useCartSync } from '@/components/chat/useCartSync';
 import { useVoice } from '@/components/chat/useVoice';
 import { withSpeech } from '@/components/chat/voice-text';
 import { Composer } from '@/components/chat/Composer';
+import { Confetti } from '@/components/chat/DishPhoto';
 import { WelcomeState, type ProfileSummary } from '@/components/chat/WelcomeState';
 import { CUISINE_PROMPTS, intentMessage, isCuisine, takePendingIntent, OPEN_PLANNER_EVENT } from '@/lib/pending-intent';
 import { GenieAvatar } from '@/components/brand/Brand';
@@ -63,6 +64,7 @@ export default function ChatPage() {
   const [planInitial, setPlanInitial] = useState<PlanFormValue>({ portions: null, cap_inr: null, extra_diners: [] });
   const [planProposal, setPlanProposal] = useState<ProposeResponse | null>(null);
   const [planKey, setPlanKey] = useState(0);
+  const [celebrate, setCelebrate] = useState(0);
   const planRef = useRef<HTMLDivElement | null>(null);
   const revealPlanner = useRef(false);
   const [attachedPlan, setAttachedPlan] = useState<{ label: string; source: string; group_id?: string | null } | null>(null);
@@ -294,6 +296,21 @@ export default function ChatPage() {
     return error;
   }
 
+  // A tapped dish is an exact choice, so the model is not asked to find it again: the guarded cart
+  // route adds it, and Genie shows the usual preview. Nothing is ordered without a confirmation.
+  const picking = useRef(false);
+  async function previewDish(dishId: string, dish: string, restaurant: string) {
+    if (sending || picking.current) return;
+    picking.current = true;
+    try {
+      const inCart = cart?.items.find((i) => i.dish_id === dishId)?.quantity;
+      const error = inCart ? null : await setCartQuantity(dishId, 1);
+      if (error) { addStatus(`Could not add ${dish}. ${error}`); return; }
+      addStatus(`${dish} from ${restaurant} is in your cart.`);
+      await sendMessage('Preview my order');
+    } finally { picking.current = false; }
+  }
+
   // Removes only the stated order limit; a meal-plan or group budget keeps applying.
   async function removeOrderLimit() {
     const res = await fetch('/api/cart/limit', { method: 'DELETE' }).catch(() => null);
@@ -466,6 +483,7 @@ export default function ChatPage() {
             retirePreview(); // planning is an intervening request: no earlier Confirm button stays live
           } else if (payload.type === 'order_placed' && payload.order?.order_id) {
             subscribeOrderStream(payload.order.order_id);
+            setCelebrate((n) => n + 1);
           } else if (payload.type === 'text_delta' && payload.text) {
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: payload.text! } : m)));
           } else if (payload.type === 'done') {
@@ -516,8 +534,9 @@ export default function ChatPage() {
   const DIET: Record<string, string> = { veg: 'Veg', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-veg' };
 
   return (
-    <main id="main" className="mx-auto grid h-[calc(100dvh-3.5rem)] w-full max-w-[1500px] grid-rows-[auto_minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_390px] lg:grid-rows-1">
-      <div className="min-h-0 lg:order-2 lg:overflow-y-auto scroll-thin">
+    <main id="main" className="bright grid h-[calc(100dvh-3.5rem)] w-full grid-rows-[auto_minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_390px] lg:grid-rows-1">
+      {celebrate > 0 && <Confetti key={celebrate} />}
+      <div className="min-h-0 bg-marigold lg:order-2 lg:overflow-y-auto scroll-thin">
         <ChatSidebars
           cart={cart}
           untrustedDesc={untrustedDesc}
@@ -592,8 +611,7 @@ export default function ChatPage() {
               <WelcomeState
                 profile={profile}
                 onPrompt={(t) => void sendMessage(t)}
-                plannerEnabled={flags.planner === true}
-                onPlan={openPlanner}
+                onDish={(id, dish, restaurant) => void previewDish(id, dish, restaurant)}
                 usualLabel={usual && usual.is_open ? `Order my usual from ${usual.restaurant_name}` : null}
                 onUsual={() => void sendMessage('Order my usual')}
               />
@@ -623,7 +641,7 @@ export default function ChatPage() {
             </button>
           )}
           {confirmReady && (
-            <div role="group" aria-label="Order confirmation" className="surface-raised mb-2 flex flex-wrap items-center gap-3 p-3 animate-rise">
+            <div role="group" aria-label="Order confirmation" className="surface-raised mb-2 flex flex-wrap items-center gap-3 p-3 outline-3 outline-marigold plate-in">
               <span className={`flex h-10 w-10 flex-none items-center justify-center rounded-xl ${agentState.previewRequiresHighValueAck ? 'bg-bad/10 text-bad' : 'bg-brand-500/10 text-brand-300'}`}>
                 <Icon name={agentState.previewRequiresHighValueAck ? 'alert' : 'receipt'} size={20} />
               </span>

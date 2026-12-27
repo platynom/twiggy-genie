@@ -27,7 +27,7 @@ const orderCount = async (uid: string) => (await db.select({ n: count() }).from(
 async function setup(tag: string, guestOpts: Parameters<typeof user>[1] = {}) {
   const host = await user(`${tag}-host`);
   const guest = await user(`${tag}-guest`, guestOpts);
-  const { id } = await createGroup(host, { planned_portions: 4, cap_inr: 1000, restaurant_id: 'R049', seed_lines: SEED, alias: 'Asha' });
+  const { id } = await createGroup(host, { planned_portions: 4, cap_inr: 1000, restaurant_id: 'R049', seed_lines: SEED, alias: 'Meera' });
   const v = await getGroupView(host, id);
   const { token } = await createInvite(host, id, v.revision);
   await joinGroup(guest, token, { alias: 'Ravi', use_profile_restrictions: true });
@@ -54,7 +54,7 @@ describe('group drafts', () => {
     const hv = await getGroupView(host, id);
     const gv = await getGroupView(guest, id);
     expect(hv.lines).toEqual(gv.lines);
-    expect(hv.lines.find((l) => l.dish_id === 'D1201')).toMatchObject({ quantity: 3, from: [{ alias: 'Asha', quantity: 2 }, { alias: 'Ravi', quantity: 1 }] });
+    expect(hv.lines.find((l) => l.dish_id === 'D1201')).toMatchObject({ quantity: 3, from: [{ alias: 'Meera', quantity: 2 }, { alias: 'Ravi', quantity: 1 }] });
     expect(hv.total_inr).toBe(3 * 184 + 2 * 231);
     expect(hv).toMatchObject({ joined_count: 2, reserved_portions: 2, planned_portions: 4 });
     const json = JSON.stringify([hv, gv]);
@@ -78,7 +78,7 @@ describe('group drafts', () => {
     // A guest setting a quantity on D1201 edits the guest's own request, never the host's.
     await groupAction(guest, id, v.revision, { action: 'contribute', dish_id: 'D1201', quantity: 5 });
     const after = await getGroupView(host, id);
-    expect(after.contributions.filter((c) => c.dish_id === 'D1201').map((c) => [c.alias, c.quantity]).sort()).toEqual([['Asha', 2], ['Ravi', 5]]);
+    expect(after.contributions.filter((c) => c.dish_id === 'D1201').map((c) => [c.alias, c.quantity]).sort()).toEqual([['Meera', 2], ['Ravi', 5]]);
   });
 
   it('revoked and invalid invites cannot be used; joining is idempotent and needs consent', async () => {

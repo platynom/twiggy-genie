@@ -8,29 +8,28 @@
  * Called by: MessageFeed (in place of the stored welcome message).
  */
 import { useEffect, useState } from 'react';
-import { Thali } from '../home/Thali';
+import { DishPhoto, MovingMenu, type MenuItem } from './DishPhoto';
+import Link from 'next/link';
 import { Icon } from '../ui/Icon';
 
 export interface ProfileSummary { name: string; diet: string; city: string; default_budget: number; allergens: string[] }
 interface Suggestion { dish_id: string; dish_name: string; restaurant_name: string; price_inr: number; eta_minutes: number }
 
-const DIET_LABEL: Record<string, string> = { veg: 'Vegetarian', jain: 'Jain', eggetarian: 'Eggetarian', nonveg: 'Non-veg' };
-
-export function WelcomeState({ profile, onPrompt, plannerEnabled, onPlan, usualLabel, onUsual }: {
+export function WelcomeState({ profile, onPrompt, onDish, usualLabel, onUsual }: {
   profile: ProfileSummary | null;
   onPrompt: (text: string) => void;
-  plannerEnabled: boolean;
-  onPlan: () => void;
+  /** Puts exactly this dish in the cart and asks Genie for the preview. */
+  onDish: (dishId: string, dish: string, restaurant: string) => void;
   usualLabel: string | null;
   onUsual: () => void;
 }) {
-  const [slot, setSlot] = useState<{ label: string; items: Suggestion[] } | null>(null);
+  const [slot, setSlot] = useState<{ label: string; items: Suggestion[]; menu: MenuItem[] } | null>(null);
   useEffect(() => {
     let live = true;
     void fetch('/api/suggestions').then(async (r) => {
       if (!r.ok || !live) return;
-      const j = (await r.json()) as { label: string; suggestions: Suggestion[] };
-      setSlot({ label: j.label, items: (j.suggestions ?? []).slice(0, 3) });
+      const j = (await r.json()) as { label: string; suggestions: Suggestion[]; menu?: MenuItem[] };
+      setSlot({ label: j.label, items: (j.suggestions ?? []).slice(0, 3), menu: j.menu ?? [] });
     }).catch(() => undefined);
     return () => { live = false; };
   }, []);
@@ -44,50 +43,43 @@ export function WelcomeState({ profile, onPrompt, plannerEnabled, onPlan, usualL
   ];
 
   return (
-    <div className="mx-auto w-full max-w-2xl animate-rise py-4 sm:py-8">
-      <div className="flex items-center gap-4 sm:gap-6">
-        <Thali className="w-20 flex-none sm:w-36" />
-        <div className="min-w-0">
-          <h2 className="show text-[1.75rem] text-fg sm:text-[2.75rem]">{first ? `Hi ${first}, what's on your mind?` : "What's on your mind?"}</h2>
-          <p className="mt-2 text-sm text-muted sm:text-base">{budget ? `Let's find something that fits your ${budget} budget.` : 'Tell me what you feel like eating.'}</p>
+    <div className="mx-auto w-full max-w-3xl py-3 sm:py-6">
+      <div>
+        <div>
+          <h2 className="show text-4xl text-rani sm:text-5xl">{first ? `Hi ${first}, what's on your mind?` : "What's on your mind?"}</h2>
+          <p className="mt-3 text-base font-medium text-sky-300 sm:text-lg">{budget ? `Let's find something that fits your ${budget} budget.` : 'Tell me what you feel like eating.'}</p>
         </div>
       </div>
 
-      {profile && (
-        <ul className="mt-5 flex flex-wrap gap-2" aria-label="Preferences Genie will respect">
-          <li className="chip"><span className={`veg-dot ${profile.diet === 'nonveg' ? 'text-bad' : profile.diet === 'eggetarian' ? 'text-warn' : 'text-ok'}`} />{DIET_LABEL[profile.diet] ?? profile.diet}</li>
-          <li className="chip"><Icon name="home" size={13} />{profile.city}</li>
-          <li className="chip"><Icon name="wallet" size={13} />Default budget {budget}</li>
-          {profile.allergens.map((a) => <li key={a} className="chip border-bad/30 text-bad/90"><Icon name="alert" size={13} />No {a.replace('_', ' ')}</li>)}
-        </ul>
-      )}
+      {/* The height is held while the server checks what can be ordered, so nothing jumps. */}
+      <div className="mt-6 min-h-[15.5rem] sm:min-h-[17.5rem]">
+        {profile && slot && slot.menu.length > 0 && <MovingMenu diet={profile.diet} city={profile.city} menu={slot.menu} onPick={(d) => onDish(d.dish_id!, d.dish_name!, d.restaurant_name!)} />}
+      </div>
 
       {slot && slot.items.length > 0 && (
-        <section className="mt-7" aria-label={`${slot.label} suggestions`}>
-          <p className="eyebrow">{slot.label} picks for you</p>
-          <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
+        <section className="mt-8" aria-label={`${slot.label} suggestions`}>
+          <h3 className="show text-2xl text-ok sm:text-3xl">{slot.label} picks for you</h3>
+          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 max-sm:[&>:nth-child(3)]:col-span-2">
             {slot.items.map((s) => (
-              <button key={s.dish_id} type="button" onClick={() => onPrompt(`I'd like ${s.dish_name} from ${s.restaurant_name}`)}
-                className="surface group flex flex-col items-start p-3.5 text-left transition hover:-translate-y-0.5 hover:border-brand-400/40">
-                <span className="line-clamp-2 text-sm font-semibold text-fg">{s.dish_name}</span>
-                <span className="mt-0.5 line-clamp-1 text-xs text-subtle">{s.restaurant_name}</span>
-                <span className="mt-3 flex w-full items-center justify-between text-xs">
-                  <span className="font-semibold text-brand-300">₹{s.price_inr}</span>
-                  <span className="flex items-center gap-1 text-muted"><Icon name="clock" size={13} />~{s.eta_minutes} min</span>
+              <button key={s.dish_id} type="button" onClick={() => onDish(s.dish_id, s.dish_name, s.restaurant_name)}
+                className="surface group overflow-hidden text-left transition duration-300 hover:-translate-y-1 hover:shadow-lift">
+                <span className="relative block overflow-hidden">
+                  <DishPhoto name={s.dish_name} className="aspect-[5/4] w-full transition-transform duration-700 group-hover:scale-110" />
+                  <span className="absolute bottom-2.5 left-2.5 rounded-full bg-marigold px-3 py-1 text-base font-extrabold tabular-nums text-maroon">₹{s.price_inr}</span>
+                </span>
+                <span className="block p-3.5">
+                <span className="line-clamp-2 text-base font-bold leading-snug text-fg">{s.dish_name}</span>
+                <span className="mt-0.5 line-clamp-1 text-[13px] text-subtle">{s.restaurant_name}</span>
+                <span className="mt-2 flex items-center gap-1.5 text-[13px] font-semibold text-sky-300"><Icon name="clock" size={15} />about {s.eta_minutes} min</span>
                 </span>
               </button>
             ))}
           </div>
-          <p className="mt-2 text-[11px] text-subtle">Matched to your diet and allergy labels, open now.</p>
+          <p className="mt-3 text-xs text-subtle">Matched to your diet and allergy labels, open now. Photos show the kind of dish, not the restaurant&apos;s own plate. <Link href="/credits" className="font-semibold underline underline-offset-2">Photo credits</Link></p>
         </section>
       )}
 
       <div className="mt-7 flex flex-wrap gap-2">
-        {plannerEnabled && (
-          <button type="button" onClick={onPlan} className="btn btn-secondary h-10 rounded-full px-4 text-[13px]">
-            <Icon name="plan" size={16} className="text-brand-300" />Group meal planner
-          </button>
-        )}
         {usualLabel && (
           <button type="button" onClick={onUsual} className="btn btn-secondary h-10 rounded-full px-4 text-[13px]">
             <Icon name="receipt" size={16} className="text-ok" />{usualLabel}

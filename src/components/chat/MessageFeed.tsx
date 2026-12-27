@@ -14,6 +14,7 @@ import type { ReactNode, RefObject } from 'react';
 import { GenieAvatar, WorkingDots } from '../brand/Brand';
 import { Icon, type IconName } from '../ui/Icon';
 import { AssistantSawPanel, WhyThisPanel } from './PreviewPanels';
+import { Cooking, ReplyDishes } from './DishPhoto';
 import { TOOL_LABELS, type ChatMsg, type TraceEntry } from './types';
 
 const DONE_LABELS: Record<string, [string, IconName]> = {
@@ -126,7 +127,7 @@ export function MessageFeed({ messages, expandedTrace, onToggleTrace, onShowRest
         if (m.role === 'user') {
           return (
             <div key={m.id} className="flex justify-end animate-rise">
-              <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand-500 px-4 py-2.5 text-[15px] font-medium leading-relaxed text-[#2a0614] shadow-[0_8px_24px_-14px_rgba(255,180,32,0.9)]">{m.content}</div>
+              <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand-500 px-4 py-2.5 text-[15px] font-medium leading-relaxed text-(--on-brand) shadow-[0_8px_24px_-14px_rgba(255,180,32,0.9)]">{m.content}</div>
             </div>
           );
         }
@@ -139,8 +140,9 @@ export function MessageFeed({ messages, expandedTrace, onToggleTrace, onShowRest
             <div className="min-w-0 flex-1">
               {thinking ? (
                 <div className="inline-flex items-center gap-2 rounded-2xl rounded-tl-md bg-ink-850 px-4 py-3 text-sm text-muted ring-1 ring-white/[0.05]">
+                  <Cooking />
+                  <span className="text-base font-bold text-brand-300">{m.traces?.length ? 'Finding food you can eat' : 'Thinking'}</span>
                   <WorkingDots />
-                  <span>{m.traces?.length ? 'Working on it' : 'Thinking'}</span>
                 </div>
               ) : isError ? (
                 <div role="alert" className="rounded-2xl rounded-tl-md border border-bad/30 bg-bad/10 px-4 py-3 text-sm text-bad">
@@ -155,6 +157,8 @@ export function MessageFeed({ messages, expandedTrace, onToggleTrace, onShowRest
                   <Rich text={m.content} />
                 </div>
               )}
+
+              {!thinking && !isError && <ReplyDishes text={m.content} />}
 
               {m.receipt && (
                 <ul className="mt-2 flex flex-wrap gap-1.5 text-[11px]" aria-label="Safety checks">
