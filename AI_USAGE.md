@@ -50,5 +50,6 @@ Independent reviews (run by the owner with ChatGPT) supplied regression tests, k
 ## Redesign, fix pass and live stabilization (26–27 Dec 2026)
 
 - **Claude (Opus 5.5)** did the frontend redesign (PR #2), the spending-limit, budget-meter and home-intent fix pass (merged in `cf657f2`), and the live-agent stabilization (PR #3). For PR #3 it captured live Gemini traces on production through fresh evaluation accounts, about 26 model attempts. These traces located the causes of intents 2, 4, 12 and 37.
+- **Catalog-aware evaluation (27 Dec):** Claude (Opus 5.5) designed and wrote scorer v3, the feasibility engine and its 44 tests, ran the 40-intent live Gemini capture on production `33b3923` through the in-app browser (146 model requests, about $0.11), scored it with v2 and v3, ran the six supplemental MCP controls, and found and corrected a defect in its own first v3 scoring (disclosed in [EVALUATION_METHODOLOGY.md](docs/EVALUATION_METHODOLOGY.md)). The owner approved the work and saved the capture file. Both scorers are ours, not the organizers'.
 - **The owner, using ChatGPT**, ran the independent 40-intent live evaluation in `evals/results/independent/`.
 - **Not done by AI:** merging, production deployment, Neon changes, the hackathon form.

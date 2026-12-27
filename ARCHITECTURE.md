@@ -66,6 +66,7 @@ flowchart TD
 - **Order limit** (additive migration `0006`): `spend_limits` (one row per user: `max_total_inr`, timestamps).
 - **Plans and groups** (additive migrations `0003`, `0004`, `0005`): `cart_constraints` (one row per cart owner: source `plan`|`group`, group id, portions, cap, every diner's rules, revision), `order_previews.constraint_digest` (nullable; the rules a preview was checked under), `groups` (owner, status, restaurant, planned portions, host-stated rules for unjoined spots, cap, revision, frozen/applied revision, order id, expiry), `group_members` (user, role, alias, meal-only extras, ready revision), `group_contributions` (member, dish, quantity, active/declined), `group_invites` (SHA-256 of the secret, expiry, revoked_at). `0005` adds nullable columns: the plan's cuisine / max spice / max arrival minutes on `cart_constraints` and `groups`, the approved snapshot (`groups.frozen_snapshot`: lines, unit prices, total, digest) and `group_members.ready_digest`.
 - **Observability**: `eval_runs` is reserved in the schema. The current CLI writes JSON reports under `evals/results/`.
+- **Evaluation layers**: live runs are captured once from the deployed `/api/chat` (`scripts/browser/live-chat-driver.js`) and scored offline twice from the same capture: strict v2 (`scripts/eval.ts --replay`) and catalog-aware v3 (`scripts/eval-behaviour.ts`, using `src/agent/eval-feasibility.ts` and `src/agent/eval-behaviour.ts`). Neither scorer is imported by the app; they cannot change runtime behaviour. [Method](docs/EVALUATION_METHODOLOGY.md)
 
 ---
 

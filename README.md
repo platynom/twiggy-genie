@@ -9,11 +9,23 @@
 
 **Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, PG 18)
 
-**Live evaluation · 27 Dec 2026.** The protected build of `474d1b2` used Neon, schema `0006_spend_limits`, 120 restaurants and 3,000 dishes.
-- **Gemini 3.5 Flash-Lite scored 34/40 (85%)** on the organizer intents, up from 30/40 on `cf657f2`. The [scored report](evals/results/real-replay-474d1b2-2026-12-27T10-17-58-097Z.json) shows zero observed constraint violations and zero rate-limit responses.
-- [PR #4](https://github.com/platynom/twiggy-genie/pull/4) retained all 34 previous passes. The six unavailable requests used only read-only tools. See the [catalog audit](docs/CATALOG_AUDIT.md).
-- [PR #3](https://github.com/platynom/twiggy-genie/pull/3) recovered intents 2, 4, 12 and 37. All 30 previous passes held. The six remaining misses match known catalog gaps.
+**Live evaluation · 27 Dec 2026, production `33b3923`** (Neon, schema `0006_spend_limits`, 120 restaurants, 3,000 dishes, `gemini-3.5-flash-lite`). Both rows come from the same run of all 40 organizer intents:
+
+| Metric | Result |
+| --- | --- |
+| Catalog-aware correct agent behaviour (our scorer v3) | **40/40 (100%)** |
+| Original strict task success (our scorer v2) | **34/40 (85%)** |
+| Strict passes from the previous run retained | 34/34 |
+| Proven-unavailable requests handled correctly | 6/6 |
+| Observed constraint violations | 0 |
+| Separate MCP capability controls (not organizer intents) | 6/6 |
+| Gemini requests · cost · latency p50/p95 | 146 · $0.113 · 1,675 / 3,425 ms |
+
+Catalog-aware behaviour is our supplementary metric, not an organizer scorer. Six organizer requests cannot be fulfilled from the supplied catalog in their cities: there is no biryani in Pune or Delhi, no restaurant called Spice House 7, and no dessert under ₹150 in Mumbai or Hyderabad. We keep all 40 requests in the denominator and keep the original strict score. A request the catalog cannot satisfy counts as correct only with independently proven catalog evidence, a real search, a truthful reply, a verified alternative where one is offered, and no cart or order change. We found this limitation in our own metric, tested the new checks against false positives (including counterfactual catalogs where the missing dish exists), and kept every earlier result. [Method](docs/EVALUATION_METHODOLOGY.md) · [Judge Q&A](docs/JUDGE_EVALUATION_DEFENSE.md) · [v2 report](evals/results/real-replay-33b3923-2026-12-27T10-58-11-810Z.json) · [v3 report](evals/results/real-behaviour-33b3923-2026-12-27T10-59-05-942Z.json) · [captured run](evals/results/live-captures/capture-33b3923-2026-12-27T10-49-34Z.json)
+
+- History: 30/40 strict on `cf657f2`, then [PR #3](https://github.com/platynom/twiggy-genie/pull/3) fixed intents 2, 4, 12 and 37 (34/40 on `ff90707`), and [PR #4](https://github.com/platynom/twiggy-genie/pull/4) added verified alternatives (34/40 on `474d1b2`). Earlier reports are kept unchanged.
 - **Deterministic mock** (not a model benchmark, scorer v2): 34/40 organizer intents, 16/16 external MCP tasks, 31/31 synthetic scenarios, 0 violations.
+- We make no claim about the organizers' 15 hidden MCP tasks.
 
 [Details and caveats](#eval-results).
 
@@ -274,7 +286,8 @@ LIVE and MOCK results are kept in **strictly separate tables** (never mixed). Al
 | Same, paced retry of the 28 provider-affected cases (≈13 s between intents) | [real-live-…06-41-54](evals/results/independent/real-live-2026-12-27T06-41-54-484Z.json) | `gemini` / `gemini-3.5-flash-lite` | 28 | 21/28 | 0 | 4.86 | 8,790ms / 19,540ms | 330,427 / 4,162 | $0.109533 | 0 |
 | **Combined (retained per-intent rows)** | both files above | `gemini` / `gemini-3.5-flash-lite` | 40 | **30/40 (75%)** | **0** | — | — | 403,698 / 5,058 | $0.133754 | 4 (187 attempts) |
 | Protected build `ff90707`, live `/api/chat` with offline replay scoring | [scored report](evals/results/real-replay-ff90707-2026-12-27T09-39-16-353Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.125 | 2,462ms / 4,278ms | 337,058 / 3,727 | $0.110435 | 0 (147 attempts) |
-| Verified alternatives `474d1b2`, live `/api/chat` with offline replay scoring | [scored report](evals/results/real-replay-474d1b2-2026-12-27T10-17-58-097Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.6 | 2108ms / 3624ms | 331832 / 3627 | $0.108617 | 0 (146 attempts) |
+| Verified alternatives `474d1b2`, live `/api/chat` with offline replay scoring | [scored report](evals/results/real-replay-474d1b2-2026-12-27T10-17-58-097Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.6 | 2,108ms / 3,624ms | 331,832 / 3,627 | $0.108617 | 0 (146 attempts) |
+| Production `33b3923`, live `/api/chat` with offline replay scoring ([capture](evals/results/live-captures/capture-33b3923-2026-12-27T10-49-34Z.json)) | [strict v2](evals/results/real-replay-33b3923-2026-12-27T10-58-11-810Z.json) · [catalog-aware v3: 40/40](evals/results/real-behaviour-33b3923-2026-12-27T10-59-05-942Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.575 | 1,675ms / 3,425ms | 346,900 / 3,668 | $0.113240 | 0 (146 attempts) |
 
 **Verified alternatives on `474d1b2`.** The same 40 requests ran once through the protected build with 17 previews and 5 simulated orders. All 40 were scored. The six catalog misses still count as failures. A tool-verified offer requires consent and does not count as a matching preview. The independent MCP scenarios are reported separately in the [catalog audit](docs/CATALOG_AUDIT.md).
 
