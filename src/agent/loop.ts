@@ -4,7 +4,7 @@
  * Called by: src/app/api/chat/route.ts, scripts/eval.ts.
  */
 
-import { alternativeOffer, checkRequestedTarget, findObservedDish, isVagueFoodRequest, VAGUE_REQUEST_QUESTION } from './request-guards';
+import { alternativeOffer, checkRequestedTarget, findObservedDish, isGenericReask, isVagueFoodRequest, VAGUE_REQUEST_QUESTION } from './request-guards';
 import { TwiggyMcpClient } from './mcp-client';
 import { decideMockStep } from './mock-provider';
 import { extractQuantity, formatPreviewReply, type PreviewReplyInput } from './mock-parsers';
@@ -153,6 +153,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   let estimatedCostUsd = 0;
   let rateLimit429Count = 0;
   let llmCalls = 0;
+  let sentBackReask = false;
   let finalReply = '';
   let lastCart: unknown;
   let lastPreview: unknown;
@@ -302,6 +303,19 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       }
 
       if (modelReplied && decisionReply !== undefined && await finishUnavailable(step)) break;
+
+      // The search already returned suitable dishes, but the model asks "what would you like?" with
+      // no option in it (seen live). Send that back once; it may choose, or name the options it found.
+      if (modelReplied && decisionReply !== undefined && !sentBackReask && step < MAX_TOOL_STEPS && !clarificationAnswered &&
+          !traces.some(({ tool }) => !READ_ONLY_TOOLS.has(tool)) && isGenericReask(decisionReply, stepResults)) {
+        sentBackReask = true;
+        stepResults.push({ tool: 'search_restaurants', isError: true, data: {
+          error_code: 'OPTIONS_ALREADY_FOUND',
+          message: 'Your searches in this turn already returned open restaurants with dishes allowed for this user, so a general question about what they want is not needed.',
+          next_step: 'If the user asked for food, choose the best match for their words from those results, add it and preview it (the user still has to confirm). If they were only browsing, name two or three of the options found.',
+        } });
+        continue;
+      }
 
       if (decisionReply !== undefined) {
         const question = /[?？]+/u.exec(decisionReply);

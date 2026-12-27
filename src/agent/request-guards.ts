@@ -211,3 +211,21 @@ export function describeOffer(dish: ObservedDish, quantity: number, profileAller
       : ` The catalog lists its allergens as ${listed.join(', ')}, which does not include ${profileAllergens.map((a) => a.replace('_', ' ')).join(' or ')}.`;
   return `${quantity}× ${dish.name}${where}${price}.${recorded}`;
 }
+
+const GENERIC_REASK = /\b(?:what|which)\b[^?]*\b(?:dish|dishes|cuisine|food|meal|restaurant|order|eat|have|mood)\b[^?]*\?/i;
+
+/**
+ * True when the reply only asks what the user wants although a search in this turn returned open
+ * restaurants with sample dishes (search_restaurants lists only profile-compliant, available ones).
+ * A question that names any restaurant or dish it found is a real question and is left alone.
+ */
+export function isGenericReask(reply: string, observations: Array<{ tool: string; isError: boolean; data: unknown }>): boolean {
+  if (!GENERIC_REASK.test(reply)) return false;
+  const text = reply.toLowerCase();
+  const open = observations
+    .filter((o) => o.tool === 'search_restaurants' && !o.isError)
+    .flatMap((o) => (o.data as SearchData | null)?.restaurants ?? [])
+    .filter((r) => r.is_open !== false);
+  const names = open.flatMap((r) => [r.name, ...(r.sample_dishes ?? []).map((d) => d.name?.replace(/\s*\([^)]*\)\s*$/, ''))]);
+  return open.some((r) => (r.sample_dishes ?? []).length > 0) && !names.some((n) => n && text.includes(n.toLowerCase()));
+}
