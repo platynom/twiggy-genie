@@ -234,6 +234,23 @@ export default function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages]);
 
+  // Photos and refreshed suggestions change the feed's height just after a reply. Keep the newest
+  // message in view for a moment, and stop at once when the user scrolls or taps.
+  const followUntil = useRef(0);
+  function follow() { followUntil.current = Date.now() + 2500; }
+  useEffect(() => {
+    const feed = scrollRef.current;
+    if (!feed?.firstElementChild) return;
+    const grown = new ResizeObserver(() => {
+      if (Date.now() < followUntil.current) { feed.scrollTop = feed.scrollHeight; setAtBottom(true); }
+    });
+    grown.observe(feed.firstElementChild);
+    const stop = () => { followUntil.current = 0; };
+    const acts = ['pointerdown', 'wheel', 'touchmove'] as const;
+    acts.forEach((a) => feed.addEventListener(a, stop, { passive: true }));
+    return () => { grown.disconnect(); acts.forEach((a) => feed.removeEventListener(a, stop)); };
+  }, []);
+
   function onFeedScroll() {
     const el = scrollRef.current;
     if (!el) return;
@@ -388,7 +405,7 @@ export default function ChatPage() {
 
   /** Shows the user's words and Genie's reply for a turn the page answers itself. */
   function localTurn(userText: string, reply: Partial<ChatMsg> & { content: string }) {
-    setAtBottom(true); setInput(''); voice.cancelVoiceInput(); setAgentState({});
+    follow(); setAtBottom(true); setInput(''); voice.cancelVoiceInput(); setAgentState({});
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setMessages((prev) => [...prev, { id: `u-${id}`, role: 'user', content: userText }, { id: `a-${id}`, role: 'assistant', ...reply }]);
     voice.speakText(reply.content);
@@ -559,6 +576,7 @@ export default function ChatPage() {
           } else if (payload.type === 'text_delta' && payload.text) {
             setMessages((prev) => prev.map((m) => (m.id === assistantId ? { ...m, content: payload.text! } : m)));
           } else if (payload.type === 'done') {
+            if (scrollRef.current && scrollRef.current.scrollHeight - scrollRef.current.scrollTop - scrollRef.current.clientHeight < 160) follow();
             if (payload.state) setAgentState(payload.state);
             if (payload.reply) voice.speakText(payload.reply);
             setMessages((prev) =>
