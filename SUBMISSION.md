@@ -5,7 +5,7 @@
 ```text
 Twiggy Genie lets you order food by chatting or through any MCP assistant such as Claude or Cursor: it finds safe dishes, plans group meals within a budget and tracks simulated delivery live.
 One Next.js + Neon app serves a commerce API and 8 bearer-authenticated MCP tools shared by our Gemini agent and external clients; diet, allergy, spending-limit and confirmation rules are enforced on the server.
-Next: OAuth for public connectors, a shared rate limiter with a backup model, and real restaurant availability and courier tracking.
+Next: OAuth for public connectors, a shared rate limiter across server instances, and real restaurant availability and courier tracking.
 ```
 
 ## Eval figures
@@ -14,7 +14,7 @@ Next: OAuth for public connectors, a shared rate limiter with a backup model, an
 | --- | --- | --- | --- |
 | Historical LIVE baseline (21 Dec) | 38/40 | 16/16 | 0 reported; **2 under scorer v2** (intents 1 and 28 over budget) |
 | LIVE on production `cf657f2` (27 Dec, independent run via `/api/chat`, paced retry after 429s) | 30/40 | not re-run | 0 observed |
-| LIVE on candidate PR #3 | not executed | not executed | — |
+| LIVE on `ff90707` (27 Dec, [scored report](evals/results/real-replay-ff90707-2026-12-27T09-39-16-353Z.json)) | 34/40 (85%) | not re-run | 0 observed |
 | Current MOCK (27 Dec candidate, scorer v2; not a model benchmark) | 34/40 | 16/16 | 0 in both suites |
 
 The historical scorer could accept missing orders. The stricter run counted six unavailable catalog requests as failures, with 17 previews and five completed orders. The other scenarios include refusals and clarifications. The [README](README.md#eval-results) links the results. The [deployment checklist](DEPLOY_CHECKLIST.md) describes the live refresh.

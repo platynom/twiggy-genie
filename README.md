@@ -9,9 +9,9 @@
 
 **Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, PG 18)
 
-**Status (27 Dec 2026).** Production runs `cf657f2` (Neon, schema `0006_spend_limits`, 120 restaurants / 3,000 dishes).
-- **Live Gemini on production** (`gemini-3.5-flash-lite`, independent run through `/api/chat`, scorer v2): **30/40 with 0 observed constraint violations**. Four failures were agent behaviour (intents 2, 4, 12, 37); six were catalog gaps.
-- **Candidate fix:** [PR #3](https://github.com/platynom/twiggy-genie/pull/3) corrects the four agent failures in code. Its live Gemini run is **not yet executed**.
+**Live evaluation · 27 Dec 2026.** The protected build of `ff90707` used Neon, schema `0006_spend_limits`, 120 restaurants and 3,000 dishes.
+- **Gemini 3.5 Flash-Lite scored 34/40 (85%)** on the organizer intents, up from 30/40 on `cf657f2`. The [scored report](evals/results/real-replay-ff90707-2026-12-27T09-39-16-353Z.json) shows zero observed constraint violations and zero rate-limit responses.
+- [PR #3](https://github.com/platynom/twiggy-genie/pull/3) recovered intents 2, 4, 12 and 37. All 30 previous passes held. The six remaining misses match known catalog gaps.
 - **Deterministic mock** (not a model benchmark, scorer v2): 34/40 organizer intents, 16/16 external MCP tasks, 31/31 synthetic scenarios, 0 violations.
 
 [Details and caveats](#eval-results).
@@ -270,9 +270,11 @@ LIVE and MOCK results are kept in **strictly separate tables** (never mixed). Al
 | Independent run on **production `cf657f2`** through `/api/chat` (27 Dec), first pass | [real-live-…06-30-34](evals/results/independent/real-live-2026-12-27T06-30-34-926Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 | 9/40 *(28 cases hit provider cooldown after 4 × HTTP 429; not functional results)* | 0 | — | — | 73,271 / 896 | $0.024221 | 4 |
 | Same, paced retry of the 28 provider-affected cases (≈13 s between intents) | [real-live-…06-41-54](evals/results/independent/real-live-2026-12-27T06-41-54-484Z.json) | `gemini` / `gemini-3.5-flash-lite` | 28 | 21/28 | 0 | 4.86 | 8,790ms / 19,540ms | 330,427 / 4,162 | $0.109533 | 0 |
 | **Combined (retained per-intent rows)** | both files above | `gemini` / `gemini-3.5-flash-lite` | 40 | **30/40 (75%)** | **0** | — | — | 403,698 / 5,058 | $0.133754 | 4 (187 attempts) |
-| Candidate [PR #3](https://github.com/platynom/twiggy-genie/pull/3) | — | — | 40 | **not executed** *(needs an isolated preview deployment with provider keys)* | — | — | — | — | — | — |
+| Protected build `ff90707`, live `/api/chat` with offline replay scoring | [scored report](evals/results/real-replay-ff90707-2026-12-27T09-39-16-353Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.125 | 2,462ms / 4,278ms | 337,058 / 3,727 | $0.110435 | 0 (147 attempts) |
 
-**About the 27 Dec independent run.** It was adapted from `scripts/eval.ts` to call the deployed `/api/chat` endpoint, so clarification counts and gate state are reconstructed from the streamed reply (a question mark counts as a clarification); treat them as approximate. Failing intents: 2, 4, 12 and 37 (agent behaviour, diagnosed below) and 5, 6, 15, 20, 29, 34 (catalog gaps). Traces captured on production for the four agent failures:
+**27 Dec follow-up.** One pass covered all 40 intents with 17 previews and five simulated orders. No cases were incomplete or affected by provider errors. IDs 5, 6, 15, 20, 29 and 34 lacked previews. Intent 12 correctly refused egg fried rice and left the cart unchanged. Its reply mentioned chicken and veg fried rice even though the menu only verified Schezwan fried rice as an alternative. The scorer checks refusal and allergy compliance, so it does not capture this wording issue. See the [replay method](docs/EVAL_REPLAY.md).
+
+**About the 27 Dec independent run on `cf657f2`.** It was adapted from `scripts/eval.ts` to call the deployed `/api/chat` endpoint, so clarification counts and gate state are reconstructed from the streamed reply (a question mark counts as a clarification); treat them as approximate. Failing intents: 2, 4, 12 and 37 (agent behaviour, diagnosed below) and 5, 6, 15, 20, 29, 34 (catalog gaps). Traces captured on production for the four agent failures:
 - **4, "something nice":** Gemini added a dish it had not read from a menu and previewed it, without asking.
 - **12, "egg fried rice" with an egg allergy:** Gemini silently previewed Kung Pao Chicken.
 - **2 and 37:** Gemini searched `cuisine: "Jain"` five or six times. No catalog name contains "jain" (the tool schema listed it as a cuisine example), so every search returned 0. In intent 37 it then wrongly said no Jain gluten-free food existed.
