@@ -1,0 +1,17 @@
+{
+ "kind": "supplemental tool-level MCP controls (not organizer intents)",
+ "target": "https://twiggy-genie-xi.vercel.app",
+ "revision": "3adf578f95a7b1024945d30b242143fe08547e3c",
+ "at": "2026-12-27T16:48:02.508Z",
+ "method": "scripts/browser/catalog-controls-browser.js run in a browser tab on the deployment: same six scenarios and assertions as scripts/catalog-controls.mjs; disposable eval users; simulated orders cancelled",
+ "passed": 6,
+ "total": 6,
+ "log": [
+  "PASS D0076 R004 Royal Corner 4 (Hyderabad) 10 × Paneer Biryani preview ₹3430 first place_order refused HIGH_VALUE_ACK_REQUIRED; simulated order placed then cancelled",
+  "PASS D0153 R007 Dosa Junction 7 (Bengaluru) 1 × Fruit Custard preview ₹148",
+  "PASS D0478 R020 Green House 20 (Mumbai) 2 × Hyderabadi Chicken Biryani preview ₹818 simulated order placed then cancelled",
+  "PASS D0083 R004 Royal Corner 4 (Hyderabad) 2 × Hyderabadi Chicken Biryani (Combo) preview ₹686 simulated order placed then cancelled",
+  "PASS D1354 R055 Desi Cafe 55 (Bengaluru) 1 × Fruit Custard preview ₹100",
+  "PASS D2158 R087 Dosa Co 87 (Delhi) 1 × Gulab Jamun (Large) preview ₹100"
+ ]
+}
