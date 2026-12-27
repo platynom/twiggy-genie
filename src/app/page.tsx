@@ -8,8 +8,7 @@ import Link from 'next/link';
 import { currentUser } from '@/components/SiteHeader';
 import { HeroComposer } from '@/components/home/HeroComposer';
 import { IntentLink } from '@/components/home/IntentLink';
-import { CATALOG_CUISINES, CuisineArt } from '@/components/home/CuisineArt';
-import { GenieAvatar } from '@/components/brand/Brand';
+import { Thali } from '@/components/home/Thali';
 import { Icon, type IconName } from '@/components/ui/Icon';
 import { isEnabled } from '@/lib/flags';
 
@@ -31,105 +30,73 @@ export default async function HomePage() {
 
   return (
     <main id="main" className="overflow-x-clip">
-      {/* Hero */}
-      <section className="relative mx-auto grid max-w-7xl items-center gap-10 px-4 pb-14 pt-10 sm:px-6 md:pt-16 lg:grid-cols-[1.1fr_0.9fr] lg:gap-14 lg:pb-20">
-        <div className="animate-rise">
-          <p className="eyebrow">{firstName ? `Welcome back, ${firstName}` : 'Your AI food concierge'}</p>
-          <h1 className="mt-3 font-display text-[2.5rem] font-extrabold leading-[1.05] tracking-tight text-fg sm:text-6xl">
-            Good food.<br /><span className="bg-gradient-to-r from-brand-300 via-brand-400 to-brand-600 bg-clip-text text-transparent">Planned around you.</span>
-          </h1>
-          <p className="mt-5 max-w-xl text-base leading-relaxed text-muted sm:text-lg">
-            Tell Genie what you&apos;re craving. It finds food that fits your taste, budget and dietary needs, and it never places an order until you confirm.
-          </p>
-          <div className="mt-8 max-w-xl"><HeroComposer signedIn={!!user} /></div>
-        </div>
-
-        {/* Illustrative preview of the flow (no catalog data, no prices) */}
-        <div className="relative mx-auto w-full max-w-md animate-rise [animation-delay:80ms] lg:max-w-none" aria-hidden="true">
-          <div className="absolute -inset-6 rounded-[2rem] bg-gradient-to-br from-brand-500/15 via-transparent to-sky-500/10 blur-2xl" />
-          <div className="surface-raised relative overflow-hidden p-4 sm:p-5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5"><GenieAvatar size={34} /><div><p className="text-sm font-semibold text-fg">Genie</p><p className="text-[11px] text-subtle">How a request flows</p></div></div>
-              <span className="chip text-[11px]">Illustration</span>
-            </div>
-            <div className="mt-4 ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-brand-500 px-3.5 py-2 text-sm font-medium text-[#1a0d00]">Dinner for four under ₹1,600, one of us can&apos;t have dairy</div>
-            <div className="mt-3 grid grid-cols-4 gap-2">
-              {(['South Indian', 'North Indian', 'Biryani', 'Healthy'] as const).map((c) => (
-                <div key={c} className="overflow-hidden rounded-xl ring-1 ring-white/10"><CuisineArt cuisine={c} className="aspect-square w-full" /></div>
-              ))}
-            </div>
-            <ul className="mt-4 space-y-2 text-[13px]">
-              {[
-                ['users', '4 portions, one restaurant'],
-                ['wallet', 'Total kept within ₹1,600'],
-                ['leaf', 'Every dish checked against “no dairy” labels'],
-                ['shield', 'Nothing is ordered until you confirm'],
-              ].map(([icon, text]) => (
-                <li key={text} className="flex items-center gap-2.5 rounded-xl bg-white/[0.03] px-3 py-2 text-muted">
-                  <Icon name={icon as IconName} size={16} className="text-brand-300" /> {text}
-                </li>
-              ))}
-            </ul>
+      {/* Hero: tap a bowl or type a craving */}
+      <section className="relative bg-marigold text-maroon">
+        <div className="awning" aria-hidden="true" />
+        <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 pb-14 pt-8 sm:px-6 lg:min-h-[calc(100dvh-5rem)] lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:gap-12 lg:pb-16 lg:pt-4">
+          <div className="min-w-0">
+            {firstName && <p className="text-base font-bold">Welcome back, {firstName}.</p>}
+            <h1 className="show mt-2 text-[3.25rem] sm:text-[5rem] lg:text-[4.25rem] xl:text-[5.25rem] 2xl:text-[5.75rem]">Bhook lagi?<br /><span className="text-rani">Just tell Genie.</span></h1>
+            <p className="mt-6 max-w-lg text-lg font-medium leading-relaxed">
+              Say what you&apos;re hungry for, in English, Hinglish or Hindi. Genie finds food that fits your diet, allergies and budget, and never orders until you say yes.
+            </p>
+            <div className="mt-7 max-w-xl"><HeroComposer signedIn={!!user} /></div>
+          </div>
+          <div className="mx-auto w-full max-w-[min(38rem,calc(100dvh-9rem))] min-w-0 max-lg:max-w-[34rem]">
+            <Thali interactive signedIn={!!user} />
+            <p className="mt-6 text-center text-sm font-bold">Eight bowls, eight cuisines. Tap one to start.</p>
           </div>
         </div>
       </section>
 
-      {/* Cuisines from the catalog */}
-      <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6" aria-labelledby="cuisines-h">
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <h2 id="cuisines-h" className="text-2xl font-bold text-fg sm:text-[1.75rem]">What are you in the mood for?</h2>
-            <p className="mt-1.5 text-sm text-muted">The eight cuisines in our restaurant catalog. Pick one and Genie takes it from there.</p>
-          </div>
-        </div>
-        <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:gap-4">
-          {CATALOG_CUISINES.map((c) => (
-            <IntentLink key={c} intent={{ kind: 'cuisine', cuisine: c }} signedIn={!!user}
-              className="group relative overflow-hidden rounded-2xl ring-1 ring-white/[0.07] transition hover:-translate-y-0.5 hover:ring-brand-400/50">
-              <CuisineArt cuisine={c} className="aspect-[4/3] w-full transition duration-300 group-hover:scale-[1.04]" />
-              <div className="absolute inset-x-0 bottom-0 flex items-center justify-between bg-gradient-to-t from-ink-950/95 via-ink-950/60 to-transparent px-3.5 pb-3 pt-8">
-                <span className="font-display text-[15px] font-bold text-fg">{c}</span>
-                <Icon name="arrow" size={16} className="text-brand-300 opacity-0 transition group-hover:opacity-100" />
-              </div>
-            </IntentLink>
-          ))}
-        </div>
-      </section>
-
-      {/* Features */}
-      <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6" aria-labelledby="features-h">
-        <h2 id="features-h" className="text-2xl font-bold text-fg sm:text-[1.75rem]">Smart where it matters. Strict where it counts.</h2>
-        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:gap-4">
-          {features.map((f) => (
-            <div key={f.title} className="surface flex flex-col p-5">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand-500/10 text-brand-300 ring-1 ring-brand-400/20"><Icon name={f.icon} size={20} /></span>
-              <h3 className="mt-4 text-base font-bold text-fg">{f.title}</h3>
-              <p className="mt-1.5 flex-1 text-sm leading-relaxed text-muted">{f.body}</p>
-              {f.href && <Link href={f.href} className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-brand-300 hover:text-brand-200">{f.cta}<Icon name="chevron" size={15} /></Link>}
-              {f.plan && <IntentLink intent={{ kind: 'plan' }} signedIn={!!user} className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-brand-300 hover:text-brand-200">{f.cta}<Icon name="chevron" size={15} /></IntentLink>}
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Safety */}
-      <section className="mx-auto max-w-7xl px-4 pb-16 sm:px-6" aria-labelledby="safety-h">
-        <div className="surface relative overflow-hidden p-6 sm:p-8">
-          <div className="absolute -right-24 -top-24 h-64 w-64 rounded-full bg-brand-500/10 blur-3xl" />
-          <h2 id="safety-h" className="relative text-xl font-bold text-fg sm:text-2xl">How every order stays in your hands</h2>
-          <ol className="relative mt-6 grid gap-4 md:grid-cols-4">
+      {/* What happens to a request: the bill */}
+      <section className="mx-auto grid max-w-7xl items-center gap-12 px-4 py-20 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,25rem)] lg:gap-20 lg:py-28" aria-labelledby="safety-h">
+        <div>
+          <h2 id="safety-h" className="show text-4xl text-fg sm:text-6xl">No yes, no order.</h2>
+          <ol className="mt-10 divide-y divide-white/10 border-y border-white/10">
             {[
-              ['receipt', 'Preview first', 'Genie shows the exact dishes, total and checks before anything is ordered.'],
-              ['check', 'You confirm', 'Only an explicit “yes” after that preview places the order, once.'],
-              ['alert', 'Above ₹2,000', 'A second confirmation with the exact amount is required.'],
-              ['shield', 'Untrusted text stays out', 'Restaurant-written descriptions are withheld from the AI to stop hidden instructions.'],
-            ].map(([icon, title, body], i) => (
-              <li key={title} className="flex gap-3">
-                <span className="flex h-9 w-9 flex-none items-center justify-center rounded-full bg-ink-800 text-sm font-bold text-brand-300 ring-1 ring-white/10">{i + 1}</span>
-                <div><p className="flex items-center gap-1.5 font-semibold text-fg"><Icon name={icon as IconName} size={15} className="text-brand-300" />{title}</p><p className="mt-1 text-sm text-muted">{body}</p></div>
+              ['See it first', 'Genie shows the exact dishes, the total and every check before anything is ordered.'],
+              ['Then say yes', 'Only a clear “yes” after that preview places the order, and only once.'],
+              ['Above ₹2,000, say it twice', 'A big order needs a second yes with the exact amount.'],
+            ].map(([title, body], i) => (
+              <li key={title} className="grid grid-cols-[3rem_1fr] gap-x-4 py-5 sm:grid-cols-[4.5rem_1fr]">
+                <span className="show text-4xl text-brand-500 sm:text-5xl">{i + 1}</span>
+                <div><h3 className="text-lg font-bold text-fg">{title}</h3><p className="mt-1 max-w-lg text-[15px] leading-relaxed text-muted">{body}</p></div>
               </li>
             ))}
           </ol>
+          <p className="mt-6 max-w-xl text-sm leading-relaxed text-subtle">Descriptions written by restaurants are kept away from the AI, so hidden instructions in them can&apos;t place an order.</p>
+        </div>
+        <figure className="mx-auto w-full max-w-sm rotate-2 drop-shadow-[0_30px_40px_rgba(0,0,0,0.45)]">
+          <div className="bill px-6 pt-7">
+            <p className="show text-center text-3xl">Preview</p>
+            <p className="mt-1 text-center text-sm">“Dinner for four under ₹1,600, one of us can&apos;t have dairy”</p>
+            <ul className="mt-5 space-y-3 border-t-2 border-dashed border-maroon/30 pt-5 text-[15px] font-medium">
+              {['4 portions from one restaurant', 'Total kept within ₹1,600', 'Every dish checked for dairy', 'Restaurant open right now'].map((t) => (
+                <li key={t} className="flex items-center gap-3"><Icon name="check" size={18} strokeWidth={3} className="text-[#1f7a3d]" />{t}</li>
+              ))}
+            </ul>
+            <p className="mx-auto mb-3 mt-7 w-fit -rotate-6 rounded-md border-[3px] border-rani px-4 py-1.5 font-display text-lg font-extrabold uppercase text-rani">Not ordered yet</p>
+          </div>
+          <figcaption className="sr-only">Illustration of an order preview waiting for confirmation</figcaption>
+        </figure>
+      </section>
+
+      {/* Features */}
+      <section className="bg-rani" aria-labelledby="features-h">
+        <div className="mx-auto max-w-7xl px-4 py-20 sm:px-6 lg:py-28">
+          <h2 id="features-h" className="show max-w-3xl text-4xl text-fg sm:text-6xl">Fussy eaters, big groups, tight budgets.</h2>
+          <div className="mt-12 grid gap-x-12 gap-y-10 sm:grid-cols-2 lg:grid-cols-3">
+            {features.map((f) => (
+              <div key={f.title} className="flex flex-col">
+                <Icon name={f.icon} size={30} className="text-marigold" strokeWidth={2} />
+                <h3 className="mt-4 text-xl font-bold text-fg">{f.title}</h3>
+                <p className="mt-2 text-[15px] leading-relaxed text-fg">{f.body}</p>
+                {f.href && <Link href={f.href} className="mt-3 inline-flex w-fit items-center gap-1 text-[15px] font-bold text-fg underline decoration-marigold decoration-2 underline-offset-4 hover:decoration-fg">{f.cta}<Icon name="chevron" size={16} /></Link>}
+                {f.plan && <IntentLink intent={{ kind: 'plan' }} signedIn={!!user} className="mt-3 inline-flex w-fit items-center gap-1 text-[15px] font-bold text-fg underline decoration-marigold decoration-2 underline-offset-4 hover:decoration-fg">{f.cta}<Icon name="chevron" size={16} /></IntentLink>}
+              </div>
+            ))}
+          </div>
         </div>
       </section>
 

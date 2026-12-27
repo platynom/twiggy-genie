@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CATALOG_CUISINES } from '@/components/home/CuisineArt';
+import { CATALOG_CUISINES } from '@/components/home/cuisines';
 import { SERVED_CITIES } from '@/lib/cities';
 
 const root = process.cwd();

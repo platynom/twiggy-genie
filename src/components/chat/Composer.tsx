@@ -62,7 +62,7 @@ export function Composer(p: ComposerProps) {
         className="max-h-40 min-h-10 min-w-0 flex-1 resize-none bg-transparent px-2 py-2.5 text-[15px] leading-5 text-fg outline-none placeholder:text-subtle"
       />
       <button type="submit" disabled={p.sending || !p.value.trim()} aria-label="Send"
-        className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-brand-500 text-[#1a0d00] transition hover:bg-brand-400 disabled:bg-ink-700 disabled:text-subtle">
+        className="flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-brand-500 text-[#2a0614] transition hover:bg-brand-400 disabled:bg-ink-700 disabled:text-subtle">
         {p.sending ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <Icon name="send" size={19} strokeWidth={2.2} />}
         <span className="sr-only">Send</span>
       </button>

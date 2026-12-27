@@ -60,12 +60,12 @@ const BADGE: Record<string, { icon: IconName; cls: string }> = {
 function ProposalView({ p, label, selected, onSelect }: { p: Proposal; label: string; selected: boolean; onSelect: () => void }) {
   const badge = BADGE[label] ?? BADGE.primary;
   return (
-    <label className={`relative block cursor-pointer rounded-2xl p-4 ring-1 transition ${selected ? 'bg-brand-500/[0.06] ring-brand-400/70 shadow-[0_10px_30px_-18px_rgba(255,138,31,0.8)]' : 'bg-ink-900 ring-white/[0.07] hover:ring-white/20'}`}>
+    <label className={`relative block cursor-pointer rounded-2xl p-4 ring-1 transition ${selected ? 'bg-brand-500/[0.06] ring-brand-400/70 shadow-[0_10px_30px_-18px_rgba(255,180,32,0.8)]' : 'bg-ink-900 ring-white/[0.07] hover:ring-white/20'}`}>
       <input type="radio" name="plan-option" checked={selected} onChange={onSelect} className="peer sr-only" />
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <span className="flex items-center gap-1.5">
-            <span className={`flex h-4 w-4 items-center justify-center rounded-full ring-1 ${selected ? 'bg-brand-500 text-[#1a0d00] ring-brand-400' : 'ring-white/25'}`} aria-hidden="true">{selected && <Icon name="check" size={10} strokeWidth={3} />}</span>
+            <span className={`flex h-4 w-4 items-center justify-center rounded-full ring-1 ${selected ? 'bg-brand-500 text-[#2a0614] ring-brand-400' : 'ring-white/25'}`} aria-hidden="true">{selected && <Icon name="check" size={10} strokeWidth={3} />}</span>
             <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${badge.cls}`}><Icon name={badge.icon} size={12} />{LABELS[label] ?? label}</span>
           </span>
           <p className="mt-2 truncate font-display text-[15px] font-bold text-fg"><span className="sr-only">{LABELS[label] ?? label}: </span>{p.restaurant_name}</p>

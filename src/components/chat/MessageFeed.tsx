@@ -126,7 +126,7 @@ export function MessageFeed({ messages, expandedTrace, onToggleTrace, onShowRest
         if (m.role === 'user') {
           return (
             <div key={m.id} className="flex justify-end animate-rise">
-              <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand-500 px-4 py-2.5 text-[15px] font-medium leading-relaxed text-[#1a0d00] shadow-[0_8px_24px_-14px_rgba(255,138,31,0.9)]">{m.content}</div>
+              <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-brand-500 px-4 py-2.5 text-[15px] font-medium leading-relaxed text-[#2a0614] shadow-[0_8px_24px_-14px_rgba(255,180,32,0.9)]">{m.content}</div>
             </div>
           );
         }

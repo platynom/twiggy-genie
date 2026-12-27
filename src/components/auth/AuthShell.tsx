@@ -6,7 +6,7 @@
  */
 'use client';
 import { useState, type ReactNode } from 'react';
-import { BrandMark } from '../brand/Brand';
+import { Thali } from '../home/Thali';
 import { Icon, type IconName } from '../ui/Icon';
 
 export function AuthShell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
@@ -17,17 +17,17 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
   ];
   return (
     <main id="main" className="mx-auto grid min-h-[calc(100dvh-3.5rem)] max-w-6xl items-center gap-10 px-4 py-10 sm:px-6 lg:grid-cols-[1fr_minmax(0,460px)]">
-      <div className="hidden lg:block">
-        <BrandMark size={48} />
-        <h2 className="mt-6 font-display text-4xl font-extrabold leading-tight text-fg">Food that fits you,<br /><span className="text-brand-400">every single order.</span></h2>
-        <ul className="mt-8 space-y-4">
+      <div className="hidden self-start lg:sticky lg:top-24 lg:block">
+        <Thali className="w-full max-w-[21rem]" />
+        <h2 className="show mt-10 text-5xl text-fg">Food that fits you,<br /><span className="text-brand-500">every single order.</span></h2>
+        <ul className="mt-6 space-y-3">
           {points.map(([icon, text]) => (
             <li key={text} className="flex items-center gap-3 text-muted"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-500/10 text-brand-300 ring-1 ring-brand-400/20"><Icon name={icon} size={18} /></span>{text}</li>
           ))}
         </ul>
       </div>
       <div className="surface-raised w-full p-6 sm:p-8 animate-rise">
-        <h1 className="font-display text-2xl font-bold text-fg">{title}</h1>
+        <h1 className="show text-4xl text-fg">{title}</h1>
         <p className="mt-1 text-sm text-muted">{subtitle}</p>
         <div className="mt-6">{children}</div>
       </div>

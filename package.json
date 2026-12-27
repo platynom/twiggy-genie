@@ -38,6 +38,7 @@
     "@electric-sql/pglite": "0.6.3",
     "@fontsource-variable/inter": "^5.3.2",
     "@fontsource-variable/manrope": "^5.3.2",
+    "@fontsource/rozha-one": "^6.0.0",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@neondatabase/serverless": "1.2.2",
     "@next/swc-wasm-nodejs": "16.5.3",

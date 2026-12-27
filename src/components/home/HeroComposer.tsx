@@ -37,7 +37,7 @@ export function HeroComposer({ signedIn }: { signedIn: boolean }) {
 
   return (
     <div className="w-full">
-      <form onSubmit={onSubmit} className="group relative flex items-center gap-2 rounded-2xl border border-white/10 bg-ink-900/90 p-2 shadow-[0_20px_60px_-25px_rgba(255,138,31,0.45)] transition focus-within:border-brand-400/70">
+      <form onSubmit={onSubmit} className="flex items-center gap-2 rounded-2xl bg-ink-950 p-2 shadow-[0_18px_30px_-16px_rgba(90,20,0,0.8)] outline-3 outline-offset-2 outline-transparent transition focus-within:outline-rani">
         <Icon name="sparkle" size={20} className="ml-2 text-brand-400" />
         <label htmlFor="hero-ask" className="sr-only">What are you craving?</label>
         <input id="hero-ask" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off"
@@ -50,12 +50,12 @@ export function HeroComposer({ signedIn }: { signedIn: boolean }) {
       </form>
       <div className="mt-4 flex flex-wrap gap-2" aria-label="Example requests">
         {EXAMPLES.map((ex) => (
-          <button key={ex} type="button" onClick={() => go(ex)} className="chip chip-action py-1.5 text-[13px]">
+          <button key={ex} type="button" onClick={() => go(ex)} className="rounded-full max-sm:nth-[n+4]:hidden border-2 border-maroon/70 px-3.5 py-1.5 text-[13px] font-bold text-maroon transition-colors hover:bg-maroon hover:text-marigold">
             {ex}
           </button>
         ))}
       </div>
-      {!signedIn && <p className="mt-3 text-xs text-subtle">You&apos;ll be asked to log in first; your request is kept for this tab only.</p>}
+      {!signedIn && <p className="mt-3 text-[13px] font-medium text-maroon">You&apos;ll be asked to log in first; your request is kept for this tab only.</p>}
     </div>
   );
 }

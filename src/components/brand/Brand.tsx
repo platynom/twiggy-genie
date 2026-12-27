@@ -10,15 +10,15 @@ export function BrandMark({ size = 32, className = '' }: { size?: number; classN
     <svg width={size} height={size} viewBox="0 0 40 40" className={className} aria-hidden="true">
       <defs>
         <linearGradient id="tg-bg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#FFB15C" />
-          <stop offset="1" stopColor="#FF7A0F" />
+          <stop offset="0" stopColor="#ffc44d" />
+          <stop offset="1" stopColor="#ffa800" />
         </linearGradient>
       </defs>
       <rect width="40" height="40" rx="11" fill="url(#tg-bg)" />
       {/* cloche */}
-      <path d="M9 27.5h22" stroke="#1A0D00" strokeWidth="2.4" strokeLinecap="round" />
-      <path d="M11.5 26.5a8.5 8.5 0 0 1 17 0" fill="none" stroke="#1A0D00" strokeWidth="2.4" strokeLinecap="round" />
-      <circle cx="20" cy="16.4" r="1.6" fill="#1A0D00" />
+      <path d="M9 27.5h22" stroke="#2a0614" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M11.5 26.5a8.5 8.5 0 0 1 17 0" fill="none" stroke="#2a0614" strokeWidth="2.4" strokeLinecap="round" />
+      <circle cx="20" cy="16.4" r="1.6" fill="#2a0614" />
       {/* genie sparkle */}
       <path d="M29.5 8.5l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9z" fill="#FFF6EA" />
     </svg>

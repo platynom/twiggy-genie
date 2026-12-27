@@ -9,38 +9,51 @@
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-manrope), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 
-  --color-ink-950: #080d18;
-  --color-ink-900: #0e1524;
-  --color-ink-850: #121b2d;
-  --color-ink-800: #182235;
-  --color-ink-700: #233048;
-  --color-ink-600: #33425f;
-  --color-brand-600: #e8740c;
-  --color-brand-500: #ff8a1f;
-  --color-brand-400: #ffa347;
-  --color-brand-300: #ffc27a;
-  --color-brand-200: #ffdcb0;
-  --color-fg: #f8fafc;
-  --color-muted: #a8b3c7;
-  --color-subtle: #8e99ae;
-  --color-ok: #22c58b;
-  --color-warn: #f5b942;
-  --color-bad: #f87171;
+  --font-show: var(--font-rozha), var(--font-manrope), Georgia, serif;
 
-  --color-slate-950: #080d18;
-  --color-slate-900: #0e1524;
-  --color-slate-800: #1d2840;
-  --color-slate-700: #2a3854;
-  --color-slate-600: #45536f;
-  --color-slate-500: #8e99ae;
-  --color-slate-400: #a8b3c7;
-  --color-slate-300: #c9d1de;
-  --color-slate-200: #e2e7ef;
-  --color-amber-500: #ff8a1f;
-  --color-amber-400: #ffa347;
-  --color-amber-300: #ffc27a;
-  --color-amber-200: #ffdcb0;
-  --color-amber-100: #ffedd6;
+  /* Marigold and rani pink carry the brand; maroon is the ground everything sits on. */
+  --color-marigold: #ffb420;
+  --color-rani: #c4124f;
+  --color-maroon: #3a0a1e;
+
+  /* Live updates (tracking, group orders) */
+  --color-sky-200: #ffc9da;
+  --color-sky-300: #ff9dbb;
+  --color-sky-400: #ff7ba3;
+  --color-sky-500: #e63b73;
+
+  --color-ink-950: #1a0610;
+  --color-ink-900: #250a18;
+  --color-ink-850: #2e0f20;
+  --color-ink-800: #39152a;
+  --color-ink-700: #50213c;
+  --color-ink-600: #6d3354;
+  --color-brand-600: #e08e00;
+  --color-brand-500: #ffb420;
+  --color-brand-400: #ffc44d;
+  --color-brand-300: #ffd57f;
+  --color-brand-200: #ffe8b5;
+  --color-fg: #fff8f1;
+  --color-muted: #dcc3cb;
+  --color-subtle: #bb9caa;
+  --color-ok: #5fd38d;
+  --color-warn: #ffb420;
+  --color-bad: #ff8f87;
+
+  --color-slate-950: #1a0610;
+  --color-slate-900: #250a18;
+  --color-slate-800: #3f182e;
+  --color-slate-700: #572643;
+  --color-slate-600: #7d4764;
+  --color-slate-500: #bb9caa;
+  --color-slate-400: #dcc3cb;
+  --color-slate-300: #ead6dc;
+  --color-slate-200: #f6e9ec;
+  --color-amber-500: #ffb420;
+  --color-amber-400: #ffc44d;
+  --color-amber-300: #ffd57f;
+  --color-amber-200: #ffe8b5;
+  --color-amber-100: #fff2d3;
 
   --radius-card: 1rem;
   --shadow-soft: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 8px 24px -12px rgb(0 0 0 / 0.6);
@@ -53,6 +66,7 @@
 }
 
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes serve { from { left: 50%; top: 50%; transform: scale(0.35) rotate(-90deg); opacity: 0; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pop { 0% { transform: scale(0.96); opacity: 0.4; } 100% { transform: scale(1); opacity: 1; } }
 @keyframes pulse-dot { 0%, 100% { opacity: 0.25; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
@@ -60,15 +74,11 @@
 @layer base {
   html { color-scheme: dark; -webkit-tap-highlight-color: transparent; }
   body {
-    background:
-      radial-gradient(1200px 600px at 85% -10%, rgb(255 138 31 / 0.07), transparent 60%),
-      radial-gradient(900px 500px at -10% 10%, rgb(56 89 160 / 0.10), transparent 60%),
-      var(--color-ink-950);
-    background-attachment: fixed;
+    background: var(--color-ink-950);
   }
   h1, h2, h3 { font-family: var(--font-display); letter-spacing: -0.015em; }
   :focus-visible { outline: 2px solid var(--color-brand-400); outline-offset: 2px; border-radius: 6px; }
-  ::selection { background: rgb(255 138 31 / 0.35); }
+  ::selection { background: rgb(255 180 32 / 0.35); }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
   }
@@ -80,20 +90,40 @@
   .btn { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; border-radius: 0.75rem; font-weight: 600; font-size: 0.875rem; line-height: 1.25rem; padding: 0.625rem 1rem; min-height: 2.5rem; transition: background-color 160ms, border-color 160ms, color 160ms, transform 120ms, box-shadow 160ms; }
   .btn:active:not(:disabled) { transform: scale(0.98); }
   .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .btn-primary { background: var(--color-brand-500); color: #1a0d00; box-shadow: 0 6px 20px -8px rgb(255 138 31 / 0.7); }
+  .btn-primary { background: var(--color-brand-500); color: #2a0614; box-shadow: 0 6px 20px -8px rgb(255 180 32 / 0.7); }
   .btn-primary:hover:not(:disabled) { background: var(--color-brand-400); }
   .btn-secondary { background: var(--color-ink-800); color: var(--color-fg); border: 1px solid rgb(255 255 255 / 0.08); }
-  .btn-secondary:hover:not(:disabled) { border-color: rgb(255 163 71 / 0.5); }
+  .btn-secondary:hover:not(:disabled) { border-color: rgb(255 196 77 / 0.5); }
   .btn-ghost { color: var(--color-muted); }
   .btn-ghost:hover:not(:disabled) { color: var(--color-fg); background: rgb(255 255 255 / 0.05); }
   .chip { display: inline-flex; align-items: center; gap: 0.375rem; border-radius: 999px; padding: 0.25rem 0.625rem; font-size: 0.75rem; line-height: 1rem; border: 1px solid rgb(255 255 255 / 0.08); background: rgb(255 255 255 / 0.03); color: var(--color-muted); }
   .chip-action { transition: border-color 160ms, color 160ms, background-color 160ms; }
-  .chip-action:hover { border-color: rgb(255 163 71 / 0.55); color: var(--color-fg); background: rgb(255 138 31 / 0.08); }
+  .chip-action:hover { border-color: rgb(255 196 77 / 0.55); color: var(--color-fg); background: rgb(255 180 32 / 0.08); }
   .field { width: 100%; border-radius: 0.75rem; background: var(--color-ink-950); border: 1px solid rgb(255 255 255 / 0.09); padding: 0.625rem 0.875rem; font-size: 0.875rem; color: var(--color-fg); transition: border-color 160ms, box-shadow 160ms; }
   .field::placeholder { color: var(--color-subtle); }
-  .field:focus { outline: none; border-color: var(--color-brand-400); box-shadow: 0 0 0 3px rgb(255 138 31 / 0.18); }
+  .field:focus { outline: none; border-color: var(--color-brand-400); box-shadow: 0 0 0 3px rgb(255 180 32 / 0.18); }
   .label { display: block; font-size: 0.75rem; font-weight: 600; color: var(--color-muted); margin-bottom: 0.375rem; }
   .eyebrow { font-size: 0.6875rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-brand-300); }
+  .show { font-family: var(--font-show); font-weight: 400; letter-spacing: -0.01em; line-height: 0.98; }
+
+  /* Street-stall awning: the header's scalloped edge over the page below it. */
+  .awning { height: 22px; background: radial-gradient(circle at 22px 0, var(--color-ink-950) 21px, transparent 21.6px) 0 0 / 44px 22px repeat-x; }
+
+  /* The thali: bowls slide out from the roti and settle once. */
+  .thali { position: relative; aspect-ratio: 1; border-radius: 50%; }
+  .thali-lit { box-shadow: 0 34px 50px -22px rgb(90 20 0 / 0.6); }
+  .thali-bowl { position: absolute; width: 24.5%; aspect-ratio: 1; margin: -12.25% 0 0 -12.25%; animation: serve 620ms cubic-bezier(0.2, 0.9, 0.25, 1) backwards; }
+  .thali-bowl:hover, .thali-bowl:focus-within { z-index: 2; }
+  .thali-bowl > svg, .thali-link > svg { border-radius: 50%; box-shadow: 0 8px 12px -4px rgb(42 6 20 / 0.55); transition: transform 220ms cubic-bezier(0.2, 0.9, 0.25, 1), box-shadow 220ms; }
+  .thali-link { display: block; height: 100%; border-radius: 50%; }
+  .thali-link:hover > svg, .thali-link:focus-visible > svg { transform: scale(1.13) rotate(-8deg); box-shadow: 0 20px 24px -8px rgb(42 6 20 / 0.65); }
+  .thali-link:active > svg { transform: scale(1.04); }
+  .thali-link:focus-visible { outline: 3px solid var(--color-rani); outline-offset: 3px; border-radius: 50%; }
+  .thali-label { position: absolute; z-index: 1; left: 50%; bottom: -5%; transform: translateX(-50%); white-space: nowrap; border-radius: 999px; background: var(--color-maroon); color: #fff8f1; font-size: clamp(0.6875rem, 0.5rem + 0.55vw, 0.875rem); font-weight: 700; line-height: 1; padding: 0.4em 0.7em; transition: background-color 160ms; }
+  .thali-link:hover .thali-label, .thali-link:focus-visible .thali-label { background: var(--color-rani); }
+
+  /* The bill: torn along its lower edge. */
+  .bill { background: #fff8f1; color: var(--color-maroon); padding-bottom: 2rem; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 10px), 95% 100%, 90% calc(100% - 10px), 85% 100%, 80% calc(100% - 10px), 75% 100%, 70% calc(100% - 10px), 65% 100%, 60% calc(100% - 10px), 55% 100%, 50% calc(100% - 10px), 45% 100%, 40% calc(100% - 10px), 35% 100%, 30% calc(100% - 10px), 25% 100%, 20% calc(100% - 10px), 15% 100%, 10% calc(100% - 10px), 5% 100%, 0 calc(100% - 10px)); }
   .scroll-thin { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 0.12) transparent; }
   .veg-dot { display: inline-block; width: 0.75rem; height: 0.75rem; border: 1.5px solid currentColor; border-radius: 2px; position: relative; flex: none; }
   .veg-dot::after { content: ''; position: absolute; inset: 2px; border-radius: 999px; background: currentColor; }
