@@ -242,6 +242,176 @@ describe('an allergen ruled out only in the message', () => {
   });
 });
 
+describe('a diet stated only in the message (the saved profile is wider)', () => {
+  const chicken = { id: 'D2991', name: 'Kung Pao Chicken (Large)', price_inr: 184, allergens: [], veg_type: 'nonveg', is_jain: false, is_available: true, allowed_for_you: true, blocked_reasons: [] };
+  const vegRice = { ...chicken, id: 'D2995', name: 'Veg Fried Rice', price_inr: 150, veg_type: 'veg' };
+  const jainRice = { ...vegRice, id: 'D2996', name: 'Jeera Rice', is_jain: true };
+  const nonveg = { diet: 'nonveg', allergens: [], city: 'Chennai', defaultBudget: 500 };
+  async function pick(userMessage: string, dishId: string) {
+    vi.mocked(runLiveLlmStep)
+      .mockResolvedValueOnce({ ...model, toolCall: { tool: 'get_menu', args: { restaurant_id: 'R120' } } })
+      .mockResolvedValueOnce({ ...model, toolCall: { tool: 'add_to_cart', args: { dish_id: dishId, quantity: 1 } } })
+      .mockResolvedValue({ ...model, reply: 'Done.' });
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok({ ...chennaiMenu, dishes: [chicken, vegRice, jainRice] }));
+    await runAgentTurn({ ...base, profile: nonveg, userMessage, state: {} });
+    return call.mock.calls.some(([t]) => t === 'add_to_cart');
+  }
+
+  it.each([
+    ['Vegetarian dinner under ₹400', 'D2991', false],
+    ['Vegetarian dinner under ₹400', 'D2995', true],
+    ['a vegetarian dinner without eggs', 'D2991', false],
+    ['Find a Jain-friendly meal', 'D2995', false],
+    ['Find a Jain-friendly meal', 'D2996', true],
+    ['non-veg dinner please', 'D2991', true],
+    ['something spicy, not vegetarian', 'D2991', true],
+  ])('%s with %s: added = %s', async (message, dishId, added) => {
+    expect(await pick(message, dishId)).toBe(added);
+  });
+});
+
+describe('questions about orders, abilities and allergens (live-site review, 27 Dec)', () => {
+  const order = { order_id: 'ord-1', status: 'OUT_FOR_DELIVERY', restaurant_name: 'Chaat Hub 1', minutes_remaining: 12, total_inr: 286, eta_minutes: 41 };
+  const track = { ...model, toolCall: { tool: 'track_order' as const, args: { order_id: 'ord-1' } } };
+
+  it('"track my order" answers from the tracking result, even if the model would repeat the call', async () => {
+    vi.mocked(runLiveLlmStep).mockResolvedValue(track);
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok(order));
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'track my order', state: { lastOrderId: 'ord-1' } });
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(r.reply).toBe('Order **ord-1** from Chaat Hub 1 is out for delivery, about 12 min to go. Total ₹286.');
+    expect(r.state.awaitingClarification).toBeFalsy();
+  });
+
+  it('a delivered order has no time left in the text', async () => {
+    vi.mocked(runLiveLlmStep).mockResolvedValue(track);
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok({ ...order, status: 'DELIVERED', minutes_remaining: 0 }));
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'where is my order?', state: { lastOrderId: 'ord-1' } });
+    expect(r.reply).toBe('Order **ord-1** from Chaat Hub 1 has been delivered. Total ₹286.');
+  });
+
+  it('"cancel my order" may track first, cancels once and reports it', async () => {
+    vi.mocked(runLiveLlmStep).mockResolvedValueOnce(track).mockResolvedValue({ ...model, toolCall: { tool: 'cancel_order', args: { order_id: 'ord-1' } } });
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok({ ...order, status: 'PLACED' })).mockResolvedValue(ok({ ...order, status: 'CANCELLED' }));
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'cancel my order', state: { lastOrderId: 'ord-1' } });
+    expect(call.mock.calls.map(([t]) => t)).toEqual(['track_order', 'cancel_order']);
+    expect(r.reply).toBe('Order **ord-1** from Chaat Hub 1 has been cancelled.');
+  });
+
+  it.each(['what can you do?', 'help', 'How does this work?'])('"%s" is answered directly, also right after a greeting', async (userMessage) => {
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool');
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage, state: { awaitingClarification: true } });
+    expect(call).not.toHaveBeenCalled();
+    expect(runLiveLlmStep).not.toHaveBeenCalled();
+    expect(r.reply).toContain('nothing is ordered until you say yes');
+    expect(r.state.awaitingClarification).toBe(false);
+  });
+
+  const ask = 'does medu vada contain peanuts?';
+  const claim = 'Medu vada is typically made from urad dal and does not contain peanuts. I can find a safe one for you!';
+  it('an allergen answer without a lookup is sent back, and the catalog-based answer is used', async () => {
+    vi.mocked(runLiveLlmStep).mockResolvedValueOnce({ ...model, reply: claim })
+      .mockResolvedValueOnce({ ...model, toolCall: { tool: 'search_restaurants', args: { query: 'medu vada' } } })
+      .mockResolvedValueOnce({ ...model, reply: 'The catalog lists no allergens for Medu Vada at Urban Point 120.' });
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok(chennaiSearch));
+    const r = await runAgentTurn({ ...base, profile: { ...veg, allergens: ['peanut'] }, userMessage: ask, state: {} });
+    expect(r.reply).toBe('The catalog lists no allergens for Medu Vada at Urban Point 120.');
+  });
+
+  it('a second answer without a lookup is replaced: no unverified allergen claim reaches the user', async () => {
+    vi.mocked(runLiveLlmStep).mockResolvedValue({ ...model, reply: claim });
+    const r = await runAgentTurn({ ...base, profile: { ...veg, allergens: ['peanut'] }, userMessage: ask, state: {} });
+    expect(r.reply).not.toMatch(/does not contain|safe/);
+    expect(r.reply).toContain('only from the allergens recorded in the catalog');
+  });
+});
+
+describe('one restaurant per cart: clearing needs the user\'s yes', () => {
+  const conflict = { isError: true, data: { error_code: 'DIFFERENT_RESTAURANT_IN_CART', message: 'Your cart currently contains items from restaurant "R085".', next_step: 'Ask the user' }, rawText: '', durationMs: 0 };
+  const dosaCart = { restaurant_id: 'R085', restaurant_name: 'Sweet Corner 85', items: [{ dish_id: 'D2110', dish_name: 'Masala Dosa', quantity: 1, unit_price_inr: 272 }], total_inr: 272 };
+  const modelAdds = (args: Record<string, unknown>) => vi.mocked(runLiveLlmStep)
+    .mockResolvedValueOnce({ ...model, toolCall: { tool: 'get_menu', args: { restaurant_id: 'R120' } } })
+    .mockResolvedValueOnce({ ...model, toolCall: { tool: 'add_to_cart', args: { dish_id: 'D2995', quantity: 1, ...args } } });
+
+  it('a model-supplied replace_cart is not sent; the user is asked with both sides named', async () => {
+    modelAdds({ replace_cart: true });
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(chennaiMenu)).mockResolvedValueOnce(conflict).mockResolvedValueOnce(ok(dosaCart));
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'add veg fried rice from another place', state: {} });
+    expect(call.mock.calls[1]).toEqual(['add_to_cart', { dish_id: 'D2995', quantity: 1 }]);
+    expect(r.reply).toBe('Your cart has 1× Masala Dosa from Sweet Corner 85, and one order can come from only one restaurant. Should I clear it and add 1× Veg Fried Rice from Urban Point 120 for ₹150 instead?');
+    expect(r.state.pendingAlternative).toMatchObject({ dishId: 'D2995', quantity: 1, replaceCart: true });
+  });
+
+  it('yes clears and previews; no leaves the cart alone', async () => {
+    const state = { pendingAlternative: { dishId: 'D2995', quantity: 1, total: 150, filters: {}, jain: false, replaceCart: true } };
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(cartWith('D2995', 'Veg Fried Rice', 150))).mockResolvedValueOnce(ok(preview(150)));
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'yes', state });
+    expect(call.mock.calls).toEqual([['add_to_cart', { dish_id: 'D2995', quantity: 1, replace_cart: true }], ['preview_order', {}]]);
+    expect(r.order).toBeUndefined();
+    call.mockClear();
+    await runAgentTurn({ ...base, profile: veg, userMessage: 'no', state });
+    expect(call).not.toHaveBeenCalled();
+  });
+
+  it('replace_cart is kept when the user asked for it', async () => {
+    modelAdds({ replace_cart: true }).mockResolvedValueOnce({ ...model, toolCall: { tool: 'preview_order', args: {} } });
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(chennaiMenu)).mockResolvedValueOnce(ok(cartWith('D2995', 'Veg Fried Rice', 150))).mockResolvedValueOnce(ok(preview(150)));
+    await runAgentTurn({ ...base, profile: veg, userMessage: 'clear my cart and get veg fried rice', state: {} });
+    expect(call.mock.calls[1]?.[1]).toMatchObject({ replace_cart: true });
+  });
+
+  it('a turn that changed the cart never ends with "couldn\'t find a match"', async () => {
+    const view = { ...model, toolCall: { tool: 'view_cart' as const, args: {} } };
+    modelAdds({}).mockResolvedValue(view);
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(chennaiMenu)).mockResolvedValue(ok(cartWith('D2995', 'Veg Fried Rice', 150)));
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'veg fried rice', state: {} });
+    expect(r.reply).toMatch(/^Your cart now has 1× Veg Fried Rice/);
+    expect(r.reply).toContain('preview order');
+  });
+});
+
+describe('"order my usual" with the live model', () => {
+  const usual = { restaurant_id: 'R120', restaurant_name: 'Urban Point 120', items: [{ dish_id: 'D2995', dish_name: 'Veg Fried Rice', quantity: 2 }, { dish_id: 'D2996', dish_name: 'Jeera Rice', quantity: 1 }] };
+  it('adds exactly the usual items and previews, without the model', async () => {
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(cartWith('D2995', 'Veg Fried Rice', 150))).mockResolvedValueOnce(ok(cartWith('D2996', 'Jeera Rice', 90))).mockResolvedValueOnce(ok(preview(390)));
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'Order my usual', state: { usualSuggestion: usual } });
+    expect(call.mock.calls).toEqual([['add_to_cart', { dish_id: 'D2995', quantity: 2 }], ['add_to_cart', { dish_id: 'D2996', quantity: 1 }], ['preview_order', {}]]);
+    expect(runLiveLlmStep).not.toHaveBeenCalled();
+    expect(r.preview).toBeDefined();
+    expect(r.order).toBeUndefined();
+  });
+  it('does not invent one when there is none', async () => {
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool');
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'order my usual', state: {} });
+    expect(call).not.toHaveBeenCalled();
+    expect(r.reply).toBe("I don't have a usual order for you yet. What would you like today?");
+  });
+  it('stops with the reason if the server refuses an item', async () => {
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce({ isError: true, data: { error_code: 'RESTAURANT_CLOSED', message: 'Urban Point 120 is closed.' }, rawText: '', durationMs: 0 });
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'order my usual', state: { usualSuggestion: usual } });
+    expect(r.reply).toBe('Urban Point 120 is closed. Your cart was not changed.');
+    expect(r.preview).toBeUndefined();
+  });
+});
+
+describe('declining an offered alternative', () => {
+  const offered = { pendingAlternative: { dishId: 'D1301', quantity: 2, total: 272, filters: {}, jain: false } };
+  it.each(['no', 'no thanks', 'No, thank you.', 'nope, leave it', 'never mind', 'not now'])('"%s" ends it: no model call, no tool call, offer gone', async (userMessage) => {
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool');
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage, state: offered });
+    expect(call).not.toHaveBeenCalled();
+    expect(runLiveLlmStep).not.toHaveBeenCalled();
+    expect(r.reply).toBe("Okay, I haven't added it. Your cart is unchanged. Tell me if you'd like something else.");
+    expect(r.state.pendingAlternative).toBeUndefined();
+  });
+
+  it('a decline that names something else is a new request', async () => {
+    vi.mocked(runLiveLlmStep).mockResolvedValue({ ...model, reply: 'Okay.' });
+    await runAgentTurn({ ...base, profile: veg, userMessage: 'no, I want paneer tikka', state: offered });
+    expect(runLiveLlmStep).toHaveBeenCalled();
+  });
+});
+
 describe('a generic question after suitable dishes were found (live run on d357645)', () => {
   // The model searched, got open restaurants with allowed dishes, then asked "What specific dish or
   // cuisine would you like to order today?" for a request that already said what kind of food.

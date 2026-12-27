@@ -4,7 +4,10 @@
  * Called by: src/app/api/chat/route.ts, scripts/eval.ts.
  */
 
-import { alternativeOffer, checkRequestedTarget, findObservedDish, isGenericReask, isVagueFoodRequest, VAGUE_REQUEST_QUESTION } from './request-guards';
+import {
+  ALLERGEN_LOOKUP_FALLBACK, alternativeOffer, CAPABILITIES_REPLY, cartItems, cartReply, type CartSummary, checkRequestedTarget, dietConflict, findObservedDish, isAllergenAnswer, isCapabilityQuestion,
+  isGenericReask, isVagueFoodRequest, orderStatusReply, VAGUE_REQUEST_QUESTION,
+} from './request-guards';
 import { TwiggyMcpClient } from './mcp-client';
 import { decideMockStep } from './mock-provider';
 import { extractQuantity, formatPreviewReply, type PreviewReplyInput } from './mock-parsers';
@@ -12,7 +15,7 @@ import { decideCartEdit } from './cart-edit';
 import { evaluatePlaceOrderGate, isExplicitAffirmative } from './policy';
 import { CAP_AWARE_TOOLS, parseSpendCap } from './spend-cap';
 import { retirePendingApproval } from './turn-state';
-import { isPlace, requestedRestaurant, resolveUnavailableOrder, statedAllergens } from './unavailable-order';
+import { isPlace, requestedRestaurant, resolveUnavailableOrder, statedAllergens, withoutRestrictions } from './unavailable-order';
 import type { ModelCapacity } from './model-capacity';
 import { estimateCostUsd } from './pricing';
 import {
@@ -119,6 +122,10 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   if (capUpdate.kind === 'clear') state.spendCapInr = null;
   const clarificationAnswered = state.awaitingClarification === true;
   const declining = /^(?:no|nope|nah|no[, ]+wait|nahi|na|mat karo|ruko|stop|wait|don't order|do not order)[.!\s]*$/i.test(opts.userMessage.trim());
+  // "no thanks" to an alternative offered last turn ends it. Anything longer is a new request.
+  const decliningOffer = Boolean(state.pendingAlternative) &&
+    /^(?:(?:no|nope|nah|nahi)(?:[\s,.!]+(?:thanks|thank you|thx|leave it|skip it|not now|that'?s (?:ok|okay|fine)|it'?s (?:ok|okay|fine)))?|never ?mind|leave it|skip it|forget it|not now|not interested)[.!\s]*$/i
+      .test(opts.userMessage.trim().replace(/’/g, "'"));
   const pendingAlternative = isExplicitAffirmative(opts.userMessage) ? state.pendingAlternative : undefined;
   delete state.pendingAlternative;
   const pending = state.pendingQuantity;
@@ -154,6 +161,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   let rateLimit429Count = 0;
   let llmCalls = 0;
   let sentBackReask = false;
+  let sentBackAllergenAnswer = false;
   let finalReply = '';
   let lastCart: unknown;
   let lastPreview: unknown;
@@ -164,6 +172,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   const executedCalls = new Set<string>();
   let repeatedCalls = 0;
   const acceptingAlternative = Boolean(pendingAlternative) && !useMock;
+  // "Order my usual": the page sends the safe repeat order from past orders; the model never sees it.
+  const usualItems = !useMock && !acceptingAlternative && /^(?:please\s+)?(?:(?:order|repeat|get|add|have|i'?ll have|i want)\s+)?(?:me\s+)?(?:my|the)\s+usual(?:\s+order)?(?:\s+please)?[.!\s]*$/i.test(opts.userMessage.trim())
+    ? (state.usualSuggestion?.items ?? []).slice(0, 6) : null;
+  // The tool contract: a cart from another restaurant is cleared only after the user agrees.
+  const replaceAgreed = /\b(?:clear|replace|empty|discard|start over|new cart)\b/i.test(opts.userMessage) || (clarificationAnswered && isExplicitAffirmative(opts.userMessage));
 
   // Ends the turn from tool results when the model stops without finding what the user tried to
   // order (src/agent/unavailable-order.ts). False leaves the model's own reply in place.
@@ -208,6 +221,9 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         decisionTool = 'place_order';
         decisionArgs = { confirmation_id: confirming };
         if (state.previewRequiresHighValueAck) decisionArgs.high_value_ack = true;
+      } else if (decliningOffer) {
+        state.awaitingClarification = false;
+        decisionReply = "Okay, I haven't added it. Your cart is unchanged. Tell me if you'd like something else.";
       } else if (declining) {
         state.awaitingClarification = false;
         decisionReply = 'I haven’t placed an order. Your cart is unchanged.';
@@ -215,11 +231,22 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         // The user said yes to the alternative offered last turn. Consent to add it is not consent
         // to order: add it (the server re-checks diet, allergens and limits), then preview it.
         decisionTool = 'add_to_cart';
-        decisionArgs = { dish_id: pendingAlternative!.dishId, quantity: pendingAlternative!.quantity };
+        decisionArgs = { dish_id: pendingAlternative!.dishId, quantity: pendingAlternative!.quantity, ...(pendingAlternative!.replaceCart ? { replace_cart: true } : {}) };
       } else if (acceptingAlternative && step === 2) {
         decisionTool = 'preview_order';
       } else if (step === 1 && /^(?:preview(?: my| the)?(?: order| cart)?|checkout)$/i.test(opts.userMessage.trim())) {
         decisionTool = 'preview_order';
+      } else if (usualItems && step <= usualItems.length) {
+        decisionTool = 'add_to_cart';
+        decisionArgs = { dish_id: usualItems[step - 1].dish_id, quantity: usualItems[step - 1].quantity };
+      } else if (usualItems && usualItems.length) {
+        decisionTool = 'preview_order';
+      } else if (usualItems) {
+        state.awaitingClarification = false;
+        decisionReply = "I don't have a usual order for you yet. What would you like today?";
+      } else if (step === 1 && isCapabilityQuestion(opts.userMessage)) {
+        state.awaitingClarification = false;
+        decisionReply = CAPABILITIES_REPLY;
       } else if (step === 1 && !clarificationAnswered && isVagueFoodRequest(opts.userMessage)) {
         // "something nice" names nothing to order: ask ONE question, no model call, no cart change.
         decisionReply = VAGUE_REQUEST_QUESTION;
@@ -288,7 +315,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         }
       }
 
-      if (decisionReply !== undefined && clarificationAnswered && !edit && !declining &&
+      if (decisionReply !== undefined && clarificationAnswered && !edit && !declining && !decliningOffer && modelReplied &&
           !traces.some(({ tool }) => CLARIFICATION_ACTIONS.has(tool))) {
         // Make safe progress if the provider tries to end the turn without acting.
         decisionTool = 'search_restaurants';
@@ -303,6 +330,22 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       }
 
       if (modelReplied && decisionReply !== undefined && await finishUnavailable(step)) break;
+
+      // An allergen answer must come from the catalog. Without any lookup this turn it is general
+      // knowledge ("medu vada does not contain peanuts", seen live): look it up, or say so.
+      if (modelReplied && decisionReply !== undefined && isAllergenAnswer(plannerMessage, decisionReply) &&
+          !traces.some((t) => !t.isError && (t.tool === 'search_restaurants' || t.tool === 'get_menu'))) {
+        if (!sentBackAllergenAnswer && step < MAX_TOOL_STEPS) {
+          sentBackAllergenAnswer = true;
+          stepResults.push({ tool: 'get_menu', isError: true, data: {
+            error_code: 'LOOKUP_REQUIRED',
+            message: 'Allergen questions may only be answered from the allergens recorded in the catalog. Nothing was looked up in this turn.',
+            next_step: 'Search for the dish (get_menu also lists dishes blocked for this user), then say what the catalog lists for it and where. Do not use general knowledge about recipes and do not call a dish safe.',
+          } });
+          continue;
+        }
+        decisionReply = ALLERGEN_LOOKUP_FALLBACK;
+      }
 
       // The search already returned suitable dishes, but the model asks "what would you like?" with
       // no option in it (seen live). Send that back once; it may choose, or name the options it found.
@@ -321,8 +364,8 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         const question = /[?？]+/u.exec(decisionReply);
         if (question && !lastPreview && !lastOrder) {
           const end = question.index + question[0].length;
-          if (clarificationAnswered) {
-            finalReply = 'I checked the available options. I could not select a compliant order from the details provided.';
+          if (clarificationAnswered && modelReplied) {
+            finalReply = "I looked at the options but couldn't settle on one from that. Name a dish, a cuisine or a budget and I'll find something that fits your profile.";
           } else {
             finalReply = decisionReply.slice(0, end);
             state.awaitingClarification = true;
@@ -346,7 +389,15 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
           // The model repeated a call it already made this turn (seen live: six identical searches).
           if (++repeatedCalls >= 2) {
             if (await finishUnavailable(step)) break;
-            finalReply = `I couldn't find a match for that within your profile's restrictions in ${opts.profile.city}. Would you like to try a different dish, cuisine or budget?`;
+            const changed = traces.some((t) => t.tool === 'add_to_cart' && !t.isError) ? cartReply(lastCart) : null;
+            if (changed) {
+              finalReply = changed;
+              opts.onEvent?.({ type: 'text_delta', text: finalReply });
+              break;
+            }
+            finalReply = !traces.some((t) => t.tool === 'search_restaurants' || t.tool === 'get_menu')
+              ? "I couldn't complete that. Could you tell me in a few words what you'd like me to do?"
+              : `I couldn't find a match for that within your profile's restrictions in ${opts.profile.city}. Would you like to try a different dish, cuisine or budget?`;
             state.awaitingClarification = true;
             clarifyingQuestions = 1;
             opts.onEvent?.({ type: 'text_delta', text: finalReply });
@@ -358,6 +409,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
             next_step: 'Change the filters (for example drop query or cuisine; diet and allergens are applied from the profile automatically) or answer the user.',
           } });
           continue;
+        }
+        if (decisionTool === 'add_to_cart' && decisionArgs.replace_cart && !replaceAgreed) {
+          const { replace_cart: _unasked, ...rest } = decisionArgs;
+          void _unasked;
+          decisionArgs = rest;
         }
         if (decisionTool === 'add_to_cart' && Number(decisionArgs.quantity ?? 1) > 0) {
           const dish = findObservedDish(stepResults, String(decisionArgs.dish_id ?? ''));
@@ -388,6 +444,17 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
               error_code: 'DISH_NOT_ALLOWED',
               message: `${dish.name} cannot be added: this request rules out ${stated.join(', ').replace(/_/g, ' ')}, and the catalog lists its allergens as ${dish.allergens?.join(', ') ?? 'unknown'}.`,
               next_step: 'Pick a dish whose listed allergens avoid these, or tell the user no suitable option was found.',
+            } });
+            continue;
+          }
+          // Same for a diet named only in the message: a non-veg profile asking for a "vegetarian
+          // dinner" or "Jain-friendly meal" must not get a dish the catalog marks otherwise.
+          const statedDiet = dish.source !== 'cart' ? dietConflict(withoutRestrictions(plannerMessage), dish) : null;
+          if (statedDiet) {
+            stepResults.push({ tool: decisionTool, isError: true, data: {
+              error_code: 'DISH_NOT_ALLOWED',
+              message: `${dish.name} cannot be added: this request asks for ${statedDiet} food and the catalog does not mark this dish as ${statedDiet}.`,
+              next_step: statedDiet === 'Jain' ? 'Pick a dish with is_jain: true, or tell the user no suitable option was found.' : 'Pick a dish with veg_type "veg", or tell the user no suitable option was found.',
             } });
             continue;
           }
@@ -485,9 +552,42 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         break;
       }
 
+      if (fromModel && res.isError && (res.data as { error_code?: string })?.error_code === 'DIFFERENT_RESTAURANT_IN_CART') {
+        const dish = findObservedDish(stepResults, String(decisionArgs.dish_id ?? ''));
+        const current = await mcp.callTool('view_cart', {});
+        traces.push({ step, tool: 'view_cart', args: {}, isError: current.isError, durationMs: current.durationMs, summary: summarizeToolResult('view_cart', current.isError, current.data), result: current.data });
+        const cart = current.isError ? null : current.data as CartSummary;
+        if (dish && cart?.items?.length) {
+          const quantity = Math.max(1, Math.floor(Number(decisionArgs.quantity ?? 1)));
+          const total = (dish.price_inr ?? 0) * quantity;
+          finalReply = `Your cart has ${cartItems(cart)}${cart.restaurant_name ? ` from ${cart.restaurant_name}` : ''}, and one order can come from only one restaurant. ` +
+            `Should I clear it and add ${quantity}× ${dish.name}${dish.restaurant_name ? ` from ${dish.restaurant_name}` : ''} for ₹${total} instead?`;
+          state.pendingAlternative = { dishId: dish.id, quantity, total, filters: {}, jain: false, replaceCart: true };
+          state.awaitingClarification = true;
+          clarifyingQuestions = 1;
+          opts.onEvent?.({ type: 'text_delta', text: finalReply });
+          break;
+        }
+      }
+
+      if (usualItems?.length && decisionTool === 'add_to_cart' && res.isError) {
+        const error = res.data as { message?: string };
+        finalReply = `${error.message ?? 'Your usual could not be added.'} ${step === 1 ? 'Your cart was not changed.' : 'The items before it are in your cart.'}`;
+        opts.onEvent?.({ type: 'text_delta', text: finalReply });
+        break;
+      }
+
       if (acceptingAlternative && step === 1 && res.isError) {
         const error = res.data as { message?: string };
         finalReply = `${error.message ?? 'That alternative could not be added.'} Your cart was not changed.`;
+        opts.onEvent?.({ type: 'text_delta', text: finalReply });
+        break;
+      }
+
+      // Tracking and cancellation are answered from the tool result itself (seen live: the model
+      // repeated track_order until the turn ended with an unrelated "couldn't find a match").
+      if (fromModel && (decisionTool === 'cancel_order' || (decisionTool === 'track_order' && !/\bcancel/i.test(opts.userMessage)))) {
+        finalReply = orderStatusReply(res.isError, res.data);
         opts.onEvent?.({ type: 'text_delta', text: finalReply });
         break;
       }

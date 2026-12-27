@@ -73,6 +73,8 @@ function splitRestrictions(message: string) {
 
 /** Catalog allergens this message itself rules out: "no peanuts", "allergic to soy", "dairy-free". */
 export const statedAllergens = (message: string): string[] => splitRestrictions(message).avoid;
+/** The message without its "no X" / "without X" / "not X" / "X free" clauses. */
+export const withoutRestrictions = (message: string): string => splitRestrictions(message).wanted;
 
 const NUMBERED_PLACE = /\b[Ff]rom\s+((?:(?!(?:under|below|within|for|in|with|max|less|than|at|and)\b)[\p{L}'’&-]+\s+){1,4}\d{1,4})\b(?!\s*(?:min|hour|rs|rupee|people|am\b|pm\b))/u;
 const CAPITALISED_PLACE = /\b[Ff]rom\s+((?:\p{Lu}[\p{L}'’&-]*\s+)+\p{Lu}[\p{L}'’&-]*)(?![\p{L}'’&-]|\s+(?:restaurants?|places?|joints?|cuisine|food)\b)/u;
