@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { decideCartEdit } from '@/agent/cart-edit';
-import { isConversational, isHandsOff, unsupportedAmounts } from '@/agent/conversation';
+import { claimsAnOrder, isConversational, isHandsOff, isPreviewRequest, unsupportedAmounts } from '@/agent/conversation';
 import { replyLanguage, toRoman } from '@/agent/hindi';
 import { runAgentTurn } from '@/agent/loop';
 import { TwiggyMcpClient } from '@/agent/mcp-client';
@@ -10,7 +10,7 @@ import { evaluatePlaceOrderGate, isExplicitAffirmative } from '@/agent/policy';
 import { runLiveLlmStep } from '@/agent/providers';
 import { parseSpendCap } from '@/agent/spend-cap';
 import { buildSystemPrompt } from '@/agent/system-prompt';
-import { allergyStatement, requestedRestaurant, statedAllergens } from '@/agent/unavailable-order';
+import { allergyStatement, requestedRestaurant, statedAllergens, statedPortions } from '@/agent/unavailable-order';
 
 vi.mock('@/agent/providers', { spy: true });
 afterEach(() => { vi.restoreAllMocks(); vi.mocked(runLiveLlmStep).mockReset(); });
@@ -169,4 +169,55 @@ it('the 40 organizer requests are read exactly as before: English, no conversati
     expect([m, toRoman(m), replyLanguage(m), isConversational(m), isHandsOff(m), isExplicitAffirmative(m)]).toEqual([m, m, 'en', false, false, false]);
   }
   expect(buildSystemPrompt(profile, false, false, { language: 'en', avoid: [], unverifiable: [] })).toBe(buildSystemPrompt(profile));
+});
+
+describe('second round (staged 5817498)', () => {
+  const two = [{ tool: 'view_cart', isError: false, data: { ...cart('D3', 'Lemon Rice', 1, 120), items: [{ dish_id: 'D3', dish_name: 'Lemon Rice', quantity: 1, unit_price_inr: 120 }, { dish_id: 'D4', dish_name: 'Idli Sambar', quantity: 2, unit_price_inr: 90 }] } }];
+  it('removes the named line, in three languages, and keeps the rest', () => {
+    for (const m of ['Actually take the rice out. Keep both idlis.', 'chawal hata yaar, idli dono rehne de', 'चावल हटा देना, दोनों इडली रहने देना।']) expect(decideCartEdit(m, two), m).toMatchObject({ kind: 'tool', args: { dish_id: 'D3', quantity: 0 } });
+    expect(decideCartEdit('Remove the last one.', two)).toMatchObject({ args: { dish_id: 'D4', quantity: 0 } });
+    expect(decideCartEdit('isko hata do', [{ ...two[0], data: cart('D1', 'Chicken Kathi Roll', 1, 92) }])).toMatchObject({ args: { dish_id: 'D1', quantity: 0 } });
+  });
+  it('asks which dish when "one of those" could be either', () => {
+    for (const m of ['Double one of those', 'dono mein se ek double kar do', 'दोनों में से एक की मात्रा दोगुनी कर दो।', 'hata do yaar']) expect(decideCartEdit(m, two), m).toMatchObject({ kind: 'reply', text: expect.stringMatching(/Lemon Rice .*Idli Sambar\?/) });
+  });
+  it('restaurant names do not swallow the count before them', () => {
+    expect(requestedRestaurant('एक Sweet Corner 85 वाला मसाला डोसा जोड़ो।', 'Bengaluru')).toBe('Sweet Corner 85');
+    expect(requestedRestaurant('teen Desi Cafe 55 wale fruit custard add karo', 'Bengaluru')).toBe('Desi Cafe 55');
+  });
+  it.each([['8 Urban Point 115 wala chilli paneer add krdo', 8], ['तीन Desi Cafe 55 वाले फ्रूट कस्टर्ड जोड़ दो। कुल तीन सौ रुपये तक चलेगा।', 3], ['2 Sweet Corner 85 wala idli daalo', 2], ['ek idli cart me daalo', 1], ['masala dosa daal do', null], ['Add three idlis… sorry, I mean two.', null], ['order something spicy under 300 that arrives in 30 minutes', null]] as const)('portions in "%s"', (m, n) => {
+    expect(statedPortions(m, 'Bengaluru')).toBe(n);
+  });
+  it.each(['Show me the bill', 'Can I see a preview?', 'can i see the bill b4 i pay', 'Let me review the order.', 'order se pehle bill dikha', 'पहले ऑर्डर दिखाओ।', 'bill kitna hua, preview dikhao', 'अंतिम बिल दिखाओ।'])('is a preview request: %s', (m) => expect(isPreviewRequest(m)).toBe(true));
+  it.each(['order the cheapest dosa', 'show me chicken dishes', 'Yes, order it.', 'haan order kar do', 'preview dikhao aur ek dosa add karo'])('is not: %s', (m) => expect(isPreviewRequest(m)).toBe(false));
+  it('order status and cancellation come from the server, never from the model', async () => {
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockImplementation(async (t) => ok({ order_id: 'ord-1', status: t === 'cancel_order' ? 'CANCELLED' : 'PREPARING', restaurant_name: 'Urban Junction 109', minutes_remaining: 20, total_inr: 92 }));
+    const none = await runAgentTurn({ ...base, userMessage: 'मेरा ऑर्डर कहाँ तक पहुँचा?', state: {} });
+    expect(none.reply).toContain('कोई ऑर्डर नहीं');
+    expect(call).not.toHaveBeenCalled();
+    const placed = { lastOrderId: 'ord-1', cartDishIds: [] };
+    expect((await runAgentTurn({ ...base, userMessage: 'Any update on my order?', state: placed })).reply).toContain('is being prepared');
+    expect((await runAgentTurn({ ...base, userMessage: 'जो अभी मँगवाया वो रद्द कर दो।', state: placed })).reply).toContain('रद्द हो गया है');
+    expect(call.mock.calls.map(([t]) => t)).toEqual(['track_order', 'cancel_order']);
+    expect(runLiveLlmStep).not.toHaveBeenCalled();
+  });
+  it('a reply that speaks of an order that does not exist is corrected', async () => {
+    expect(claimsAnOrder('आपका ऑर्डर **Chaat Hub 1** से तैयार हो रहा है')).toBe(true);
+    expect(claimsAnOrder('ऑर्डर रद्द कर दिया गया है।')).toBe(true);
+    expect(claimsAnOrder('Your order has not been placed yet.')).toBe(false);
+    expect(claimsAnOrder('Would you like to place this order?')).toBe(false);
+    vi.mocked(runLiveLlmStep).mockResolvedValue(say('Your order has been placed!'));
+    const r = await runAgentTurn({ ...base, userMessage: 'great, thanks a lot', state: {} });
+    expect(r.reply).toMatch(/^Nothing has been ordered yet/);
+  });
+  it('the same edit twice shows the cart instead of looping', async () => {
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockImplementation(async (t) => ok(t === 'get_menu' ? menu : t === 'add_to_cart' ? cart('D3', 'Lemon Rice', 2, 120) : preview('D3', 'Lemon Rice', 240)));
+    vi.mocked(runLiveLlmStep).mockResolvedValueOnce(use('get_menu', { restaurant_id: 'R1' })).mockResolvedValue(use('add_to_cart', { dish_id: 'D3', quantity: 2 }));
+    const r = await runAgentTurn({ ...base, userMessage: 'two lemon rice please', state: {} });
+    expect(call.mock.calls.map(([t]) => t)).toEqual(['get_menu', 'add_to_cart', 'preview_order']);
+    expect(r.preview).toBeDefined();
+  });
+  it('"Don\'t order." at the end of a question blocks every change', () => {
+    expect(isHandsOff("Wait, मेरी दोस्त को दूध से allergy है. Is this okay for her? Don't order.")).toBe(true);
+  });
 });

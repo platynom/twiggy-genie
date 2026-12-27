@@ -17,6 +17,8 @@ export interface AgentSessionState {
   awaitingClarification?: boolean;
   /** Allergies stated in this conversation, on top of the saved profile (which the server enforces). */
   avoidAllergens?: string[];
+  /** Dishes in the cart after the last turn: naming one of them is an edit, not a new choice. */
+  cartDishIds?: string[];
   /** Language of the conversation, for messages that carry none ("ok", "2"). */
   language?: 'en' | 'hinglish' | 'hi';
   pendingQuantity?: number;

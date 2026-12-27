@@ -129,9 +129,11 @@ const NOT_A_TARGET = new Set([
 const NEGATORS = new Set(['no', 'without', 'avoid', 'except', 'nahi', 'not']);
 const singular = (t: string) => (t.length > 4 && t.endsWith('es') && /(?:ches|shes|xes)$/.test(t) ? t.slice(0, -2) : t.length > 3 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t);
 
+const KEEP = /\b(?:leave|keep)\b[^,.;!?\n]*|\b[\p{L}]+(?:\s+(?:ko|dono|both))?\s+(?:mat chh?edna|rehne (?:do|de|dena)|waisa hi[^,.;!?\n]*|(?:wahi|waise) rakho)/giu;
 /** The words in a request that name a dish or cuisine ("egg fried rice" -> egg, fried, rice). */
 export function requestedTargetTokens(message: string): string[] {
-  const tokens = words(message);
+  // "the idli, leave the dosa alone" / "dosa mat chhedna": what must stay as it is, is not the target.
+  const tokens = words(toRoman(message).replace(KEEP, ' '));
   const out: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
