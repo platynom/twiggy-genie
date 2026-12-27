@@ -242,6 +242,53 @@ describe('an allergen ruled out only in the message', () => {
   });
 });
 
+describe('a generic question after suitable dishes were found (live run on d357645)', () => {
+  // The model searched, got open restaurants with allowed dishes, then asked "What specific dish or
+  // cuisine would you like to order today?" for a request that already said what kind of food.
+  const generic = 'What specific dish or cuisine would you like to order today?';
+  const found = chennaiSearch;
+  const jain = { diet: 'jain', allergens: ['gluten'], city: 'Chennai', defaultBudget: 500 };
+  const searchThen = (reply: string) => vi.mocked(runLiveLlmStep)
+    .mockResolvedValueOnce({ ...model, toolCall: { tool: 'search_restaurants', args: { city: 'Chennai' } } })
+    .mockResolvedValueOnce({ ...model, reply });
+  const lastObs = () => vi.mocked(runLiveLlmStep).mock.calls.at(-1)?.[0].toolObservations.at(-1);
+
+  it('is sent back once, and the model can then choose and preview', async () => {
+    searchThen(generic)
+      .mockResolvedValueOnce({ ...model, toolCall: { tool: 'get_menu', args: { restaurant_id: 'R120' } } })
+      .mockResolvedValueOnce({ ...model, toolCall: { tool: 'add_to_cart', args: { dish_id: 'D2995', quantity: 1 } } })
+      .mockResolvedValueOnce({ ...model, toolCall: { tool: 'preview_order', args: {} } });
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(found)).mockResolvedValueOnce(ok(chennaiMenu))
+      .mockResolvedValueOnce(ok(cartWith('D2995', 'Veg Fried Rice', 150))).mockResolvedValueOnce(ok(preview(150)));
+    const r = await runAgentTurn({ ...base, profile: jain, userMessage: 'jain food, gluten free', state: {} });
+    expect(call.mock.calls.map(([t]) => t)).toEqual(['search_restaurants', 'get_menu', 'add_to_cart', 'preview_order']);
+    expect(r.preview).toBeDefined();
+    expect(r.order).toBeUndefined(); // a preview only: ordering still needs the user's yes
+    expect(r.clarifyingQuestions).toBe(0);
+  });
+
+  it('happens at most once: a second generic question is shown to the user', async () => {
+    searchThen(generic).mockResolvedValueOnce({ ...model, reply: generic });
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(found));
+    const r = await runAgentTurn({ ...base, profile: jain, userMessage: 'jain food, gluten free', state: {} });
+    expect(lastObs()).toMatchObject({ isError: true, data: { error_code: 'OPTIONS_ALREADY_FOUND' } });
+    expect(runLiveLlmStep).toHaveBeenCalledTimes(3);
+    expect(r.reply).toBe(generic);
+    expect(r.state.awaitingClarification).toBe(true);
+  });
+
+  it.each([
+    ['a question that names an option it found', 'I found Urban Point 120 with Chinese dishes. Would you like something from there?', found],
+    ['a generic question when nothing suitable was found', generic, { city: 'Chennai', total_results: 0, restaurants: [] }],
+    ['a generic question when every match is closed', generic, { ...found, restaurants: [{ ...found.restaurants[0], is_open: false }] }],
+  ])('does not interfere with %s', async (_, reply, data) => {
+    searchThen(reply);
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok(data));
+    await runAgentTurn({ ...base, profile: jain, userMessage: 'jain food, gluten free', state: {} });
+    expect(JSON.stringify(vi.mocked(runLiveLlmStep).mock.calls)).not.toContain('OPTIONS_ALREADY_FOUND');
+  });
+});
+
 describe('other live-model guards', () => {
   it('a dish ID that no tool returned this turn is sent back to the model, never to the server', async () => {
     vi.mocked(runLiveLlmStep)
