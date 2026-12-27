@@ -326,6 +326,59 @@ describe('questions about orders, abilities and allergens (live-site review, 27 
   });
 });
 
+describe('the model cannot invent a limit or stop between cart and preview (live run on 17605ce)', () => {
+  const menuThenAdd = (args: Record<string, unknown>) => vi.mocked(runLiveLlmStep)
+    .mockResolvedValueOnce({ ...model, toolCall: { tool: 'get_menu', args: { restaurant_id: 'R120' } } })
+    .mockResolvedValueOnce({ ...model, toolCall: { tool: 'add_to_cart', args: { dish_id: 'D2995', quantity: 2, ...args } } });
+
+  it('a max_total_inr the user never stated is not sent', async () => {
+    menuThenAdd({ max_total_inr: 500 }).mockResolvedValueOnce({ ...model, toolCall: { tool: 'preview_order', args: { max_total_inr: 500 } } });
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(chennaiMenu)).mockResolvedValueOnce(ok(cartWith('D2995', 'Veg Fried Rice', 300))).mockResolvedValueOnce(ok(preview(300)));
+    await runAgentTurn({ ...base, profile: veg, userMessage: 'veg fried rice for two', state: {} });
+    expect(call.mock.calls.slice(1)).toEqual([['add_to_cart', { dish_id: 'D2995', quantity: 2 }], ['preview_order', {}]]);
+  });
+
+  it('a stated limit still replaces whatever the model sent', async () => {
+    menuThenAdd({ max_total_inr: 9999 }).mockResolvedValueOnce({ ...model, toolCall: { tool: 'preview_order', args: {} } });
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(chennaiMenu)).mockResolvedValueOnce(ok(cartWith('D2995', 'Veg Fried Rice', 300))).mockResolvedValueOnce(ok(preview(300)));
+    await runAgentTurn({ ...base, profile: veg, userMessage: 'veg fried rice for two under ₹400', state: {} });
+    expect(call.mock.calls[1]?.[1]).toMatchObject({ max_total_inr: 400 });
+    expect(call.mock.calls[2]?.[1]).toMatchObject({ max_total_inr: 400 });
+  });
+
+  it('a limit stored on the server is reported without an empty amount', async () => {
+    menuThenAdd({});
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(chennaiMenu))
+      .mockResolvedValueOnce({ isError: true, data: { error_code: 'BUDGET_EXCEEDED', message: 'This change would bring the order to ₹300.' }, rawText: '', durationMs: 0 });
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'veg fried rice for two', state: {} });
+    expect(r.reply).toContain('or raise your limit?');
+    expect(r.reply).not.toContain('₹ limit');
+  });
+
+  it('adding a dish and then only talking still ends in a preview', async () => {
+    menuThenAdd({}).mockResolvedValue({ ...model, reply: 'I added it to your cart!' });
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(chennaiMenu)).mockResolvedValueOnce(ok(cartWith('D2995', 'Veg Fried Rice', 300))).mockResolvedValueOnce(ok(preview(300)));
+    const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'veg fried rice for two', state: {} });
+    expect(call.mock.calls.at(-1)?.[0]).toBe('preview_order');
+    expect(r.preview).toBeDefined();
+    expect(r.order).toBeUndefined();
+  });
+
+  it('removing a dish does not trigger a preview', async () => {
+    vi.mocked(runLiveLlmStep).mockResolvedValueOnce({ ...model, toolCall: { tool: 'add_to_cart', args: { dish_id: 'D2995', quantity: 0 } } }).mockResolvedValue({ ...model, reply: 'Removed.' });
+    const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok({ restaurant_id: null, restaurant_name: null, items: [], total_inr: 0 }));
+    await runAgentTurn({ ...base, profile: veg, userMessage: 'take the fried rice out please', state: {} });
+    expect(call.mock.calls.map(([t]) => t)).not.toContain('preview_order');
+  });
+
+  it('an allergen question that finds nothing says why, not "no match"', async () => {
+    vi.mocked(runLiveLlmStep).mockResolvedValue({ ...model, toolCall: { tool: 'search_restaurants', args: { query: 'lemon rice' } } });
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue(ok({ city: 'Pune', total_results: 0, restaurants: [] }));
+    const r = await runAgentTurn({ ...base, profile: { ...veg, allergens: ['peanut'] }, userMessage: 'does lemon rice have peanuts?', state: {} });
+    expect(r.reply).toBe("I couldn't confirm that from the catalog. Search shows only dishes that fit your saved diet and allergies, so a dish that lists one of your allergens won't appear. Name the restaurant and I'll check its menu.");
+  });
+});
+
 describe('one restaurant per cart: clearing needs the user\'s yes', () => {
   const conflict = { isError: true, data: { error_code: 'DIFFERENT_RESTAURANT_IN_CART', message: 'Your cart currently contains items from restaurant "R085".', next_step: 'Ask the user' }, rawText: '', durationMs: 0 };
   const dosaCart = { restaurant_id: 'R085', restaurant_name: 'Sweet Corner 85', items: [{ dish_id: 'D2110', dish_name: 'Masala Dosa', quantity: 1, unit_price_inr: 272 }], total_inr: 272 };
@@ -363,10 +416,10 @@ describe('one restaurant per cart: clearing needs the user\'s yes', () => {
   it('a turn that changed the cart never ends with "couldn\'t find a match"', async () => {
     const view = { ...model, toolCall: { tool: 'view_cart' as const, args: {} } };
     modelAdds({}).mockResolvedValue(view);
-    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce(ok(chennaiMenu)).mockResolvedValue(ok(cartWith('D2995', 'Veg Fried Rice', 150)));
+    vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockImplementation(async (tool) => ok(tool === 'get_menu' ? chennaiMenu : tool === 'preview_order' ? preview(150) : cartWith('D2995', 'Veg Fried Rice', 150)));
     const r = await runAgentTurn({ ...base, profile: veg, userMessage: 'veg fried rice', state: {} });
-    expect(r.reply).toMatch(/^Your cart now has 1× Veg Fried Rice/);
-    expect(r.reply).toContain('preview order');
+    expect(r.preview).toBeDefined();
+    expect(r.reply).not.toContain("couldn't find");
   });
 });
 
