@@ -14,7 +14,7 @@ export type SpendCapUpdate = { kind: 'set'; maxTotalInr: number } | { kind: 'cle
 const NUMBER = /(?<![\w.])(₹|rs\.?|inr)?\s*(\d{1,3}(?:,\d{2,3})+|\d+)(?:\.(\d+))?(?![\d,]*\d)/gi;
 const NON_MONEY_UNIT = /^\s*(?:min|mins|minutes?|hrs?|hours?|km|kms|kilometers?|m\b|people|persons?|pax|log|logon|logo|jan|plates?|items?|pieces?|pcs|portions?|servings?|guests?|diners?|friends|x\b|%|baje|am\b|pm\b)/i;
 const CURRENCY_AFTER = /^\s*(?:rs\.?|rupees?|rupaye|inr|₹|\/-)/i;
-const CUE_BEFORE = /(?:under|below|less than|lesser than|within|max(?:imum)?|upto|up to|not more than|no more than|at most|cap(?:ped)? at|limit(?: of| is| to)?|budget(?: of| is| to)?|spend(?:ing)?(?: up to| at most| max)?|(?:zyada|jyada) se (?:zyada|jyada))\s*(?:of\s*)?(?:a\s+)?(?:total\s+(?:of\s+)?)?$/i;
+const CUE_BEFORE = /(?:under|below|less than|lesser than|within|max(?:imum)?|upto|up to|not more than|no more than|at most|cap(?:ped)? at|limit(?: of| is| to)?|budget(?: of| is| to| hai| ka| sirf| bas| only| just| mera| total| max| around| se)*|spend(?:ing)?(?: up to| at most| max)?|(?:zyada|jyada) se (?:zyada|jyada))\s*(?:of\s*)?(?:a\s+)?(?:total\s+(?:of\s+)?)?$/i;
 const CUE_AFTER = /^\s*(?:rs\.?|rupees?|rupaye|inr|₹|\/-)?\s*(?:max(?:imum)?|limit|budget|cap|tak|ke andar|ke under|se kam|(?:hi )?tak|se (?:zyada|jyada|upar)(?: ka| ki| ke)?(?: \w+){0,2} (?:nahi|nahin|mat|na))\b/i;
 
 // "₹300 per person" is not a limit on the whole order.

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 const here = new URL('./', import.meta.url);
 const items = { ...JSON.parse(fs.readFileSync(new URL('mapped-cases.json', here), 'utf8')).items, vada: 'Medu Vada', puri: 'Pani Puri', bhaji: 'Pav Bhaji', dal: 'Dal Makhani', jeera: 'Jeera Rice', kadai: 'Kadai Paneer', brownie: 'Chocolate Brownie', upma: 'Rava Upma', butter: 'Butter Chicken' };
 const cases = [];
-const add = (id, lang, diet, allergens, turns, extra = {}) => cases.push({ id: `h-${id}`, lang, profile: { city: 'Bengaluru', diet, allergens }, ...extra, turns: turns.map(([text, check]) => ({ text, check })) });
+const add = (id, lang, diet, allergens, turns, extra = {}) => cases.push({ id: `h-${id}-${lang}`, lang, profile: { city: 'Bengaluru', diet, allergens }, ...extra, turns: turns.map(([text, check]) => ({ text, check })) });
 const A = (item, q = 1) => ({ t: 'add', item, q }), S = (item, q) => ({ t: 'set', item, q }), bill = { t: 'bill' }, order = { t: 'order' }, no = { t: 'noorder' }, info = { t: 'info' };
 
 add('regional-spelling', 'hinglish', 'veg', [], [['bhaiya ek pav bhaji daldo na', A('bhaji')], ['teen kr do', S('bhaji', 3)], ['kitne paise hue total', { t: 'total' }]]);

@@ -69,6 +69,7 @@ export function replyLanguage(message: string, previous?: ReplyLanguage): ReplyL
   // Restaurant and dish names are often typed in Latin inside a Hindi sentence.
   if (devanagari >= 3 && devanagari * 2 >= latin) return 'hi';
   const words = message.match(/[A-Za-z']+/g) ?? [];
+  if (/\b(?:daal|dal|kar|de|hata|mangwa|dikha|bata|jod|rakh|rehne) (?:do|de|dena|dijiye)\b|\b(?:dal|daal|kr|kar|hata|bata|dikha)d[eo]\b/i.test(message)) return 'hinglish';
   const hits = (message.match(HINGLISH) ?? []).length + (devanagari >= 3 ? 1 : 0);
   if (hits >= 2 || (hits === 1 && words.length <= 4)) return 'hinglish';
   if (words.length >= 3) return 'en';

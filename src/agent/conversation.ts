@@ -36,6 +36,18 @@ export function isPreviewRequest(message: string): boolean {
   return /\b(?:preview|bill|hisab|review|checkout)\b/i.test(roman) || (/\b(?:order|cart)\b/i.test(roman) && /\b(?:show|see|dikha|dikhao|dikhana|dikhado)\b/i.test(roman));
 }
 
+const WITHDRAW_WORDS = new Set(`yes yeah ok okay haan ha no nope nah nahi nahin na wait hold on off stop not yet now don't dont do it that order place abhi mat karo karna kar ruko ruk jao rukna actually hmm umm sorry please pls par lekin but just
+  thodi der baad later baad me mein hai theek sahi`.split(/\s+/));
+/** "Yes. Wait, no. Not yet.", "haan... nahi ruko": only yes/no/wait words, with a no in them. Nothing changes. */
+export function isWithdrawal(message: string): boolean {
+  const w = words(toRoman(message).replace(/’/g, "'"));
+  return w.length > 0 && w.length <= 12 && w.every((x) => WITHDRAW_WORDS.has(x)) && w.some((x) => /^(?:no|nope|nah|nahi|nahin|wait|stop|mat|ruko|ruk|not|don't|dont|hold|later|baad)$/.test(x));
+}
+const STALLS = /\b(?:let(?:'|’)?s see|let me (?:check|look|see|find)|one moment|just a (?:sec|moment)|dekhte hain|dekh(?:ta|ti) hoon|ek minute)\b|देखते हैं|देखता हूँ|एक मिनट/i;
+/** The reply promises options but names none, although this turn found some. */
+export const isStalling = (reply: string, observations: Observation[]): boolean =>
+  STALLS.test(reply) && foundOptions(observations).length > 0 && !namesAnOption(reply, observations);
+
 const ORDER_WORD = /\b(?:order|khana|food|delivery|parcel|mangwaya)\b/i;
 /** "Any update on my order?", "mera order kahan hai", "मेरा ऑर्डर कहाँ तक पहुँचा?" */
 export function isOrderStatusRequest(message: string): boolean {
@@ -66,6 +78,7 @@ export function isConversational(message: string): boolean {
   const roman = toRoman(message).trim();
   const text = roman;
   if (SMALL_TALK.test(text) || SMALL_TALK_HINDI.test(text) || isHandsOff(message)) return true;
+  if (/\?/.test(text) && /\b(?:without (?:asking|my permission)|bina (?:pooche|puche)|khud se)\b/i.test(text)) return true;
   if (ASKS_HINDI.test(text) && !ACTS_HINDI.test(text) && !DELEGATES.test(text)) return true;
   const asked = text.replace(LEAD, '');
   if (/^(?:is|are|does|did|do you|when)\b/i.test(asked) && ACTS.test(asked) && !/\?/.test(asked)) return false;
@@ -147,6 +160,7 @@ export const CONVERSATION_RULES = [
   '- "Which one", "the cheapest" or "the fastest" compares only the dishes in your previous message, unless the user asks about everything.',
   '- Every dish, restaurant, price and time must come from a tool result in this turn. If something is not in the catalog, say so plainly and mention real options that are.',
   '- Do not change the cart, preview or order in this turn. If they asked for a total or a difference, work it out from the prices ("two would be ₹272 × 2 = ₹544").',
+  '- Never promise to look something up ("let me check"): look it up, then give the result. Never show internal IDs such as D1807 or R012.',
   '- For greetings or small talk, reply in one or two natural sentences without a lookup.',
   '- You may end with one short, specific follow-up question or suggestion. Do not answer a question only with another question.',
 ].join('\n');
