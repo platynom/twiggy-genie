@@ -16,7 +16,13 @@ flowchart TD
     External["External Grader / Claude / Cursor / Inspector"] --> MCP["POST /mcp (Stateless Streamable HTTP)"]
     EvalAPI["POST /api/eval/token"] --> Auth["Auth & Rate Limiter (src/lib/*)"]
     ChatAPI --> Agent["Genie Agent Loop (src/agent/loop.ts)"]
+    ChatAPI --> Limits["Stored order limit (spend_limits, src/domain/spend-limit.ts)"]
+    Agent --> LLM["Gemini via Vercel AI SDK (src/agent/providers.ts): proposes the next tool call"]
+    Agent --> Guards2["Request guards (src/agent/request-guards.ts): ask on vague requests, menu-grounded adds, substitute consent, no repeated calls"]
     Agent --> Policy["Code-Level Confirmation Gate (src/agent/policy.ts)"]
+    UI -. "SSE /api/orders/[id]/stream" .-> RestAPI
+    Eval["Eval harness (scripts/eval.ts, scripts/eval-external.ts)"] --> MCP
+    Eval --> EvalAPI
     Agent --> MCPClient["MCP Client (StreamableHTTPClientTransport)"]
     MCPClient --> MCP
     MCP --> Auth
@@ -26,7 +32,17 @@ flowchart TD
     Domain --> Constraints["Cart constraints: plan & group rules, edit lock, preview digest"]
     Domain --> Sim["Clock-Injectable ETA & Order Simulator"]
     Domain --> DB["Postgres (PGlite local / Neon serverless Pool prod)"]
+    Domain --> Limits
 ```
+
+**Where decisions are made.**
+- **The model (Gemini) only proposes** the next tool call or a reply.
+- **Code in the agent loop decides** four things around it:
+  - whether to ask instead of acting (vague request)
+  - whether a proposed dish is allowed to be added (it must have come from a tool this turn and match what the user named, or the user must accept it as an alternative)
+  - whether a confirmation may become `place_order`
+  - which spending limit is sent
+- **The domain layer is the authority** for everything that must never be wrong: diet, allergens, open status, the strictest spending limit, the preview hash and confirmation expiry, and single use. It sits under both REST and MCP, so an external client that ignores every description still cannot break these rules.
 
 ## Layers & Single Source of Truth
 
@@ -148,6 +164,21 @@ not MCP tools and add no required MCP argument.
 `FEATURE_PLANNER`, `FEATURE_GROUPS` (default on; `0`/`false`/`off` disables). They hide UI and
 refuse creation routes only; attached plan/group rules, "Leave plan", group view, import of a frozen
 draft, reopen and abandon keep working.
+
+## 27 Dec additions: live-agent guards
+
+Live Gemini traces on production showed three behaviours the system prompt already forbade:
+- answering "something nice" with an unseen dish
+- previewing Kung Pao Chicken for "egg fried rice" with an egg allergy
+- repeating a zero-result `cuisine: "Jain"` search
+
+These are now enforced in code (`src/agent/request-guards.ts`):
+- **One question first:** a deterministic one-question gate (no model call).
+- **Menu-grounded adds:** only dish IDs a tool returned in the turn can be added.
+- **Substitute consent:** a dish that does not match the user's named dish or cuisine words becomes an offer. The words are taken from a vocabulary generated read-only from the organizer catalog (`scripts/gen-food-vocabulary.mjs`). A "yes" adds that exact dish, which the server re-checks, and previews it; it never places an order.
+- **No repeats:** identical read calls are not repeated.
+
+Search also ignores a query or cuisine made only of diet or meal words and says so in `next_step`. **Why a mock scores higher than live:** the mock planner is deterministic code written against these tools, while the live model chooses its own calls. The gap between 34/40 (mock) and 30/40 (live on `cf657f2`) is exactly the four behaviours above.
 
 ## Trade-offs & Honest Limitations
 

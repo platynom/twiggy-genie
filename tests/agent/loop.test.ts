@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { runAgentTurn } from '@/agent/loop';
 import { TwiggyMcpClient } from '@/agent/mcp-client';
 import { runLiveLlmStep } from '@/agent/providers';
+import { VAGUE_REQUEST_QUESTION } from '@/agent/request-guards';
 
 vi.mock('@/agent/providers', { spy: true });
 
@@ -25,7 +26,10 @@ it('asks one question and searches if the live model tries to ask again after an
   });
 
   const first = await runAgentTurn({ ...base, userMessage: 'Order food', state: {} });
-  expect(first.reply).toBe('What dish would you like?');
+  // "Order food" names nothing to order: answered by the deterministic one-question gate
+  // (src/agent/request-guards.ts) before any model call.
+  expect(first.reply).toBe(VAGUE_REQUEST_QUESTION);
+  expect(decide).not.toHaveBeenCalled();
   expect(first.clarifyingQuestions).toBe(1);
   expect(first.state.awaitingClarification).toBe(true);
   expect(call).not.toHaveBeenCalled();
@@ -82,11 +86,15 @@ it('uses the shown ID only after a second confirmation at the right amount', asy
 });
 
 it('injects the stated cap into a live model tool call and asks once when the server rejects it', async () => {
-  // Simulated live model output: it ignores the limit and tries to add two portions.
-  vi.mocked(runLiveLlmStep).mockResolvedValueOnce({
-    ...provider, toolCall: { tool: 'add_to_cart', args: { dish_id: 'D0005', quantity: 2 } },
-  });
-  const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValue({
+  // Simulated live model output: it reads the menu, ignores the limit and tries to add two portions.
+  // (A dish must come from a tool result in the same turn: src/agent/request-guards.ts.)
+  vi.mocked(runLiveLlmStep)
+    .mockResolvedValueOnce({ ...provider, toolCall: { tool: 'get_menu', args: { restaurant_id: 'R001' } } })
+    .mockResolvedValueOnce({ ...provider, toolCall: { tool: 'add_to_cart', args: { dish_id: 'D0005', quantity: 2 } } });
+  const call = vi.spyOn(TwiggyMcpClient.prototype, 'callTool').mockResolvedValueOnce({
+    isError: false, rawText: '', durationMs: 0,
+    data: { restaurant: { id: 'R001', name: 'Cafe', cuisines: ['South Indian'], is_open: true }, dishes: [{ id: 'D0005', name: 'Upma', price_inr: 260, is_available: true, allowed_for_you: true, blocked_reasons: [] }] },
+  }).mockResolvedValue({
     isError: true,
     data: {
       error_code: 'BUDGET_EXCEEDED',
@@ -97,7 +105,8 @@ it('injects the stated cap into a live model tool call and asks once when the se
   const result = await runAgentTurn({
     ...base, userMessage: 'two upma please, keep it under 400', state: { previewConfirmationId: 'old', previewShownInPriorTurn: true },
   });
-  expect(call).toHaveBeenCalledExactlyOnceWith('add_to_cart', { dish_id: 'D0005', quantity: 2, max_total_inr: 400 });
+  expect(call.mock.calls.filter(([tool]) => tool === 'add_to_cart')).toEqual([['add_to_cart', { dish_id: 'D0005', quantity: 2, max_total_inr: 400 }]]);
+  expect(call).toHaveBeenCalledTimes(2);
   expect(result.state.spendCapInr).toBe(400);
   expect(result.state.previewConfirmationId).toBeNull();
   expect(result.preview).toBeUndefined();

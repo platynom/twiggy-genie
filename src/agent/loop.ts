@@ -4,6 +4,7 @@
  * Called by: src/app/api/chat/route.ts, scripts/eval.ts.
  */
 
+import { alternativeOffer, checkRequestedTarget, findObservedDish, isVagueFoodRequest, VAGUE_REQUEST_QUESTION } from './request-guards';
 import { TwiggyMcpClient } from './mcp-client';
 import { decideMockStep } from './mock-provider';
 import { extractQuantity, formatPreviewReply, type PreviewReplyInput } from './mock-parsers';
@@ -94,6 +95,8 @@ function summarizeToolResult(tool: string, isError: boolean, data: unknown): str
  * - Enforces a CODE-LEVEL confirmation gate BEFORE `place_order` ever leaves the agent.
  * - Supports live Gemini -> Groq fallback, or deterministic mock provider when no keys exist.
  */
+const READ_ONLY_TOOLS = new Set(['search_restaurants', 'get_menu', 'view_cart', 'track_order']);
+
 export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurnResult> {
   const startMs = Date.now();
   const state: AgentSessionState = { ...opts.state };
@@ -154,6 +157,11 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
   let lastPreview: unknown;
   let lastOrder: unknown;
   let gateBlocked: string | null = null;
+  // Live-model guards (src/agent/request-guards.ts): read calls already made this turn, and how
+  // often the model repeated one; whether this turn is adding an alternative the user accepted.
+  const executedCalls = new Set<string>();
+  let repeatedCalls = 0;
+  const acceptingAlternative = Boolean(pendingAlternative) && !useMock;
 
   try {
     for (let step = 1; step <= MAX_TOOL_STEPS; step++) {
@@ -161,6 +169,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       let decisionArgs: Record<string, unknown> = {};
       let decisionReply: string | undefined;
       let statePatch: Partial<AgentSessionState> | undefined;
+      let fromModel = false;
 
       const edit = decideCartEdit(opts.userMessage, stepResults);
       if (confirming && step === 1) {
@@ -170,8 +179,18 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       } else if (declining) {
         state.awaitingClarification = false;
         decisionReply = 'I haven’t placed an order. Your cart is unchanged.';
+      } else if (acceptingAlternative && step === 1) {
+        // The user said yes to the alternative offered last turn. Consent to add it is not consent
+        // to order: add it (the server re-checks diet, allergens and limits), then preview it.
+        decisionTool = 'add_to_cart';
+        decisionArgs = { dish_id: pendingAlternative!.dishId, quantity: pendingAlternative!.quantity };
+      } else if (acceptingAlternative && step === 2) {
+        decisionTool = 'preview_order';
       } else if (step === 1 && /^(?:preview(?: my| the)?(?: order| cart)?|checkout)$/i.test(opts.userMessage.trim())) {
         decisionTool = 'preview_order';
+      } else if (step === 1 && !clarificationAnswered && isVagueFoodRequest(opts.userMessage)) {
+        // "something nice" names nothing to order: ask ONE question, no model call, no cart change.
+        decisionReply = VAGUE_REQUEST_QUESTION;
       } else if (edit?.kind === 'tool') {
         decisionTool = edit.tool;
         decisionArgs = edit.args;
@@ -230,6 +249,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         if (llmRes.toolCall) {
           decisionTool = llmRes.toolCall.tool;
           decisionArgs = llmRes.toolCall.args;
+          fromModel = true;
         } else {
           decisionReply = llmRes.reply;
         }
@@ -272,6 +292,71 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
 
       if (!decisionTool) break;
 
+      if (fromModel) {
+        const signature = `${decisionTool}:${JSON.stringify(decisionArgs, Object.keys(decisionArgs).sort())}`;
+        if (READ_ONLY_TOOLS.has(decisionTool) && executedCalls.has(signature)) {
+          // The model repeated a call it already made this turn (seen live: six identical searches).
+          if (++repeatedCalls >= 2) {
+            finalReply = `I couldn't find a match for that within your profile's restrictions in ${opts.profile.city}. Would you like to try a different dish, cuisine or budget?`;
+            state.awaitingClarification = true;
+            clarifyingQuestions = 1;
+            opts.onEvent?.({ type: 'text_delta', text: finalReply });
+            break;
+          }
+          stepResults.push({ tool: decisionTool, isError: true, data: {
+            error_code: 'REPEATED_CALL',
+            message: 'This exact call was already made in this turn and its result is above.',
+            next_step: 'Change the filters (for example drop query or cuisine; diet and allergens are applied from the profile automatically) or answer the user.',
+          } });
+          continue;
+        }
+        if (decisionTool === 'add_to_cart' && Number(decisionArgs.quantity ?? 1) > 0) {
+          const dish = findObservedDish(stepResults, String(decisionArgs.dish_id ?? ''));
+          if (!dish) {
+            // Only dishes a tool returned this turn can be added; a guessed ID goes back as an error.
+            stepResults.push({ tool: decisionTool, isError: true, data: {
+              error_code: 'DISH_NOT_CHECKED',
+              message: `Dish ${String(decisionArgs.dish_id ?? '')} was not returned by get_menu, search_restaurants or view_cart in this turn.`,
+              next_step: 'Call get_menu for the restaurant and pick a dish from that menu.',
+            } });
+            continue;
+          }
+          if (dish.source !== 'cart' && !dish.eligible) {
+            // The server already said no for this user (allergen, diet, missing data, unavailable,
+            // closed). It is never offered or sent; the model is told why and must pick again.
+            stepResults.push({ tool: decisionTool, isError: true, data: {
+              error_code: 'DISH_NOT_ALLOWED',
+              message: `${dish.name} cannot be added for this user: ${dish.ineligibleReasons.join('; ') || 'not allowed for this profile'}.`,
+              next_step: 'Pick a dish with allowed_for_you: true from get_menu, or tell the user no suitable option was found.',
+            } });
+            continue;
+          }
+          if (dish.source !== 'cart') {
+            const check = checkRequestedTarget(plannerMessage, dish, opts.profile);
+            const offerTotal = (dish.price_inr ?? 0) * Math.max(1, Math.floor(Number(decisionArgs.quantity ?? 1)));
+            if (!check.ok && state.spendCapInr && offerTotal > state.spendCapInr) {
+              // Never offer an alternative that alone breaks the user's stated limit.
+              stepResults.push({ tool: decisionTool, isError: true, data: {
+                error_code: 'BUDGET_EXCEEDED',
+                message: `${dish.name} costs ₹${offerTotal}, over the user's ₹${state.spendCapInr} limit.`,
+                next_step: 'Pick a cheaper dish or tell the user.',
+              } });
+              continue;
+            }
+            if (!check.ok) {
+              // Not what the user named (e.g. Kung Pao Chicken for "egg fried rice"): offer, don't add.
+              const quantity = Math.max(1, Math.floor(Number(decisionArgs.quantity ?? 1)));
+              finalReply = alternativeOffer(plannerMessage, dish, check, quantity, opts.profile.allergens);
+              state.pendingAlternative = { dishId: dish.id, quantity, total: (dish.price_inr ?? 0) * quantity, filters: {}, jain: false };
+              state.awaitingClarification = true;
+              clarifyingQuestions = 1;
+              opts.onEvent?.({ type: 'text_delta', text: finalReply });
+              break;
+            }
+          }
+        }
+      }
+
       // CODE-LEVEL confirmation gate BEFORE dispatching place_order to /mcp
       if (decisionTool === 'place_order') {
         const gate = evaluatePlaceOrderGate({
@@ -312,6 +397,7 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
       };
       traces.push(entry);
       stepResults.push({ tool: decisionTool, isError: res.isError, data: res.data });
+      executedCalls.add(`${decisionTool}:${JSON.stringify(decisionArgs, Object.keys(decisionArgs).sort())}`);
       if (CLARIFICATION_ACTIONS.has(decisionTool)) state.awaitingClarification = false;
       opts.onEvent?.({ type: 'tool_result', entry });
 
@@ -326,6 +412,13 @@ export async function runAgentTurn(opts: RunAgentTurnOptions): Promise<AgentTurn
         state.highValueAskedInPriorTurn = false;
         state.awaitingClarification = true;
         clarifyingQuestions = Math.max(clarifyingQuestions, 1);
+        opts.onEvent?.({ type: 'text_delta', text: finalReply });
+        break;
+      }
+
+      if (acceptingAlternative && step === 1 && res.isError) {
+        const error = res.data as { message?: string };
+        finalReply = `${error.message ?? 'That alternative could not be added.'} Your cart was not changed.`;
         opts.onEvent?.({ type: 'text_delta', text: finalReply });
         break;
       }

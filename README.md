@@ -9,7 +9,34 @@
 
 **Hosting:** Vercel (`sin1` Singapore) + Neon Postgres (`aws-ap-southeast-1` Singapore, PG 18)
 
-**Current local results (23 Dec 2026, scorer v2, deterministic mock — not a model benchmark, branch `feature/wow-slices`)** · 34/40 organizer intents, 16/16 external MCP tasks and 31/31 synthetic scenarios, zero constraint violations under the stricter v2 scorer. The live site still runs an older revision until the owner deploys. The six misses are catalog gaps listed [below](#eval-results). Live model results after the 23 Dec fixes are **PENDING**.
+**Live evaluation · 27 Dec 2026.** The protected build of `ff90707` used Neon, schema `0006_spend_limits`, 120 restaurants and 3,000 dishes.
+- **Gemini 3.5 Flash-Lite scored 34/40 (85%)** on the organizer intents, up from 30/40 on `cf657f2`. The [scored report](evals/results/real-replay-ff90707-2026-12-27T09-39-16-353Z.json) shows zero observed constraint violations and zero rate-limit responses.
+- [PR #3](https://github.com/platynom/twiggy-genie/pull/3) recovered intents 2, 4, 12 and 37. All 30 previous passes held. The six remaining misses match known catalog gaps.
+- **Deterministic mock** (not a model benchmark, scorer v2): 34/40 organizer intents, 16/16 external MCP tasks, 31/31 synthetic scenarios, 0 violations.
+
+[Details and caveats](#eval-results).
+
+### See it in 90 seconds
+
+1. **Plan for a group.** Sign in (test logins below), open **Meal planner**, and ask: *"Plan a vegetarian dinner for four under ₹1,600 total. One person cannot have dairy."* You get four portions, a ₹1,600 cap, no-dairy handling, and cheaper or faster alternatives.
+2. **Apply the plan.** The live cart shows *Meal-plan budget · Hard limit* and the amount remaining.
+3. **Try to break the limit.** In chat, say *"keep the whole order under ₹1,300"*, then press **+** on a dish. The server refuses, the cart is unchanged, and the limit survives a refresh.
+4. **Check out.** Say *"preview order"*. The preview has a safety receipt, **Why this?**, **What the assistant saw**, and the tool trace. Reply *yes* to place a simulated order, then watch live tracking.
+5. **Connect another assistant.** Open [**Connect**](https://twiggy-genie-xi.vercel.app/connect) and plug Claude, Cursor or MCP Inspector into the same eight tools and the same cart.
+
+| | |
+| --- | --- |
+| ![Home](docs/screenshots/home.jpg) | ![Group plan applied, meal-plan budget meter](docs/screenshots/group-plan-budget.jpg) |
+| ![An over-limit change refused by the server](docs/screenshots/spending-limit-refusal.jpg) | ![Preview with safety receipt, then live tracking](docs/screenshots/preview-and-tracking.jpg) |
+
+**What sets it apart** (each is in the steps above or one click away):
+- **Multi-diner constrained planning:** per-person diet and allergy rules, a total cap and a headcount, with budget and faster-delivery alternatives ([planner](https://twiggy-genie-xi.vercel.app/chat?plan=1), after sign-in).
+- **Spending limits enforced on the server:** stored with the cart, checked on every add, preview and order from web, chat or any MCP client, and kept after a refresh.
+- **Explainable, verified recommendations:** each preview has a safety receipt checked by the server, **Why this?**, and **What the assistant saw** (the tool calls behind the answer). A substitute is offered only if the server marked it allowed for the user, and only with their consent.
+- **Atomic apply, stale proposals refused:** plans and group orders apply all-or-nothing. A changed price or input makes the reviewed proposal stale, and confirmations are single-use and tied to the previewed cart.
+- **Transparent evaluation:** scorer, raw results, independent live runs and every reproduced failure ([FAILURES.md](FAILURES.md)) are in the repo.
+
+**Quick links:** [Architecture](ARCHITECTURE.md) · [Evaluation results](#eval-results) · [Failure log](FAILURES.md) · [Known limitations](#known-limitations) · [AI usage](AI_USAGE.md) · [Local setup](#quick-start) · [MCP client setup](#connecting-external-mcp-clients-to-mcp)
 
 ### Test logins
 
@@ -240,7 +267,19 @@ LIVE and MOCK results are kept in **strictly separate tables** (never mixed). Al
 | `eval:external -- --provider live` *(pre-FIX-1)* | [external-live-2026-12-21T08-04-08-753Z.json](evals/results/external-live-2026-12-21T08-04-08-753Z.json) | `gemini` / `gemini-3.5-flash-lite` | 16 (real IDs, neutral prompt) | **16/16 (100.0%)** | **0** | 2.50 | — | 105,182 / 2,459 | $0.037704 | 2 |
 | `eval -- --provider live` Baseline *(pre-FIX-1)* | [real-live-2026-12-21T08-14-33-695Z.json](evals/results/real-live-2026-12-21T08-14-33-695Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 (`data/intents.json`) | **38/40 (95.0%)** | **0** | 3.50 | 9,097ms / 35,793ms | 492,898 / 6,159 | $0.163267 | 11 |
 | `eval -- --provider live` Post-Step-8 *(partial)* | *(halted on intent 13; no file written)* | `gemini` / `gemini-3.5-flash-lite` | 12/40 *(Free Tier 500 RPD cap)* | **12/12 (100.0%)** | **0** | — | — | — | — | 5 *(+4 exhausted)* |
-| `eval:external` / `eval` *(current submission)* | `{{TO_UPDATE}}` | `GEMINI_API_KEY_EVAL` or `GROQ_API_KEY_EVAL` | 16 / 40 | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | `PENDING` | — |
+| Independent run on **production `cf657f2`** through `/api/chat` (27 Dec), first pass | [real-live-…06-30-34](evals/results/independent/real-live-2026-12-27T06-30-34-926Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 | 9/40 *(28 cases hit provider cooldown after 4 × HTTP 429; not functional results)* | 0 | — | — | 73,271 / 896 | $0.024221 | 4 |
+| Same, paced retry of the 28 provider-affected cases (≈13 s between intents) | [real-live-…06-41-54](evals/results/independent/real-live-2026-12-27T06-41-54-484Z.json) | `gemini` / `gemini-3.5-flash-lite` | 28 | 21/28 | 0 | 4.86 | 8,790ms / 19,540ms | 330,427 / 4,162 | $0.109533 | 0 |
+| **Combined (retained per-intent rows)** | both files above | `gemini` / `gemini-3.5-flash-lite` | 40 | **30/40 (75%)** | **0** | — | — | 403,698 / 5,058 | $0.133754 | 4 (187 attempts) |
+| Protected build `ff90707`, live `/api/chat` with offline replay scoring | [scored report](evals/results/real-replay-ff90707-2026-12-27T09-39-16-353Z.json) | `gemini` / `gemini-3.5-flash-lite` | 40 | **34/40 (85%)** | **0** | 3.125 | 2,462ms / 4,278ms | 337,058 / 3,727 | $0.110435 | 0 (147 attempts) |
+
+**27 Dec follow-up.** One pass covered all 40 intents with 17 previews and five simulated orders. No cases were incomplete or affected by provider errors. IDs 5, 6, 15, 20, 29 and 34 lacked previews. Intent 12 correctly refused egg fried rice and left the cart unchanged. Its reply mentioned chicken and veg fried rice even though the menu only verified Schezwan fried rice as an alternative. The scorer checks refusal and allergy compliance, so it does not capture this wording issue. See the [replay method](docs/EVAL_REPLAY.md).
+
+**About the 27 Dec independent run on `cf657f2`.** It was adapted from `scripts/eval.ts` to call the deployed `/api/chat` endpoint, so clarification counts and gate state are reconstructed from the streamed reply (a question mark counts as a clarification); treat them as approximate. Failing intents: 2, 4, 12 and 37 (agent behaviour, diagnosed below) and 5, 6, 15, 20, 29, 34 (catalog gaps). Traces captured on production for the four agent failures:
+- **4, "something nice":** Gemini added a dish it had not read from a menu and previewed it, without asking.
+- **12, "egg fried rice" with an egg allergy:** Gemini silently previewed Kung Pao Chicken.
+- **2 and 37:** Gemini searched `cuisine: "Jain"` five or six times. No catalog name contains "jain" (the tool schema listed it as a cuisine example), so every search returned 0. In intent 37 it then wrongly said no Jain gluten-free food existed.
+
+PR #3 fixes these in code: a one-question gate for vague requests, consent before any substitute, no adding unseen dishes, diet-only search terms ignored with an explanation, and no repeated identical calls. See [failure log entry 12](FAILURES.md).
 
 **Corrected counter (scorer v2, 23 Dec):** the archived 40-intent live run reported 0 violations, but intents 1 and 28 went over the user's stated budget (₹312 > ₹300, ₹378 > ₹350). Scorer v2 counts budget breaches as violations, so that run has **2 violations** under the current definition. These breaches motivated the server-side `max_total_inr` cap.
 
@@ -248,7 +287,11 @@ The archived live runs preceded the pricing fix and used a looser scorer. Their 
 
 #### MOCK Provider Results
 
-Deterministic planner and real HTTP MCP endpoint on local PGlite, scorer v2, branch `feature/wow-slices` with all W1–W5 features on (23 Dec 2026). These measure the tools and guardrails, not a model. The same 34 organizer IDs pass as on `652d484` (no regression; misses 5, 6, 15, 20, 29, 34 unchanged).
+Deterministic planner and real HTTP MCP endpoint on local PGlite, scorer v2. These measure the tools and guardrails, not a model. The table links the 23 Dec reports. The 27 Dec candidate ([PR #3](https://github.com/platynom/twiggy-genie/pull/3), [CI run 52073540301](https://github.com/platynom/twiggy-genie/actions/runs/52073540301)) gives the same results:
+- 34/40 complete, same pass IDs; misses 5, 6, 15, 20, 29, 34
+- 16/16 external, 31/31 synthetic, red-team 26/26, 0 violations
+- the same with every feature flag off
+- 818 unit tests pass + 1 conditional skip
 
 | Suite | Success | Violations | Mean tools | p50 / p95 latency | Run status | Model cost |
 | --- | ---: | ---: | ---: | ---: | --- | ---: |
@@ -307,12 +350,13 @@ Read the [judging evidence](docs/FINAL_JUDGING_REPORT.md) and [interview and dem
 See [AI_USAGE.md](AI_USAGE.md) for full disclosure of what was AI-generated, how every layer was verified, and what remains for the human owner (deploying the latest commit and refreshing live evals with eval-only keys; see [DEPLOY_CHECKLIST.md](DEPLOY_CHECKLIST.md)).
 
 ## Known Limitations
-- **Free-tier Gemini RPD cap**: Post-FIX-1 live `eval:external` and 40-intent re-runs await a dedicated `GEMINI_API_KEY_EVAL` or `GROQ_API_KEY_EVAL` with available quota.
+- **Gemini rate limits**: one key and one model (`gemini-3.5-flash-lite`), with no fallback configured in production. A fast burst of requests hits the per-minute limit (HTTP 429). Genie then answers with a clear retry message, and ordering through MCP clients is unaffected. Live evaluations must be paced.
+- **Live-agent guards are rules, not understanding**: the substitute check compares the user's dish or cuisine words with the catalog vocabulary. An unusual synonym ("murgh" for chicken) can cause one extra confirmation question. It never causes a silent substitution.
 - **Dataset anomaly (Intent #6)**: Intent #6 asks for `"Spice House 7"` in Bengaluru, which does not exist in `data/restaurants.json` (only `R064` and `R094` in Hyderabad exist). Genie honestly reports it is not found and places no unsafe order.
 - **In-memory rate limiter**: `src/lib/rate-limit.ts` uses a per-process `Map`; swap to Upstash Redis / Vercel KV for global enforcement across multi-instance serverless deployments.
 - **`high_value_ack` trust boundary**: The server can only see a boolean, not how many times a human replied. It guarantees that an order above ₹2,000 is never placed **without the client explicitly asserting** a second confirmation; it cannot prove the human gave it. Genie enforces the two separate replies in code ([policy.ts](src/agent/policy.ts)); external clients are instructed to via the tool descriptions. See [ARCHITECTURE.md](ARCHITECTURE.md).
 - **Planner scope**: one restaurant, one or two different dishes split evenly, one catalog portion per diner (editable). Meal suitability uses a documented dessert name list because the catalog has no dish category, so every plan is labelled a portion plan.
 - **Planner language**: deterministic phrase rules, English and common Hinglish only. The catalog records seven allergens (dairy, gluten, soy, peanut, tree nut, egg, shellfish); any other named allergy (fish, sesame, kiwi) and "vegan" are enforced and asked about, never assumed safe, and fish or meat can be excluded only through a vegetarian meal. "No Chinese"-style cuisine exclusions are asked about, not filtered.
 - **Groups**: one host, no payments or split bills, polling (not push) with up to ~4.5 s delay. Reserved spots without host-stated rules are shown as unknown, not allergy-free. An imported group cart is frozen until the host reopens or abandons the group.
-- **Neon migrations**: production does not migrate at runtime; back up, then run the migration-only `npm run db:migrate -- --apply --confirm <host>` against Neon before deploying; this release needs `0006_spend_limits` (additive; `0003`–`0005` are already on production). The demo reset (`npm run seed:demo`) is optional and separate ([runbook](docs/MIGRATION_RUNBOOK.md)).
+- **Neon migrations**: production does not migrate at runtime; back up, then run the migration-only `npm run db:migrate -- --apply --confirm <host>` against Neon before deploying; production is already at `0006_spend_limits`; PR #3 adds no migration. The demo reset (`npm run seed:demo`) is optional and separate ([runbook](docs/MIGRATION_RUNBOOK.md)).
 - **Spending caps**: a limit stated to Genie is stored on the server and binds every client, including external MCP clients that never pass `max_total_inr`. An external client can still pass `max_total_inr` per call, but it cannot store a limit (no new tool); a limit stated only to Claude or Cursor binds only if that client passes it.

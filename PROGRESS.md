@@ -76,3 +76,9 @@ A mobile browser check exposed an overflowing navigation row and chat composer. 
 - Verified locally (mock, scorer v2): red-team 26/26, external 16/16 complete, organiser 34/40 complete with the six known catalog misses, synthetic 31/31.
 - PENDING (owner): deploy the latest `main` and run `release:check` against production; refresh live evals with `*_EVAL` keys only (`--max-requests 150`).
 
+## 26-27 Dec 2026: deployed, then live-agent stabilization
+
+- Deployed (by the owner): PR #1 (`0cfb4d4`) and PR #2 (`cf657f2`, redesign plus spending-limit, budget meter, home-intent and planner-headcount fixes). Migration `0006_spend_limits` is applied on Neon. The 23 Dec "PENDING (owner)" items above are done.
+- Independent live Gemini run on production `cf657f2`: 30/40, 0 observed violations. Failures were intents 2, 4, 12, 37 (agent) and 5, 6, 15, 20, 29, 34 (catalog gaps).
+- PR #3 fixes the four agent failures in code: vague-request gate, substitute consent, no unseen dishes, diet-only search terms ignored, no repeated identical calls. Local mock suites unchanged and CI green. Live run of PR #3: not yet executed.
+

@@ -74,7 +74,7 @@ export function createMcpServer(
       title: 'Search Restaurants',
       description:
         'Search restaurants in the user city (or a specified city) with structured filters. ' +
-        'Diet and allergen compliance from the user profile are applied automatically. ' +
+        'Diet and allergen compliance from the user profile are applied automatically, so never pass diet or allergy words (e.g. "jain", "veg", "gluten free") as query or cuisine. ' +
         'Use veg_only for a vegetarian request. max_price is per portion, so divide a total cap by quantity. ' +
         'Compare each sample dish ETA to the deadline. Restaurant ETA is the fastest match. Check the dish name before adding. ' +
         'Returns compliant_dishes_count, is_open, open_hours, eta_minutes, cuisines, rating, sample_dishes, and sanitized names. ' +
@@ -127,6 +127,7 @@ export function createMcpServer(
         'Carts hold items from ONE restaurant at a time; if adding from another restaurant, confirm with the user first ' +
         'and then retry with replace_cart: true. ' +
         'If the user stated a spending limit, pass max_total_inr: the edit is rejected (BUDGET_EXCEEDED) and the cart kept if it would go over. ' +
+        'If the dish the user asked for is unavailable or blocked for their profile, tell them why and get their OK before adding a different dish. ' +
         'Example: { "dish_id": "D0001", "quantity": 2 }.',
       inputSchema: addToCartInput,
       outputSchema: cartOutput,

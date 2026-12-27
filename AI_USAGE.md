@@ -46,3 +46,9 @@ Claude (Opus 5.5) implemented the five slices from the owner's implementation br
 ## Final review passes (24–25 Dec 2026)
 
 Independent reviews (run by the owner with ChatGPT) supplied regression tests, kept verbatim in `tests/domain/release-review.test.ts` and `tests/domain/planner-language.test.ts`. Claude (Opus 5.5) reproduced every failure, fixed the causes, added variants, verified locally and on GitHub Actions, and pushed to the draft PR on the owner's instruction. Not done by AI: merging, deploying, migrating Neon, live-model evals, speech or real-assistant (Claude, Cursor) checks.
+
+## Redesign, fix pass and live stabilization (26–27 Dec 2026)
+
+- **Claude (Opus 5.5)** did the frontend redesign (PR #2), the spending-limit, budget-meter and home-intent fix pass (merged in `cf657f2`), and the live-agent stabilization (PR #3). For PR #3 it captured live Gemini traces on production through fresh evaluation accounts, about 26 model attempts. These traces located the causes of intents 2, 4, 12 and 37.
+- **The owner, using ChatGPT**, ran the independent 40-intent live evaluation in `evals/results/independent/`.
+- **Not done by AI:** merging, production deployment, Neon changes, the hackathon form.
