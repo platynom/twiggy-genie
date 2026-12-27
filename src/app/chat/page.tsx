@@ -27,7 +27,7 @@ import { useVoice } from '@/components/chat/useVoice';
 import { withSpeech } from '@/components/chat/voice-text';
 import { Composer } from '@/components/chat/Composer';
 import { WelcomeState, type ProfileSummary } from '@/components/chat/WelcomeState';
-import { CUISINE_PROMPTS, intentMessage, isCuisine, takePendingIntent } from '@/lib/pending-intent';
+import { CUISINE_PROMPTS, intentMessage, isCuisine, takePendingIntent, OPEN_PLANNER_EVENT } from '@/lib/pending-intent';
 import { GenieAvatar } from '@/components/brand/Brand';
 import { Icon } from '@/components/ui/Icon';
 
@@ -63,6 +63,8 @@ export default function ChatPage() {
   const [planInitial, setPlanInitial] = useState<PlanFormValue>({ portions: null, cap_inr: null, extra_diners: [] });
   const [planProposal, setPlanProposal] = useState<ProposeResponse | null>(null);
   const [planKey, setPlanKey] = useState(0);
+  const planRef = useRef<HTMLDivElement | null>(null);
+  const revealPlanner = useRef(false);
   const [attachedPlan, setAttachedPlan] = useState<{ label: string; source: string; group_id?: string | null } | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const messagesRef = useRef<ChatMsg[]>([]);
@@ -240,7 +242,34 @@ export default function ChatPage() {
     setPlanAnchor((prev) => messagesRef.current[messagesRef.current.length - 1]?.id ?? prev);
     setPlanKey((k) => k + 1);
     setPlanOpen(true);
+    revealPlanner.current = true;
   }
+
+  // The card is drawn under the last message, usually below the visible area: bring it into view,
+  // or the button looks as if it did nothing.
+  useEffect(() => {
+    const card = planRef.current;
+    const feed = scrollRef.current;
+    if (!revealPlanner.current || !card || !feed?.firstElementChild) return;
+    revealPlanner.current = false;
+    const show = () => card.scrollIntoView({ block: 'start' });
+    show();
+    // On a fresh page load, content above the card arrives late and pushes it down again. Follow it
+    // for a moment, and stop at once when the user does anything.
+    const resized = new ResizeObserver(show);
+    resized.observe(feed.firstElementChild);
+    const acts = ['pointerdown', 'wheel', 'touchmove', 'keydown'] as const;
+    const stop = () => { resized.disconnect(); window.clearTimeout(timer); acts.forEach((a) => window.removeEventListener(a, stop)); };
+    const timer = window.setTimeout(stop, 3000);
+    acts.forEach((a) => window.addEventListener(a, stop, { passive: true }));
+    return stop;
+  }, [planKey, planOpen, flags.planner]);
+
+  useEffect(() => {
+    const onOpen = () => { if (flags.planner) openPlanner(); };
+    window.addEventListener(OPEN_PLANNER_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_PLANNER_EVENT, onOpen);
+  });
 
   // Quantity changes from the cart panel use the same REST route and guards as MCP add_to_cart.
   // The server is the authority: a refused change (e.g. over a hard spending limit) leaves the cart
@@ -570,7 +599,7 @@ export default function ChatPage() {
               />
             }
             renderAfter={(id) => (planOpen && flags.planner && id === planAnchor ? (
-              <div className="mt-3">
+              <div ref={planRef} className="mt-3 scroll-mt-3">
                 <PlanCard
                   key={planKey}
                   initial={planInitial}

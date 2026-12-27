@@ -98,3 +98,6 @@ export function intentMessage(intent: PendingIntent): string | null {
   if (intent.kind === 'cuisine') return CUISINE_PROMPTS[intent.cuisine];
   return null;
 }
+
+/** Sent by the header link when the chat page is already open: a link to the page you are on loads nothing. */
+export const OPEN_PLANNER_EVENT = 'twiggy:open-planner';
