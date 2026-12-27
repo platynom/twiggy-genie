@@ -4,6 +4,7 @@
  * Called by: src/mcp/server.ts, src/app/api/restaurants/route.ts.
  */
 
+import { normalizeAllergenList } from './allergens';
 import { eq, inArray } from 'drizzle-orm';
 import { dishes, restaurants } from '@/db/schema';
 import { getValidCities, normalizeCity } from '@/lib/auth';
@@ -142,11 +143,27 @@ export async function searchRestaurants(
           lng: restRows.reduce((s, r) => s + r.lng, 0) / restRows.length,
         };
 
-  const q = input.query?.trim().toLowerCase() ?? '';
+  // A query or cuisine made only of diet or meal words ("jain", "jain food", "light lunch",
+  // "gluten free") matches no restaurant or dish name, so every result was filtered out. The
+  // profile already applies the diet and allergens, so such a term is ignored and reported in
+  // next_step. Mixed terms ("veg biryani") are kept as typed.
+  const ignoredTerms: string[] = [];
+  const keepTerm = (raw: string | undefined): string => {
+    const value = raw?.trim().toLowerCase() ?? '';
+    // "<allergen> free" is only redundant when the profile already excludes that allergen.
+    const freeOf = [...value.matchAll(/([a-z_]+)[-\s]free\b/g)].flatMap((m) => normalizeAllergenList([m[1]]));
+    if (freeOf.some((a) => !ctx.profile.allergens.includes(a))) return value;
+    if (value && value.replace(DIET_OR_MEAL_WORDS, ' ').replace(/[^\p{L}\p{N}]+/gu, '') === '') {
+      ignoredTerms.push(raw!.trim());
+      return '';
+    }
+    return value;
+  };
+  const q = keepTerm(input.query);
   const qTokens = q.split(/\s+/)
     .filter(Boolean)
     .map((t) => (t.length > 4 && t.endsWith('s') && !t.endsWith('ss') ? t.slice(0, -1) : t));
-  const cuisineFilter = input.cuisine?.trim().toLowerCase() ?? '';
+  const cuisineFilter = keepTerm(input.cuisine);
 
   const results: RestaurantSearchResult[] = [];
 
@@ -281,5 +298,15 @@ export async function searchRestaurants(
     applied_allergens: ctx.profile.allergens,
     total_results: results.length,
     restaurants: results,
+    ...(ignoredTerms.length ? { next_step:
+      `Ignored ${ignoredTerms.map((t) => `"${t}"`).join(' and ')} as a search term: the user's diet (${ctx.profile.diet}) and allergens ` +
+      `(${ctx.profile.allergens.join(', ') || 'none'}) are applied to every result automatically. Search by dish or cuisine instead.` } : {}),
   };
 }
+
+// Diet labels, "<allergen> free", and meal or mood words that never appear in catalog names.
+const DIET_OR_MEAL_WORDS = new RegExp(
+  '\\b(?:pure\\s+veg|vegetarian|veggie|veg|non[-\\s]?veg(?:etarian)?|jain|eggetarian|satvik|sattvik|' +
+  '[a-z_]+[-\\s]free|light|lunch|dinner|breakfast|food|foods|meal|meals|something|nice|good|tasty|option|options|dishes|dish|and|or|with)\\b',
+  'giu',
+);

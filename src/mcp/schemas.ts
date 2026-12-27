@@ -14,7 +14,7 @@ import { z } from 'zod';
 export const searchRestaurantsInput = {
   city: z.string().optional().describe('City to search (defaults to the user profile city).'),
   query: z.string().optional().describe('Keyword matching restaurant name, cuisine, dish name, or tags (e.g. "biryani", "paneer", "dosa").'),
-  cuisine: z.string().optional().describe('Cuisine substring filter (e.g. "North Indian", "Jain", "Thai").'),
+  cuisine: z.string().optional().describe('Cuisine substring filter (e.g. "North Indian", "South Indian", "Chinese", "Biryani"). Diet words such as "Jain" or "veg" are not cuisines: the profile diet is applied automatically.'),
   veg_only: z.boolean().optional().describe('Restrict results to vegetarian dishes in addition to the profile rules.'),
   max_price: z.number().nonnegative().optional().describe('Maximum dish price in INR (e.g. 350).'),
   min_rating: z.number().min(0).max(5).optional().describe('Minimum restaurant rating from 0 to 5 (e.g. 4.3).'),
