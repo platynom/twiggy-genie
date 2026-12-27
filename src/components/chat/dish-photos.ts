@@ -69,12 +69,12 @@ const NAMES = [...DISH_PHOTOS].sort((a, b) => b.dish.length - a.dish.length).map
 export function pricedDishes(text: string): MentionedDish[] {
   const plain = text.replace(/\*\*/g, '');
   const found = new Map<string, MentionedDish>();
-  for (const m of plain.matchAll(new RegExp(`(${NAMES})(\\s*\\((?:Large|Combo|Regular|Special|Half|Full)\\))?([^\\n₹]{0,60})₹\\s?([\\d,]+)`, 'gi'))) {
+  // No other dish name may stand between a dish and its price.
+  for (const m of plain.matchAll(new RegExp(`(${NAMES})(\\s*\\((?:Large|Combo|Regular|Special|Half|Full)\\))?(?:(?!${NAMES})[^\\n₹]){0,60}₹\\s?([\\d,]+)`, 'gi'))) {
     const name = `${m[1].replace(/\s+/g, ' ')}${m[2] ?? ''}`;
     const photo = photoFor(name);
-    const price = Number(m[4].replace(/,/g, ''));
-    // The price must belong to this dish, not to another one named in between.
-    if (!photo || !price || new RegExp(NAMES, 'i').test(m[3])) continue;
+    const price = Number(m[3].replace(/,/g, ''));
+    if (!photo || !price) continue;
     if (!found.has(name.toLowerCase())) found.set(name.toLowerCase(), { name, price, photo });
   }
   return [...found.values()].slice(0, 6);
