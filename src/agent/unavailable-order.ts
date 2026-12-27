@@ -79,9 +79,14 @@ export const withoutRestrictions = (message: string): string => splitRestriction
 const NUMBERED_PLACE = /\b[Ff]rom\s+((?:(?!(?:under|below|within|for|in|with|max|less|than|at|and)\b)[\p{L}'’&-]+\s+){1,4}\d{1,4})\b(?!\s*(?:min|hour|rs|rupee|people|am\b|pm\b))/u;
 const CAPITALISED_PLACE = /\b[Ff]rom\s+((?:\p{Lu}[\p{L}'’&-]*\s+)+\p{Lu}[\p{L}'’&-]*)(?![\p{L}'’&-]|\s+(?:restaurants?|places?|joints?|cuisine|food)\b)/u;
 
-/** The restaurant named after "from": "Spice House 7", "Andhra Bhavan". */
+const POSSESSIVE_PLACE = /\b(\p{L}{4,}['’]s)\s+(\p{L}+)/u;
+const NOT_A_PLACE = /^(?:today|tonight|tomorrow|what|that|there|here|where|chef|everyone|mother|father|brother|sister|wife|husband|friend|children|kids|valentine|genie)['’]s$/i;
+
+/** The restaurant named after "from" ("Spice House 7", "Andhra Bhavan") or before a dish ("Meghana's biryani"). */
 export function requestedRestaurant(message: string, city: string): string | null {
-  const name = (NUMBERED_PLACE.exec(message) ?? CAPITALISED_PLACE.exec(message))?.[1];
+  const owner = POSSESSIVE_PLACE.exec(message);
+  const possessive = owner && !NOT_A_PLACE.test(owner[1]) && requestedTargetTokens(owner[2]).length ? owner : null;
+  const name = (NUMBERED_PLACE.exec(message) ?? CAPITALISED_PLACE.exec(message) ?? possessive)?.[1];
   return name && !name.toLowerCase().includes(city.toLowerCase()) ? name : null;
 }
 

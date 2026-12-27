@@ -1,0 +1,99 @@
+/**
+ * What: Recognises turns that are conversation (questions, "give me a list", "thanks") rather than
+ *       an order, and keeps the live model's answers to them grounded in tool results.
+ * Why: After any reply that ended in a question, the loop treated the next message as the answer to
+ *      an order clarification and replaced a model reply containing "?" with one fixed sentence. A
+ *      real user asking "tell me the pricing of each item" never saw Gemini's answer (27 Dec).
+ * Called by: src/agent/loop.ts, tests/agent/conversation.test.ts.
+ */
+import type { AgentMessage } from './types';
+
+type Observation = { tool: string; isError: boolean; data: unknown };
+interface Dish { id?: string; name?: string; price_inr?: number; eta_minutes?: number; allowed_for_you?: boolean; is_available?: boolean }
+interface Venue { name?: string; is_open?: boolean; sample_dishes?: Dish[] }
+export interface Option { dish: string; venue: string; price: number; eta?: number }
+
+const LEAD = /^(?:(?:okay|ok|hi|hello|hey|so|and|but|no|yes|yeah|well|alright|genie|please|pls|can you|could you|will you|just)\b[\s,.!]*)*/i;
+const ASKS = /^(?:what(?!\s+about)|what['’]?s|which|how|who|why|when|where|do you|does|did|is|are|was|have you|any(?:thing)? (?:else|other|more|good)|tell me|explain|describe|compare|list|suggest|recommend)\b/i;
+const WANTS_INFORMATION = /\b(?:pric(?:e|es|ing)|costs?|how much|menus?|list(?: of)?|(?:my|the|what|more|other|all|some|your) (?:options|choices)|details?|what (?:do|did|can|all|else) (?:we|you|i)|do you have|is there|are there|available|difference between)\b/i;
+const ACTS = /\b(?:order|add|buy|book|get me|i(?:['’]ll| will)? (?:want|have|take|need)|place|checkout|preview|remove|swap|replace|change|cancel|clear|confirm|make it|repeat|usual)\b/i;
+const SMALL_TALK = /^(?:thanks?|thank you|thx|cool|nice|great|awesome|lol|haha|bye|good (?:morning|afternoon|evening|night)|hi|hello|hey|namaste|how are you|can you hear me|are you there|i(?:['’]m| am) (?:bored|back|tired))\b(?:[\s,!.?]+(?:so much|a lot|there|genie|you|doing|today|again|very much|that helps|bro|yaar))*[\s!.?]*$/i;
+
+/** True for a question, a request for a list or prices, or small talk: nothing in it asks for a cart change. */
+export function isConversational(message: string): boolean {
+  const text = message.trim();
+  if (SMALL_TALK.test(text)) return true;
+  const asked = text.replace(LEAD, '');
+  return ASKS.test(asked) || (WANTS_INFORMATION.test(asked) && !ACTS.test(asked));
+}
+
+/** Open, allowed dishes the tools returned in this turn, newest lookup first, one line per dish. */
+export function foundOptions(observations: Observation[]): Option[] {
+  const out = new Map<string, Option>();
+  const take = (venue: Venue | undefined, dishes: Dish[] | undefined) => {
+    if (!venue?.name || venue.is_open === false) return;
+    for (const d of dishes ?? []) {
+      if (!d.name || !d.price_inr || d.allowed_for_you === false || d.is_available === false) continue;
+      const key = `${d.name}|${venue.name}`;
+      if (!out.has(key)) out.set(key, { dish: d.name, venue: venue.name, price: d.price_inr, eta: d.eta_minutes });
+    }
+  };
+  for (const o of [...observations].reverse()) {
+    if (o.isError || !o.data || typeof o.data !== 'object') continue;
+    const d = o.data as { restaurants?: Venue[]; restaurant?: Venue; dishes?: Dish[] };
+    if (o.tool === 'search_restaurants') for (const r of d.restaurants ?? []) take(r, r.sample_dishes);
+    if (o.tool === 'get_menu') take(d.restaurant, d.dishes);
+  }
+  return [...out.values()];
+}
+
+const baseName = (name: string) => name.replace(/\s*\([^)]*\)\s*$/, '').toLowerCase();
+
+/** Does the reply name a dish or restaurant that a lookup in this turn returned? */
+export function namesAnOption(reply: string, observations: Observation[]): boolean {
+  const text = reply.toLowerCase();
+  return foundOptions(observations).some((o) => text.includes(baseName(o.dish)) || text.includes(o.venue.toLowerCase()));
+}
+
+/** A plain list built only from tool results, or null when nothing suitable was returned. */
+export function optionsReply(observations: Observation[], lead = 'Here is what is open now and fits your profile:'): string | null {
+  // One dish per restaurant first, so the list is not six dishes from one kitchen.
+  const all = foundOptions(observations);
+  const seen = new Set<string>();
+  const first = all.filter((o) => !seen.has(o.venue) && seen.add(o.venue));
+  const rows = [...first, ...all.filter((o) => !first.includes(o))].slice(0, 6);
+  if (!rows.length) return null;
+  return `${lead}\n${rows.map((o) => `• **${o.dish}** from ${o.venue}: ₹${o.price}${o.eta ? `, about ${o.eta} min` : ''}`).join('\n')}\nTell me which one you'd like, or ask for something different.`;
+}
+
+const amounts = (text: string) => [...text.matchAll(/(?:₹|\brs\.?|\binr)\s*(\d[\d,]*)/gi)].map((m) => Number(m[1].replace(/,/g, '')));
+
+/**
+ * Rupee amounts in the reply that no tool result, user message or earlier turn supports. When the
+ * same line names a dish found this turn, the amount must be the price of a dish named on that line.
+ */
+export function unsupportedAmounts(reply: string, ctx: { observations: Observation[]; history: AgentMessage[]; message: string; known: Array<number | null | undefined> }): number[] {
+  const options = foundOptions(ctx.observations);
+  const said = new Set([...ctx.known.filter((n): n is number => typeof n === 'number'),
+    ...[ctx.message, ...ctx.history.map((h) => h.content)].flatMap((t) => [...t.matchAll(/\d[\d,]*/g)].map((m) => Number(m[0].replace(/,/g, ''))))]);
+  const inTools = new Set<number>();
+  for (const o of ctx.observations) {
+    if (!o.isError) for (const m of (JSON.stringify(o.data) ?? '').matchAll(/"[a-z_]*(?:inr|price)[a-z_]*":(\d+)/g)) inTools.add(Number(m[1]));
+  }
+  return reply.split('\n').flatMap((line) => {
+    const text = line.toLowerCase();
+    const named = options.filter((o) => text.includes(baseName(o.dish)));
+    return amounts(line).filter((n) => !said.has(n) && (named.length ? !named.some((o) => o.price === n) : !inTools.has(n)));
+  });
+}
+
+/** Extra instructions for a conversational turn. Order turns keep the standard prompt unchanged. */
+export const CONVERSATION_RULES = [
+  'THIS TURN IS A QUESTION OR SMALL TALK, NOT AN ORDER. For this turn, rule 7 does not apply. Talk like a friendly, knowledgeable person who read the whole conversation, not like a form.',
+  '- Answer exactly what was asked, first. Vary your wording and never repeat an earlier reply.',
+  '- For prices, lists, menus or comparisons, look them up with search_restaurants or get_menu, then give up to 8 lines, each "• **Dish** from Restaurant: ₹price, about N min". "Each item", "those" or "them" means the dishes named earlier in this conversation: look those up again by name.',
+  '- Every dish, restaurant, price and time must come from a tool result in this turn. If something is not in the catalog, say so plainly and mention real options that are.',
+  '- Do not change the cart, preview or order in this turn.',
+  '- For greetings or small talk, reply in one or two natural sentences without a lookup.',
+  '- You may end with one short, specific follow-up question or suggestion. Do not answer a question only with another question.',
+].join('\n');

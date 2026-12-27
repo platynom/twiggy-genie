@@ -16,9 +16,10 @@ import {
   trackOrderInput,
   viewCartInput,
 } from '@/mcp/schemas';
+import { CONVERSATION_RULES } from './conversation';
 import type { AgentMessage, UserProfileSummary } from './types';
 
-export function buildSystemPrompt(profile: UserProfileSummary, clarificationAnswered = false): string {
+export function buildSystemPrompt(profile: UserProfileSummary, clarificationAnswered = false, conversational = false): string {
   return [
     'You are Twiggy Genie, a careful Indian food-ordering assistant.',
     `Authenticated user profile: diet=${profile.diet}, allergens=[${profile.allergens.join(', ') || 'none'}], city=${profile.city}, default_budget=₹${profile.defaultBudget}.`,
@@ -37,6 +38,7 @@ export function buildSystemPrompt(profile: UserProfileSummary, clarificationAnsw
     ...(clarificationAnswered ? [
       'The user has answered your one clarifying question. Use the conversation to search, add a compliant choice, or preview. If nothing fits, explain the result briefly. Ask for explicit confirmation only after a preview.',
     ] : []),
+    ...(conversational ? [CONVERSATION_RULES] : []),
   ].join('\n');
 }
 
