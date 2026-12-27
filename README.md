@@ -119,7 +119,7 @@ For isolated synthetic test fixtures instead: `npm run seed:synthetic` (`SEED_SO
 | `SIM_ACCEPTED_MIN` | `1` | Minutes after placement (absolute) when the simulated order becomes `ACCEPTED`. |
 | `SIM_PREPARING_MIN` | `3` | Minutes after placement (absolute, not after acceptance) when it becomes `PREPARING`. |
 | `RATE_LIMIT_EVAL_TOKEN_PER_MIN` | `60` | Per-IP rate limit on `POST /api/eval/token`. |
-| `RATE_LIMIT_MCP_PER_MIN` | `300` | Per-IP rate limit on `POST /mcp`. |
+| `RATE_LIMIT_MCP_PER_MIN` | `300` | Rate limit on `POST /mcp`: per user with a valid token, per IP without one. |
 | `RATE_LIMIT_CHAT_PER_MIN` | `20` | Per-user rate limit on `POST /api/chat` (protects daily LLM quota). |
 | `FEATURE_CART_SYNC` · `FEATURE_WHY_THIS` · `FEATURE_ASSISTANT_SAW` · `FEATURE_PLANNER` · `FEATURE_GROUPS` | *(on)* | Release switches for W1–W5. `0`/`false`/`off` hides the UI and refuses creation routes; existing plan/group cart checks stay in force. |
 | `RATE_LIMIT_PLAN_PER_MIN` | `60` | Per-user limit for `/api/plan/*` and `/api/groups/*` web actions. |

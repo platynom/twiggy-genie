@@ -78,6 +78,13 @@ export function checkRateLimit(
   };
 }
 
+/** True when this key has already used up its window. Counts nothing. */
+export function isRateLimited(scope: string, ip: string, limitPerMin: number, nowMs: number = Date.now()): RateLimitResult | null {
+  const current = buckets.get(`${scope}:${ip}`);
+  if (!current || nowMs >= current.resetAt || current.count < limitPerMin) return null;
+  return { allowed: false, limit: limitPerMin, remaining: 0, retryAfterSec: Math.max(1, Math.ceil((current.resetAt - nowMs) / 1000)) };
+}
+
 export function resetRateLimitsForTest(): void {
   buckets.clear();
 }

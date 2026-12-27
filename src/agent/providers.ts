@@ -57,6 +57,7 @@ export function generateLive(opts: {
   system: string;
   prompt: string;
   tools: ToolSet;
+  answerOnly?: boolean;
   deadline?: number;
 }) {
   const geminiKey = getGeminiApiKey(opts.scope);
@@ -69,7 +70,7 @@ export function generateLive(opts: {
       return languageModel ? [{ ...route, languageModel }] : [];
     });
   return opts.capacity.generate(routes, ({ languageModel }, remainingMs) => generateText({
-    model: languageModel, system: opts.system, prompt: opts.prompt, tools: opts.tools,
+    model: languageModel, system: opts.system, prompt: opts.prompt, tools: opts.tools, ...(opts.answerOnly ? { toolChoice: 'none' as const } : {}),
     temperature: 0, maxRetries: 0,
     abortSignal: AbortSignal.timeout(Math.max(1, Math.min(opts.scope === 'prod' ? 10_000 : 45_000, remainingMs))),
   }), opts.deadline).then(({ route, result }) => ({
@@ -101,7 +102,8 @@ export async function runLiveLlmStep(opts: {
     system: buildSystemPrompt(opts.profile, opts.clarificationAnswered, opts.conversational, opts.extra),
     prompt: formatConversationPrompt(opts.history, opts.userMessage, opts.toolObservations) + (opts.answerOnly
       ? '\nNo more lookups are possible in this turn. Answer the last USER message now, in words, from the results above and the conversation.' : ''),
-    tools: opts.answerOnly ? {} : buildAiSdkTools(),
+    tools: buildAiSdkTools(),
+    answerOnly: opts.answerOnly,
   });
   const first = result.toolCalls?.[0];
   return {

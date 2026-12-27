@@ -141,7 +141,7 @@ export function requestedTargetTokens(message: string): string[] {
   }
   return targetTokens(parts.join(' '));
 }
-const CORRECTION = /\b(?:no,? wait|cancel that|scratch that|sorry sorry|sorry|nahi nahi|arre nahi|i mean(?:t)?)\b/i;
+export const CORRECTION = /\b(?:no,? wait|cancel that|scratch that|sorry sorry|sorry|nahi nahi|arre nahi|i mean(?:t)?)\b/i;
 
 function targetTokens(text: string): string[] {
   const tokens = words(text);

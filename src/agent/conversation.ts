@@ -7,6 +7,7 @@
  * Called by: src/agent/loop.ts, tests/agent/conversation.test.ts.
  */
 import { asciiDigits, say, toRoman, type ReplyLanguage } from './hindi';
+import { foodWords, hasFoodWord, requestedTargetTokens } from './request-guards';
 import type { AgentMessage } from './types';
 
 type Observation = { tool: string; isError: boolean; data: unknown };
@@ -37,11 +38,11 @@ export function isPreviewRequest(message: string): boolean {
 }
 
 const WITHDRAW_WORDS = new Set(`yes yeah ok okay haan ha no nope nah nahi nahin na wait hold on off stop not yet now don't dont do it that order place abhi mat karo karna kar ruko ruk jao rukna actually hmm umm sorry please pls par lekin but just
-  thodi der baad later baad me mein hai theek sahi`.split(/\s+/));
+  rehne chhodo chodo chhod mood bhai yaar man thodi der baad later baad me mein hai theek sahi`.split(/\s+/));
 /** "Yes. Wait, no. Not yet.", "haan... nahi ruko": only yes/no/wait words, with a no in them. Nothing changes. */
 export function isWithdrawal(message: string): boolean {
   const w = words(toRoman(message).replace(/’/g, "'"));
-  return w.length > 0 && w.length <= 12 && w.every((x) => WITHDRAW_WORDS.has(x)) && w.some((x) => /^(?:no|nope|nah|nahi|nahin|wait|stop|mat|ruko|ruk|not|don't|dont|hold|later|baad)$/.test(x));
+  return w.length > 0 && w.length <= 12 && w.every((x) => WITHDRAW_WORDS.has(x)) && w.some((x) => /^(?:no|nope|nah|nahi|nahin|wait|stop|mat|ruko|ruk|not|don't|dont|hold|later|baad|rehne|chhodo|chodo|chhod)$/.test(x));
 }
 const STALLS = /\b(?:let(?:'|’)?s see|let me (?:check|look|see|find)|one moment|just a (?:sec|moment)|dekhte hain|dekh(?:ta|ti) hoon|ek minute)\b|देखते हैं|देखता हूँ|एक मिनट/i;
 /** The reply promises options but names none, although this turn found some. */
@@ -63,7 +64,7 @@ export const isCancelRequest = (message: string): boolean => {
 const ORDER_CLAIM = /\border\b[^.?!\n]{0,45}\b(?:(?:has been|have been|is|was|now) (?:placed|confirmed|cancelled|canceled|being prepared|on (?:its|the) way|out for delivery)|successfully placed)|\border\b[^.?!\n]{0,45}\b(?:(?:place|confirm|cancel) (?:ho gaya|kar diya|ho chuka)|taiyaar ho raha|raaste mein)|ऑर्डर[^।?\n]{0,45}(?:हो गया|हो चुका|कर दिया|दे दिया|तैयार हो रहा|रास्ते में)/i;
 const DENIES = /\b(?:not|no|never|nahi|nahin|once|after|when|until|if|agar|jab)\b|n['’]t\b|नहीं|नही|अगर|जब/i;
 /** Does the reply say an order exists, is under way or was cancelled? Checked when there is no order. */
-export const claimsAnOrder = (reply: string): boolean => reply.split(/[.!।\n]/).some((s) => ORDER_CLAIM.test(s) && !DENIES.test(s) && !/[?？]/.test(s));
+export const claimsAnOrder = (reply: string): boolean => reply.split(/[.!।\n,;]/).some((s) => ORDER_CLAIM.test(s) && !DENIES.test(s) && !/[?？]/.test(s));
 
 const STILL_ACTS = /\b(?:add|order|get me|give me|buy|daal|dalo|daalo|mangwa|kar ?do|krdo|instead)\b/i;
 /** "Don't order the spicy one, add the mild one" still asks for something, so it is not hands-off. */
@@ -79,6 +80,8 @@ export function isConversational(message: string): boolean {
   const text = roman;
   if (SMALL_TALK.test(text) || SMALL_TALK_HINDI.test(text) || isHandsOff(message)) return true;
   if (/\?/.test(text) && /\b(?:without (?:asking|my permission)|bina (?:pooche|puche)|khud se)\b/i.test(text)) return true;
+  // "aur agar 3 log ho toh?", "and if we are four?": a what-if, not an instruction.
+  if (/^(?:aur\s+|and\s+|what\s+)?(?:agar|if)\b/i.test(text) && !ACTS.test(text) && !ACTS_HINDI.test(text)) return true;
   if (ASKS_HINDI.test(text) && !ACTS_HINDI.test(text) && !DELEGATES.test(text)) return true;
   const asked = text.replace(LEAD, '');
   if (/^(?:is|are|does|did|do you|when)\b/i.test(asked) && ACTS.test(asked) && !/\?/.test(asked)) return false;
@@ -114,10 +117,14 @@ export function namesAnOption(reply: string, observations: Observation[]): boole
 }
 
 /** A plain list built only from tool results, or null when nothing suitable was returned. */
-export function optionsReply(observations: Observation[], lang?: ReplyLanguage): string | null {
+export function optionsReply(observations: Observation[], lang?: ReplyLanguage, message = ''): string | null {
   const lead = say(lang, 'Here is what is open now and fits your profile:', 'Abhi yeh khula hai aur aapki profile ke hisaab se sahi hai:', 'अभी यह खुला है और आपकी प्रोफ़ाइल के हिसाब से सही है:');
   // One dish per restaurant first, so the list is not six dishes from one kitchen.
-  const all = foundOptions(observations);
+  // When the message names a dish that was found, list only that dish.
+  const found = foundOptions(observations);
+  const asked = requestedTargetTokens(message);
+  const matching = asked.length ? found.filter((o) => asked.every((t) => hasFoodWord(foodWords(o.dish), t))) : [];
+  const all = matching.length ? matching : found;
   const seen = new Set<string>();
   const first = all.filter((o) => !seen.has(o.venue) && seen.add(o.venue));
   const rows = [...first, ...all.filter((o) => !first.includes(o))].slice(0, 6);

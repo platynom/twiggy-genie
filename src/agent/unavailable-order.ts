@@ -11,7 +11,7 @@ import { expandAllergen, isCatalogCheckable, isRecognizedAllergen } from '@/doma
 import { say, toRoman, type ReplyLanguage } from './hindi';
 import { extractMaxEta, extractQuantity, extractSpice } from './mock-parsers';
 import {
-  describeOffer, findObservedDish, foodWords, hasFoodWord, profileConflicts, requestedTargetTokens, type ObservedDish,
+  CORRECTION, describeOffer, findObservedDish, foodWords, hasFoodWord, profileConflicts, requestedTargetTokens, type ObservedDish,
 } from './request-guards';
 import type { AgentSessionState, ToolTraceEntry, UserProfileSummary } from './types';
 
@@ -146,7 +146,9 @@ export const isPlace = (name: string | undefined, requested: string) =>
  */
 export function statedPortions(message: string, city: string): number | null {
   const place = requestedRestaurant(message, city);
-  const text = toRoman(place ? message.replace(place, ' ') : message).toLowerCase()
+  // "teen idli… arre nahi, do hi chahiye": the number after the correction is the one that counts.
+  const corrected = toRoman(place ? message.replace(place, ' ') : message).split(CORRECTION).at(-1)!;
+  const text = corrected.toLowerCase()
     .replace(/(?:₹|\b(?:rs\.?|inr|under|below|within|max(?:imum)?|budget(?: of)?|total|kul))\s*(?:₹|rs\.?|inr)?\s*\d[\d,]*/g, ' ')
     .replace(/\b\d[\d,]*\s*(?:₹|rs|rupees?|rupaye|inr|tak|ke andar|se (?:kam|zyada)|min|hour|hr)/g, ' ');
   const found = [...text.matchAll(/(?<!\b(?:kar|daal|dal|de|jod|dikha|bata|hata|rehne|rakh|mangwa|mang|dila|laga|bhej|nikaal)\s)(?<![\p{L}\d])(\d{1,2}|ek|do|teen|char|chaar|paanch|chhe|saat|aath|nau|das|bees|one|two|three|four|five|six|seven|eight|nine|ten)(?![\p{L}\d])(?!\s+(?:kar|krdo|people|log))/gu)]

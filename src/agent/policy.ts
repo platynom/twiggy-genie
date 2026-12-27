@@ -21,7 +21,7 @@ const NEGATIVE_PATTERN =
 
 // Words a plain "yes, place it" may contain besides the approval itself. Anything else ("lekin", "if",
 // "biryani", an unknown Hindi word) makes the message more than a yes, and it is not an approval.
-const FILLER = new Set(`the order for please pls plz kar karo karna krdo kardo kr do de dena dijiye kijiye hai hain hoon haan ha ji bhi bhai yaar yes yep yeah yup ok okay sure
+const FILLER = new Set(`the order for please pls plz kar karo karna krdo kardo kr do de dena dijiye kijiye hai hain hoon hun hu h haan ha ji bhi bhai yaar yes yep yeah yup ok okay sure
   confirm confirmed confirming i me my it that now go ahead and place placed proceed done pakka sahi theek thik hai bilkul jaldi mangwa mangwao mangva lo full whole total amount of only
   sirf bas main mai ka ki ke ko raha rahi rha karta karti poore poora pura rupees rupaye rupay rs inr as shown`.split(/\s+/));
 const APPROVAL = /\b(?:yes|yep|yeah|yup|ok|okay|sure|confirm|confirmed|go ahead|place (?:it|the order|order)|proceed|haan|kar do|krdo|kardo|theek hai|thik hai|chalega|pakka|done|do it|mangwa (?:do|lo))\b/i;
