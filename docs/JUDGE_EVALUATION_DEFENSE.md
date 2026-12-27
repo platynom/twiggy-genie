@@ -15,7 +15,7 @@ Short answers for judges. The full method and every figure are in [EVALUATION_ME
 - a non-matching dish becomes an offer that needs the user's yes
 - diet words are ignored as search terms
 
-The same 34 pass on every live run since (`ff90707`, `474d1b2`, `33b3923`).
+The same 34 pass on `ff90707`, `474d1b2`, `33b3923` and the current production build `bb16817`. One staged build in between (`d357645`) scored 33/40, so we did not release it; we fixed the cause and ran all 40 again.
 
 **4. Why are six requests impossible?** In the supplied catalog:
 - Pune has 0 biryani dishes (intents 5 and 29)
@@ -56,11 +56,11 @@ Any catalog dish named in the reply that no tool returned is a failure.
 
 **12. How are unauthorized orders prevented?** On the server: an order needs a preview's confirmation ID, bound to the cart, single-use and expiring. Above ₹2,000 it also needs a second explicit acknowledgement. In the agent: an alternative is only offered; accepting it adds and previews, and placing still needs a separate yes. On the six impossible requests, no add, preview, order or cancel succeeded.
 
-**13. How are cost and latency measured?** From the model usage the server reports for each turn: 146 Gemini requests, 346,900 input and 3,668 output tokens, about $0.113 at list price, and per-turn latency of 1,675 ms median and 3,425 ms p95. We had 0 rate-limit responses and 0 fallback calls.
+**13. How are cost and latency measured?** From the model usage the server reports for each turn: 149 Gemini requests, 339,341 input and 3,761 output tokens, about $0.111 at list price, and per-intent latency of 2,921 ms median and 5,042 ms p95 on `bb16817`. We had 0 rate-limit responses and 0 fallback calls.
 
 **14. What are the limits?**
 - Both scorers are ours.
-- Intent 5's ₹3,410 alternative does not mention that it exceeds the saved ₹400 budget, which is a soft preference.
+- Live results vary between runs because the model does. One passing run is evidence, not a guarantee.
 - Deadlines are not used in proofs.
 - For the six impossible requests, behaviours such as the ₹2,000 reconfirmation are marked not exercised. Separate controls show them with real dishes; those controls are not counted as organizer passes.
 
