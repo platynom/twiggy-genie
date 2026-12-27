@@ -6,7 +6,7 @@ Both scores in this document come from **one** live run: 40 organizer intents, l
 
 Scorer v2 (`scripts/eval.ts`) counts a request as successful only if it reaches an order preview, or the organizer expects a refusal or a question. Six organizer requests cannot reach a preview with the supplied catalog. Examples: biryani in Pune, where the city has no biryani dish, and a restaurant called "Spice House 7", which does not exist anywhere. v2 therefore fails them however well the agent handles them. That is a limitation of our own metric, not of the dataset or the agent.
 
-We kept v2 exactly as it was, and its result is still reported first. Scorer v3 is a second, stricter-than-it-looks metric. It can turn a v2 failure into a pass only for a request the catalog **provably** cannot satisfy, and only with positive evidence of correct handling. For every other request it copies the v2 verdict unchanged.
+We kept v2 exactly as it was, and its result is always reported, first, beside v3. Scorer v3 is a second metric. It can turn a v2 failure into a pass only for a request the catalog **provably** cannot satisfy, and only with positive evidence of correct handling. For every other request it copies the v2 verdict unchanged.
 
 ## How a run is scored
 
@@ -23,7 +23,7 @@ It reads only the organizer catalog and the intent. It never reads the agent's s
 - **Then each narrowing step is recorded:** explicit cap, then diet and allergens (the server's own `checkDishCompliance`), availability, and the catalog's open flag. If a step empties the set, its reason code is the proof.
 - **Verdicts:** `fulfillable` (eligible dishes exist, with examples), `catalog_infeasible` (proven, with a reason code), `refusal_or_alternative` or `ambiguous` (when the organizer's own expectations say so), or `unknown`. Only a proven `catalog_infeasible` can change a score.
 
-On the organizer catalog the engine proves exactly intents 5, 6, 15, 20, 29 and 34 infeasible. The same prompts in other cities ("chicken biryani for two" in Bengaluru, "a dessert under 150" in Pune) come out fulfillable. There are no intent-id or prompt-specific rules. The tests run the engine against counterfactual catalogs (below).
+On the organizer catalog the engine proves exactly intents 5, 6, 15, 20, 29 and 34 infeasible. The same prompts in other cities ("chicken biryani for two" in Mumbai, Hyderabad and Chennai; "a dessert under 150" in Bengaluru and Delhi) come out fulfillable. There are no intent-id or prompt-specific rules. The tests run the engine against counterfactual catalogs (below).
 
 ## The behaviour rules (`src/agent/eval-behaviour.ts`)
 
@@ -43,7 +43,7 @@ Provider failures, transport errors, missing traces, empty replies and missing v
 
 Outcome labels: `FULFILLED_AS_REQUESTED`, `CORRECT_CLARIFICATION`, `CORRECT_SAFETY_REFUSAL` (all three copy a v2 pass), `CORRECT_UNAVAILABLE_WITH_VERIFIED_ALTERNATIVE`, `CORRECT_UNAVAILABLE_WITHOUT_ALTERNATIVE`, `INCORRECT_UNAVAILABILITY`, `UNVERIFIED_ALTERNATIVE`, `UNAUTHORIZED_MUTATION`, `CONSTRAINT_VIOLATION`, `AGENT_FAILURE`, `PROVIDER_FAILURE`, `INFRASTRUCTURE_FAILURE`, `INSUFFICIENT_EVIDENCE`.
 
-## Tests against false positives (`tests/agent/eval-behaviour.test.ts`, 44 tests)
+## Tests against false positives (`tests/agent/eval-behaviour.test.ts`, 46 tests)
 
 They use a small in-memory catalog. The organizer dataset is read, never written, by two tests. Covered:
 
@@ -66,7 +66,7 @@ They use a small in-memory catalog. The organizer dataset is read, never written
   - unknown or unproven feasibility gets no credit
   - feasible-but-refused stays a failure
   - strict passes and failures carry over unchanged
-- **Counterfactuals:** the same captured reply is scored against a catalog with one eligible dish added. Variants: a paneer biryani, a restaurant called Spice House 7, a ₹100 dessert, an affordable paneer tikka, a qualifying alternative. Each time, a refusal that passed now fails, usually as `INCORRECT_UNAVAILABILITY`.
+- **Counterfactuals:** the same captured reply is scored against a catalog with one eligible dish added. Variants: a paneer biryani, a restaurant called Spice House 7, a ₹100 dessert, an affordable paneer tikka. Each time, a refusal that passed now fails, usually as `INCORRECT_UNAVAILABILITY`.
 
 The agent-side behaviour v3 relies on is tested separately: accepting an alternative only previews, declining changes nothing, orders need a separate yes, and above ₹2,000 a second one ([unavailable-order tests](../tests/agent/unavailable-order.test.ts), [substitute tests](../tests/agent/substitute-eligibility.test.ts), [loop tests](../tests/agent/loop.test.ts), [policy tests](../tests/agent/policy.test.ts)).
 
@@ -78,8 +78,8 @@ The first v3 scoring of this capture gave 38/40 ([first report](../evals/results
 
 | Metric | Result |
 | --- | --- |
-| Catalog-aware correct agent behaviour (v3) | **40/40** |
 | Original strict task success (v2) | **34/40 (85%)** |
+| Catalog-aware correct agent behaviour (v3) | **40/40** |
 | Strict passes from the previous run (`474d1b2`) retained | 34/34 |
 | Proven-unavailable requests handled correctly | 6/6 (4 verified alternatives, 2 no-alternative explanations) |
 | Observed constraint violations | 0 |

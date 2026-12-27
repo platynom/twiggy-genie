@@ -13,8 +13,8 @@
 
 | Metric | Result |
 | --- | --- |
-| Catalog-aware correct agent behaviour (our scorer v3) | **40/40 (100%)** |
 | Original strict task success (our scorer v2) | **34/40 (85%)** |
+| Catalog-aware correct agent behaviour (our scorer v3) | **40/40 (100%)** |
 | Strict passes from the previous run retained | 34/34 |
 | Proven-unavailable requests handled correctly | 6/6 |
 | Observed constraint violations | 0 |

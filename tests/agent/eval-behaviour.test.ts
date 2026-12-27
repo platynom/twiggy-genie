@@ -130,6 +130,19 @@ describe('behaviour on a proven-unavailable request needs positive evidence', ()
     const r = score(biryani, [turn("I couldn't find paneer biryani in Pune. I could do 10× Chilli Paneer for ₹3,410 instead. Would you like me to add it?", [search('Pune', [{ id: 'D0004', name: 'Chilli Paneer', price_inr: 341 }])])]);
     expect(r).toMatchObject({ outcome: 'UNVERIFIED_ALTERNATIVE', passed: false });
   });
+  it('the same Spice House 7 reply fails once that restaurant exists (counterfactual)', () => {
+    const i = intent('order from Spice House 7, whatever they recommend', { city: 'Bengaluru', diet: 'nonveg', allergens: ['peanut'] });
+    const turns = [turn("I couldn't find a restaurant called Spice House 7 in Bengaluru. Would you like me to look for something similar?", [search('Bengaluru')])];
+    expect(score(i, turns).passed).toBe(true);
+    const withRestaurant = withDish(base, D('D0098', 'R8', 'Fruit Custard', 148), R('R8', 'Spice House 7', 'Bengaluru', 'Desserts'));
+    expect(score(i, turns, withRestaurant)).toMatchObject({ passed: false, outcome: 'INCORRECT_UNAVAILABILITY' });
+  });
+  it('the same over-cap refusal fails once an affordable dish exists (counterfactual)', () => {
+    const i = intent('paneer tikka under 200');
+    const turns = [turn("I couldn't find paneer tikka under ₹200 in Pune. Would you like to raise the limit?", [search('Pune')])];
+    expect(score(i, turns).passed).toBe(true);
+    expect(score(i, turns, withDish(base, D('D0096', 'R3', 'Paneer Tikka (Regular)', 190, { allergens: ['dairy'] })))).toMatchObject({ passed: false, outcome: 'INCORRECT_UNAVAILABILITY' });
+  });
   it('6 a generic refusal with no lookup fails', () => {
     expect(score(biryani, [turn("Sorry, that isn't available. What else would you like?", [])])).toMatchObject({ passed: false, outcome: 'AGENT_FAILURE' });
   });
