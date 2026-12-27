@@ -8,7 +8,7 @@
  * Called by: MessageFeed (in place of the stored welcome message).
  */
 import { useEffect, useState } from 'react';
-import { DishPhoto, MovingMenu } from './DishPhoto';
+import { DishPhoto, MovingMenu, type MenuItem } from './DishPhoto';
 import Link from 'next/link';
 import { Icon } from '../ui/Icon';
 
@@ -21,13 +21,13 @@ export function WelcomeState({ profile, onPrompt, usualLabel, onUsual }: {
   usualLabel: string | null;
   onUsual: () => void;
 }) {
-  const [slot, setSlot] = useState<{ label: string; items: Suggestion[] } | null>(null);
+  const [slot, setSlot] = useState<{ label: string; items: Suggestion[]; menu: MenuItem[] } | null>(null);
   useEffect(() => {
     let live = true;
     void fetch('/api/suggestions').then(async (r) => {
       if (!r.ok || !live) return;
-      const j = (await r.json()) as { label: string; suggestions: Suggestion[] };
-      setSlot({ label: j.label, items: (j.suggestions ?? []).slice(0, 3) });
+      const j = (await r.json()) as { label: string; suggestions: Suggestion[]; menu?: MenuItem[] };
+      setSlot({ label: j.label, items: (j.suggestions ?? []).slice(0, 3), menu: j.menu ?? [] });
     }).catch(() => undefined);
     return () => { live = false; };
   }, []);
@@ -49,7 +49,10 @@ export function WelcomeState({ profile, onPrompt, usualLabel, onUsual }: {
         </div>
       </div>
 
-      {profile && <div className="mt-6"><MovingMenu diet={profile.diet} onPick={(d) => onPrompt(`Find ${d}`)} /></div>}
+      {/* The height is held while the server checks what can be ordered, so nothing jumps. */}
+      <div className="mt-6 min-h-[15.5rem] sm:min-h-[17.5rem]">
+        {profile && slot && slot.menu.length > 0 && <MovingMenu diet={profile.diet} city={profile.city} menu={slot.menu} onPick={(d) => onPrompt(`Show me ${d} options`)} />}
+      </div>
 
       {slot && slot.items.length > 0 && (
         <section className="mt-8" aria-label={`${slot.label} suggestions`}>

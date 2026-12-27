@@ -51,4 +51,22 @@ describe('IST time-of-day suggestions', () => {
     expect(ids).not.toContain('dish-blr-st-03'); // Bisi Bele Bath
     expect(res.suggestions.every((s) => s.restaurant_id !== 'rest-blr-closed')).toBe(true);
   });
+
+  it('reports what each kind of dish costs from, or why it cannot be ordered, by the ordering rules', async () => {
+    const real = await createDb({ pgliteDataDir: 'memory://' });
+    try {
+      const data = loadDataset('real');
+      await seedDatabase(real.db, data);
+      const profile = { userId: 'm', address: 'x', city: 'Pune', lat: 18.52, lng: 73.85, diet: 'veg' as const, allergens: ['peanut'], defaultBudget: 400 };
+      const { menu } = await getTimeOfDaySuggestions({ db: real.db, userId: 'm', profile });
+      expect(menu.length).toBeGreaterThan(5);
+      expect(menu.find((m) => /Paneer Biryani/.test(m.dish))).toBeUndefined(); // none in Pune
+      for (const m of menu) {
+        expect(m.dish).not.toContain('(');
+        expect(m.from_inr === null).toBe(m.reason !== null);
+        if (/Chicken|Prawn|Fish|Crab|Egg|Mutton|Chikki/.test(m.dish)) expect(m.from_inr, m.dish).toBeNull();
+      }
+      expect(menu.some((m) => m.from_inr !== null)).toBe(true);
+    } finally { await real.close(); }
+  });
 });
